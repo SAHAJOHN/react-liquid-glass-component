@@ -111,9 +111,15 @@ export function proveBackdropSampling({
 
   // Groups preserve their children's paint order; a first backdrop or glass
   // inside one can still sample earlier pixels from the main scene.
-  const paints: readonly SceneItem[] = items.flatMap((item) =>
-    item.kind === 'opacity-group' ? item.items : [item]
-  )
+  // Recursive filter groups are self-contained but require their own proof.
+  // Keep the conservative full-scene render until that proof exists.
+  if (items.some((item) => item.kind === 'filtered-group' || item.kind === 'clip-group'))
+    return null
+  const paints: SceneItem[] = []
+  for (const item of items) {
+    if (item.kind === 'opacity-group') paints.push(...item.items)
+    else paints.push(item)
+  }
   const glasses = paints.filter(
     (item): item is Extract<SceneItem, { kind: 'glass' }> => item.kind === 'glass'
   )

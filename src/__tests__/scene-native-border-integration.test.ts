@@ -143,6 +143,25 @@ afterEach(() => {
 })
 
 describe('native border scene integration', () => {
+  it.each(['data-liquid-glass-ignore', 'data-liquid-glass-foreground', 'contenteditable'])(
+    'does not serialize SVG descendants marked %s while warming hidden artwork',
+    (attribute) => {
+      const { root, rootStyle, compiler, images } = fixture()
+      rootStyle.opacity = '0'
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      const child = document.createElementNS(svg.namespaceURI, 'text')
+      child.setAttribute(attribute, '')
+      svg.append(child)
+      root.append(svg)
+      vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue(new DOMRect(60, 40, 32, 32))
+      const clone = vi.spyOn(svg, 'cloneNode')
+      compiler.compile(root, new Map(), frame, 'white', pane)
+      expect(clone).not.toHaveBeenCalled()
+      expect(images).toHaveLength(1)
+      compiler.dispose()
+    }
+  )
+
   it('warms a nearby hidden card border without painting until the card appears', () => {
     const { root, rootStyle, bounds, images, paint, invalidate, compiler } = fixture()
     // The group enters the warm margin before its padded heading.

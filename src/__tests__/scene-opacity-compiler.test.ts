@@ -339,10 +339,14 @@ describe('opacity group compiler integration', () => {
     compiler.dispose()
   })
 
-  it('keeps nested opacity fallback instead of flattening it incorrectly', () => {
+  it('composes a bounded static nested opacity group without fallback', () => {
     const { root, labelStyle, compiler } = fixture()
     labelStyle.opacity = '0.5'
-    expect(compiler.compile(root, new Map(), frame, 'white').issues).toContain(groupError)
+    const result = compiler.compile(root, new Map(), frame, 'white')
+    expect(result.issues).not.toContain(groupError)
+    expect(result.scene.items.some((item) => item.kind === 'sprite' && item.opacity === 0.5)).toBe(
+      true
+    )
     compiler.dispose()
   })
 

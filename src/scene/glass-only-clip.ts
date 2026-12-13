@@ -31,6 +31,10 @@ function containsRect(outer: SceneRect, inner: SceneRect): boolean {
   )
 }
 
+function intersectsRect(a: SceneRect, b: SceneRect): boolean {
+  return a.x < b.x + b.width && a.y < b.y + b.height && a.x + a.width > b.x && a.y + a.height > b.y
+}
+
 function containsPoint(rect: SceneRect, radius: number, x: number, y: number): boolean {
   const cx = Math.max(rect.x + radius, Math.min(rect.x + rect.width - radius, x))
   const cy = Math.max(rect.y + radius, Math.min(rect.y + rect.height - radius, y))
@@ -95,7 +99,8 @@ export function glassOnlyClipPath(
 export function getGlassOnlyClip(
   panes: readonly GlassOnlyPane[],
   viewport: { width: number; height: number },
-  host: SceneRect
+  host: SceneRect,
+  allowViewportClip = false
 ): GlassOnlyClip {
   if (
     !Number.isFinite(viewport.width) ||
@@ -126,11 +131,21 @@ export function getGlassOnlyClip(
     }
   }
   const viewportRect = { x: 0, y: 0, width: viewport.width, height: viewport.height }
-  if (panes.some(({ rect }) => !containsRect(host, rect) || !containsRect(viewportRect, rect))) {
+  if (
+    panes.some(
+      ({ rect }) =>
+        !containsRect(host, rect) ||
+        (allowViewportClip
+          ? !intersectsRect(viewportRect, rect)
+          : !containsRect(viewportRect, rect))
+    )
+  ) {
     return {
       status: 'fallback',
       reason: 'Glass-only presentation requires the enclosing pane inside the scene and viewport.',
     }
   }
+  // Preserve the original full rounded geometry; the viewport performs the
+  // final clipping. Sampling beyond the framebuffer uses edge-clamped pixels.
   return { status: 'ready', clipPath: glassOnlyClipPath(panes, viewport) }
 }

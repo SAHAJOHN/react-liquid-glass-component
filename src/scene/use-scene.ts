@@ -52,6 +52,7 @@ interface Options {
   maxPixelRatio: number
   maxCanvasPixels: number
   presentation: 'scene' | 'glass-only'
+  allowViewportClip: boolean
   canvasContainer: HTMLElement | null
   foreground: 'canvas' | 'native' | 'layered'
   onStatusChange: ((state: LiquidGlassSceneStatus) => void) | undefined
@@ -94,7 +95,8 @@ function measureGlassOnlyClip(
   host: HTMLElement,
   glasses: ReadonlyMap<HTMLElement, GlassOptions>,
   viewport: { width: number; height: number },
-  overscroll?: Overscroll
+  overscroll?: Overscroll,
+  allowViewportClip = false
 ): GlassOnlyClip {
   const panes: GlassOnlyPane[] = []
   for (const [element, options] of glasses) {
@@ -166,7 +168,7 @@ function measureGlassOnlyClip(
     height: bounds.height,
   }
   if (!overscroll || !(overscroll.left || overscroll.right || overscroll.top || overscroll.bottom))
-    return getGlassOnlyClip(panes, viewport, hostRect)
+    return getGlassOnlyClip(panes, viewport, hostRect, allowViewportClip)
 
   // Only extend by the measured elastic excursion; pane positions and the
   // renderer's scroll coordinates stay in their real viewport positions.
@@ -224,6 +226,7 @@ export function useScene(options: Options): void {
     maxPixelRatio,
     maxCanvasPixels,
     presentation,
+    allowViewportClip,
     canvasContainer,
     foreground,
   } = options
@@ -299,9 +302,13 @@ export function useScene(options: Options): void {
         ![...glasses.current.keys()].some((pane) => marker === pane || marker.contains(pane))
       )
     }
-    const compiler = createSceneCompiler(markDirty, nativeForegroundRoot)
+    const compiler = createSceneCompiler(
+      markDirty,
+      nativeForegroundRoot,
+      presentation === 'glass-only'
+    )
     const viewportCompiler = canvasContainer
-      ? createSceneCompiler(markDirty, nativeForegroundRoot)
+      ? createSceneCompiler(markDirty, nativeForegroundRoot, presentation === 'glass-only')
       : undefined
     const paneResize = presentation === 'glass-only' ? new ResizeObserver(markDirty) : undefined
     const observedPanes = new Set<HTMLElement>()
@@ -483,6 +490,13 @@ export function useScene(options: Options): void {
       }
       // Controlled React fields can change their value property without a DOM mutation.
       for (const [field, value] of formValues) {
+        // A field can become sensitive after it was last compiled. Never read
+        // it again once its element or an ancestor is marked as ignored.
+        if (field.closest('[data-liquid-glass-ignore]')) {
+          formValues.delete(field)
+          dirty = true
+          continue
+        }
         if (field.value !== value) {
           formValues.set(field, field.value)
           dirty = true
@@ -868,8 +882,9 @@ export function useScene(options: Options): void {
             formValues = new Map()
             for (const { element } of compiled.targets) {
               if (
-                (element instanceof HTMLInputElement && element.type !== 'password') ||
-                element instanceof HTMLTextAreaElement
+                !element.closest('[data-liquid-glass-ignore]') &&
+                ((element instanceof HTMLInputElement && element.type !== 'password') ||
+                  element instanceof HTMLTextAreaElement)
               )
                 formValues.set(element, element.value)
             }
@@ -988,7 +1003,15 @@ export function useScene(options: Options): void {
                   host,
                   glasses.current,
                   { width, height },
-                  canExpand ? overscroll : undefined
+                  canExpand ? overscroll : undefined,
+                  allowViewportClip &&
+                    !bouncing &&
+                    unscaledViewport &&
+                    (!window.visualViewport ||
+                      (Math.abs(window.visualViewport.width - width) < 0.01 &&
+                        Math.abs(window.visualViewport.height - height) < 0.01 &&
+                        Math.abs(window.visualViewport.offsetLeft) < 0.01 &&
+                        Math.abs(window.visualViewport.offsetTop) < 0.01))
                 )
               : undefined
           let glassClipSupported = true
@@ -1263,7 +1286,10 @@ export function useScene(options: Options): void {
     )
     const outsideStyles = new MutationObserver(markDirty)
     for (let ancestor: HTMLElement | null = host; ancestor; ancestor = ancestor.parentElement) {
-      outsideStyles.observe(ancestor, { attributes: true, attributeFilter: ['class', 'style'] })
+      outsideStyles.observe(ancestor, {
+        attributes: true,
+        attributeFilter: ['aria-hidden', 'class', 'style'],
+      })
     }
     outsideStyles.observe(document.head, { subtree: true, childList: true, characterData: true })
     const resize = new ResizeObserver(markDirty)
@@ -1379,6 +1405,7 @@ export function useScene(options: Options): void {
     maxPixelRatio,
     maxCanvasPixels,
     presentation,
+    allowViewportClip,
     canvasContainer,
     foreground,
   ])

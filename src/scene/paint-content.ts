@@ -189,13 +189,95 @@ export function createAssetCache(invalidate: () => void) {
   }
 }
 
+export interface SimpleUnderline {
+  offset: number
+  thickness: number
+  color: string
+}
+
+/** Only the explicit solid, non-skipping underline has a predictable Canvas equivalent. */
+export function inspectSimpleUnderline(
+  node: Text,
+  parent: HTMLElement,
+  root: HTMLElement,
+  readStyle: (element: Element) => CSSStyleDeclaration
+): SimpleUnderline | null {
+  if (!root.contains(parent) || parent.childNodes.length !== 1 || parent.firstChild !== node)
+    return null
+  try {
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    const fragments = Array.from(range.getClientRects())
+    if (
+      fragments.length !== 1 ||
+      ![fragments[0]?.left, fragments[0]?.top, fragments[0]?.width, fragments[0]?.height].every(
+        Number.isFinite
+      ) ||
+      !fragments[0] ||
+      fragments[0].width <= 0 ||
+      fragments[0].height <= 0
+    )
+      return null
+    const style = readStyle(parent)
+    const property = (name: string) => style.getPropertyValue(name).trim().toLowerCase()
+    const line = property('text-decoration-line') || style.textDecorationLine?.trim().toLowerCase()
+    const decorationStyle = property('text-decoration-style')
+    const skipInk = property('text-decoration-skip-ink')
+    const position = property('text-underline-position')
+    const offset = property('text-underline-offset')
+    const thickness = property('text-decoration-thickness')
+    const color = property('text-decoration-color')
+    const textColor = style.color?.trim().toLowerCase()
+    if (
+      line !== 'underline' ||
+      decorationStyle !== 'solid' ||
+      skipInk !== 'none' ||
+      position !== 'auto' ||
+      !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)px$/.test(offset) ||
+      !/^(?:\d+(?:\.\d*)?|\.\d+)px$/.test(thickness) ||
+      !textColor ||
+      !/^rgb\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*\)$/.test(textColor) ||
+      (color !== 'currentcolor' && color !== textColor)
+    )
+      return null
+    const offsetValue = Number.parseFloat(offset)
+    const thicknessValue = Number.parseFloat(thickness)
+    if (
+      !Number.isSafeInteger(offsetValue) ||
+      Math.abs(offsetValue) > 256 ||
+      !Number.isSafeInteger(thicknessValue) ||
+      thicknessValue < 1 ||
+      thicknessValue > 64
+    )
+      return null
+    for (let ancestor = parent.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      const ancestorStyle = readStyle(ancestor)
+      const decoration = (
+        ancestorStyle.textDecorationLine || ancestorStyle.getPropertyValue('text-decoration-line')
+      )
+        .trim()
+        .toLowerCase()
+      if (decoration !== 'none') return null
+      if (ancestor === root)
+        return { offset: offsetValue, thickness: thicknessValue, color: textColor }
+    }
+    return parent === root
+      ? { offset: offsetValue, thickness: thicknessValue, color: textColor }
+      : null
+  } catch {
+    return null
+  }
+}
+
 export interface TextPaintOptions {
   insets?: { left: number; top: number; right: number; bottom: number }
   fill?: string
   stroke?: { color: string; width: number }
   shadow?: { color: string; x: number; y: number; blur: number }
-  /** Reject a bitmap if any actual glyph, stroke, or shadow would be clipped. */
+  /** Reject a bitmap if any actual glyph, stroke, shadow, or underline would be clipped. */
   verifyBounds?: boolean
+  /** A caller-proven explicit solid underline; omitted for legacy painting. */
+  underline?: SimpleUnderline
 }
 
 export function paintText(
@@ -236,6 +318,7 @@ export function paintText(
     context.letterSpacing = style.letterSpacing === 'normal' ? '0px' : style.letterSpacing
   const metrics = context.measureText('Mg')
   const ascent = metrics.fontBoundingBoxAscent ?? metrics.actualBoundingBoxAscent
+  if (options.verifyBounds && !Number.isFinite(ascent)) throw new Error('Text ascent unavailable')
   const lines: { x: number; y: number; text: string }[] = []
   const range = document.createRange()
   let index = 0
@@ -266,7 +349,8 @@ export function paintText(
         ink.actualBoundingBoxAscent,
         ink.actualBoundingBoxDescent,
       ]
-      if (!values.every(Number.isFinite)) throw new Error('Text ink bounds unavailable')
+      if (!values.every(Number.isFinite) || (options.underline && !Number.isFinite(ink.width)))
+        throw new Error('Text ink bounds unavailable')
       const stroke = (options.stroke?.width ?? 0) / 2
       const left = x - ink.actualBoundingBoxLeft - stroke
       const right = x + ink.actualBoundingBoxRight + stroke
@@ -274,10 +358,23 @@ export function paintText(
       const bottom = y + ink.actualBoundingBoxDescent + stroke
       const shadow = options.shadow
       const halo = shadow ? shadow.blur * 2 : 0
-      const minX = Math.min(left, shadow ? left + shadow.x - halo : left)
-      const maxX = Math.max(right, shadow ? right + shadow.x + halo : right)
-      const minY = Math.min(top, shadow ? top + shadow.y - halo : top)
-      const maxY = Math.max(bottom, shadow ? bottom + shadow.y + halo : bottom)
+      const underline = options.underline
+      const minX = Math.min(left, shadow ? left + shadow.x - halo : left, underline ? x : left)
+      const maxX = Math.max(
+        right,
+        shadow ? right + shadow.x + halo : right,
+        underline ? x + ink.width : right
+      )
+      const minY = Math.min(
+        top,
+        shadow ? top + shadow.y - halo : top,
+        underline ? y + underline.offset : top
+      )
+      const maxY = Math.max(
+        bottom,
+        shadow ? bottom + shadow.y + halo : bottom,
+        underline ? y + underline.offset + underline.thickness : bottom
+      )
       const antialias = 1 / ratio
       if (
         minX < -insets.left + antialias ||
@@ -287,9 +384,19 @@ export function paintText(
       )
         throw new Error('Text effect exceeds the bitmap bounds')
     }
+    if (options.underline) {
+      context.fillStyle = options.underline.color
+      context.fillRect(
+        x,
+        y + options.underline.offset,
+        context.measureText(text).width,
+        options.underline.thickness
+      )
+      context.fillStyle = options.fill ?? style.color
+    }
     context.fillText(text, x, y)
     if (options.stroke) context.strokeText(text, x, y)
-    if (style.textDecorationLine.includes('underline')) {
+    if (!options.underline && style.textDecorationLine.includes('underline')) {
       context.fillRect(
         x,
         y + Math.max(1, Number.parseFloat(style.fontSize) * 0.08),
@@ -315,7 +422,8 @@ export function paintImage(
   height: number,
   ratio: number,
   style: CSSStyleDeclaration,
-  issues: Set<string>
+  issues: Set<string>,
+  options?: { exactClip?: boolean }
 ): HTMLCanvasElement {
   const canvas = document.createElement('canvas')
   canvas.width = Math.max(1, Math.ceil(width * ratio))
@@ -343,7 +451,7 @@ export function paintImage(
   height = Math.max(0, height - top - bottom)
   if (!width || !height) return canvas
   context.translate(left, top)
-  roundedPath(context, width, height, radii)
+  roundedPath(context, width, height, radii, options?.exactClip ?? false)
   context.clip()
   let drawWidth = width,
     drawHeight = height
@@ -376,18 +484,31 @@ export function paintImage(
   return canvas
 }
 
+/** Validate unsupported external and animated SVG content without rasterizing it. */
+export function validateSvg(svg: SVGSVGElement, issues: Set<string>): void {
+  if (svg.querySelector('animate, animateTransform, animateMotion, set'))
+    issues.add('SVG SMIL animation requires native HTML rendering')
+  if (svg.querySelector('foreignObject, image'))
+    issues.add('SVG foreignObject and embedded image sources require native HTML rendering')
+  for (const use of Array.from(svg.querySelectorAll('use'))) {
+    const href = use.getAttribute('href') ?? use.getAttribute('xlink:href') ?? ''
+    if (
+      !href.startsWith('#') ||
+      !Array.from(svg.querySelectorAll('[id]')).some((element) => `#${element.id}` === href)
+    )
+      issues.add('External SVG use references require native HTML rendering')
+  }
+}
+
 export function serializeSvg(
   svg: SVGSVGElement,
   width: number,
   height: number,
   issues: Set<string>
 ): string {
+  validateSvg(svg, issues)
   const clone = svg.cloneNode(true)
   if (!(clone instanceof SVGSVGElement)) throw new Error('Cannot clone SVG')
-  if (clone.querySelector('animate, animateTransform, animateMotion, set'))
-    issues.add('SVG SMIL animation requires native HTML rendering')
-  if (clone.querySelector('foreignObject, image'))
-    issues.add('SVG foreignObject and embedded image sources require native HTML rendering')
   const originals = [svg, ...Array.from(svg.querySelectorAll('*'))]
   const copies = [clone, ...Array.from(clone.querySelectorAll('*'))]
   originals.forEach((element, index) => {
@@ -428,14 +549,6 @@ export function serializeSvg(
   clone.style.overflow = 'hidden'
   clone.style.width = `${width}px`
   clone.style.height = `${height}px`
-  for (const use of Array.from(clone.querySelectorAll('use'))) {
-    const href = use.getAttribute('href') ?? use.getAttribute('xlink:href') ?? ''
-    if (
-      !href.startsWith('#') ||
-      !Array.from(clone.querySelectorAll('[id]')).some((element) => `#${element.id}` === href)
-    )
-      issues.add('External SVG use references require native HTML rendering')
-  }
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(clone))}`
 }
 

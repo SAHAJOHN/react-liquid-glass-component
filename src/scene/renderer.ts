@@ -1,6 +1,10 @@
 import type {
   GlassScene,
   SceneFrame,
+  SceneClip,
+  SceneClipGroup,
+  SceneFilteredPaint,
+  SceneFilteredGroup,
   SceneGlass,
   SceneItem,
   SceneOpacityPaint,
@@ -10,6 +14,7 @@ import type {
 import { canvasCrop, createCanvasCrop, declaresCanvasFormat, isSrgb8Canvas } from './canvas-crop'
 import { createStudioPass } from './studio-pass'
 import { createBackdropPass } from './backdrop-pass'
+import { createSpriteBlurPass } from './sprite-blur-pass'
 import { proveBackdropSampling } from './backdrop-sampling'
 import { samplingRelationToRegions, validSamplingRegion } from './sampling-boundary'
 import { studioSdfSource } from './studio-shader'
@@ -264,7 +269,10 @@ function createProgram(gl: WebGLRenderingContext): WebGLProgram {
 // removed. A canvas is bound to its original context type until it is replaced.
 const webgl2Outputs = new WeakSet<HTMLCanvasElement>()
 
-function sceneContext(canvas: HTMLCanvasElement, preferWebGL2: boolean): WebGLRenderingContext | null {
+function sceneContext(
+  canvas: HTMLCanvasElement,
+  preferWebGL2: boolean
+): WebGLRenderingContext | null {
   const attributes: WebGLContextAttributes = {
     alpha: false,
     antialias: false,
@@ -303,11 +311,27 @@ function uploadCanvasRegion(
     gl.pixelStorei(gl.UNPACK_SKIP_ROWS, source.height - crop.y - crop.height)
     if (resized) {
       gl.texImage2D(
-        gl.TEXTURE_2D, 0, gl.RGBA, crop.width, crop.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, source
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA,
+        crop.width,
+        crop.height,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        source
       )
     } else {
       gl.texSubImage2D(
-        gl.TEXTURE_2D, 0, 0, 0, crop.width, crop.height, gl.RGBA, gl.UNSIGNED_BYTE, source
+        gl.TEXTURE_2D,
+        0,
+        0,
+        0,
+        crop.width,
+        crop.height,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        source
       )
     }
   } finally {
@@ -330,7 +354,7 @@ export function createSceneRenderer(
   const textures = new Set<WebGLTexture>()
   const bitmaps = new Map<
     HTMLCanvasElement,
-    { texture: WebGLTexture; width: number; height: number }
+    { texture: WebGLTexture; width: number; height: number; revision: number | undefined }
   >()
   // Only unused, immutable compiler bitmaps count toward these limits. The
   // current scene remains pinned even when it exceeds the cache budget.
@@ -339,29 +363,60 @@ export function createSceneRenderer(
   const maxRetainedBytes = 8 * 1024 * 1024
   const maxRetainedCount = 128
   let retainedBytes = 0
+  let lastRevisionErrorCheck = -Infinity
+  let uncheckedRevisionUpload = false
   const media = new Map<HTMLVideoElement | HTMLCanvasElement, MediaTexture>()
   const cropCanvases = new Set<HTMLCanvasElement>()
   const nativeCropCanvases = new Set<HTMLCanvasElement>()
   const mediaStaging = createCanvasCrop()
-  let layerStaging:
-    | { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D }
-    | undefined
+  let layerStaging: { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D } | undefined
   let program: WebGLProgram | undefined
   let buffer: WebGLBuffer | null = null
   let framebuffer: WebGLFramebuffer | null = null
   let groupFramebuffer: WebGLFramebuffer | null = null
+  const nestedTargets: Array<{
+    framebuffer: WebGLFramebuffer
+    texture: WebGLTexture
+    width: number
+    height: number
+    backdrop?: {
+      snapshot: WebGLTexture
+      pass: ReturnType<typeof createBackdropPass>
+      pixels: number
+    }
+    clipComposite?: { framebuffer: WebGLFramebuffer; texture: WebGLTexture; pixels: number }
+  }> = []
   let scene: GlassScene | null = null
   let layeredItems: SceneGlass[] = []
   let disposed = false
   let failed = false
   let studioPass: ReturnType<typeof createStudioPass> | undefined
   let backdropPass: ReturnType<typeof createBackdropPass> | undefined
+  let spriteBlurPass: ReturnType<typeof createSpriteBlurPass> | undefined
 
+  const releaseNestedBackdrop = (target: (typeof nestedTargets)[number]) => {
+    if (!target.backdrop) return
+    target.backdrop.pass.dispose()
+    context.deleteTexture(target.backdrop.snapshot)
+    textures.delete(target.backdrop.snapshot)
+    delete target.backdrop
+  }
+
+  const releaseNestedClipComposite = (target: (typeof nestedTargets)[number]) => {
+    if (!target.clipComposite) return
+    context.deleteFramebuffer(target.clipComposite.framebuffer)
+    context.deleteTexture(target.clipComposite.texture)
+    textures.delete(target.clipComposite.texture)
+    delete target.clipComposite
+  }
   const dispose = () => {
     if (disposed) return
     disposed = true
+    nestedTargets.forEach(releaseNestedBackdrop)
+    nestedTargets.forEach(releaseNestedClipComposite)
     studioPass?.dispose()
     backdropPass?.dispose()
+    spriteBlurPass?.dispose()
     for (const texture of textures) context.deleteTexture(texture)
     textures.clear()
     bitmaps.clear()
@@ -377,6 +432,8 @@ export function createSceneRenderer(
     }
     if (framebuffer) context.deleteFramebuffer(framebuffer)
     if (groupFramebuffer) context.deleteFramebuffer(groupFramebuffer)
+    nestedTargets.forEach((target) => context.deleteFramebuffer(target.framebuffer))
+    nestedTargets.length = 0
     if (buffer) context.deleteBuffer(buffer)
     if (program) context.deleteProgram(program)
     scene = null
@@ -465,6 +522,76 @@ export function createSceneRenderer(
     let layerAtlasWidth = 0
     let layerAtlasHeight = 0
     let layerBatchingDisabled = false
+    const nestedPixelBudget = 2_000_000
+    let spriteBlurTargetPixels = 0
+    const nestedPixels = () =>
+      nestedTargets.reduce(
+        (total, target) =>
+          total +
+          target.width * target.height +
+          (target.backdrop?.pixels ?? 0) +
+          (target.clipComposite?.pixels ?? 0),
+        0
+      )
+    const activeScratchNeeds: Array<{ backdrop: boolean; clip: boolean } | undefined> = []
+    // Only tail depths above the current group are inactive. Keep them warm
+    // until a later allocation would otherwise exceed the shared budget.
+    const fitNestedBudget = (activeDepth: number, required: () => number) => {
+      let pixels = required()
+      if (!Number.isSafeInteger(pixels) || pixels < 0) return false
+      while (pixels > nestedPixelBudget && nestedTargets.length > activeDepth + 1) {
+        const target = nestedTargets.pop()
+        if (!target) break
+        releaseNestedBackdrop(target)
+        releaseNestedClipComposite(target)
+        context.deleteFramebuffer(target.framebuffer)
+        context.deleteTexture(target.texture)
+        textures.delete(target.texture)
+        pixels = required()
+      }
+      const current = nestedTargets[activeDepth]
+      const needed = activeScratchNeeds[activeDepth]
+      if (pixels > nestedPixelBudget && current && needed) {
+        if (!needed.backdrop) releaseNestedBackdrop(current)
+        if (!needed.clip) releaseNestedClipComposite(current)
+        pixels = required()
+      }
+      return Number.isSafeInteger(pixels) && pixels <= nestedPixelBudget
+    }
+    const estimatedBlurPixels = (
+      width: number,
+      height: number,
+      textureWidth: number,
+      textureHeight: number,
+      sigma: number
+    ) => {
+      if (sigma === 0) return 0
+      const padX = Math.ceil((3 * sigma * textureWidth) / width) + 2
+      const padY = Math.ceil((3 * sigma * textureHeight) / height) + 2
+      const pixels = (textureWidth + padX * 2) * (textureHeight + padY * 2) * 3 + 32
+      return Number.isSafeInteger(pixels) && pixels > 0 ? pixels : Infinity
+    }
+    const reserveNestedBlur = (pixels: number, inputPixels: number, activeDepth: number) => {
+      if (!nestedTargets.length) return true
+      if (!fitNestedBudget(activeDepth, () => nestedPixels() + inputPixels + pixels)) return false
+      if (
+        nestedPixels() + inputPixels + Math.max(spriteBlurTargetPixels, pixels) >
+        nestedPixelBudget
+      ) {
+        spriteBlurPass?.dispose()
+        spriteBlurPass = undefined
+        spriteBlurTargetPixels = 0
+      }
+      return true
+    }
+    const recordBlur = (result: {
+      textureWidth: number
+      textureHeight: number
+      ownership: 'input' | 'pass'
+    }) => {
+      if (result.ownership === 'pass')
+        spriteBlurTargetPixels = result.textureWidth * result.textureHeight * 3 + 32
+    }
 
     const releaseLayerAtlas = () => {
       if (layerAtlas) {
@@ -492,8 +619,17 @@ export function createSceneRenderer(
       if (layerAtlasWidth !== targetWidth || layerAtlasHeight !== targetHeight) {
         context.activeTexture(context.TEXTURE0)
         context.bindTexture(context.TEXTURE_2D, layerAtlas)
-        context.texImage2D(context.TEXTURE_2D, 0, context.RGBA, targetWidth, targetHeight, 0,
-          context.RGBA, context.UNSIGNED_BYTE, null)
+        context.texImage2D(
+          context.TEXTURE_2D,
+          0,
+          context.RGBA,
+          targetWidth,
+          targetHeight,
+          0,
+          context.RGBA,
+          context.UNSIGNED_BYTE,
+          null
+        )
         if (context.getError() !== context.NO_ERROR) return false
         layerAtlasWidth = targetWidth
         layerAtlasHeight = targetHeight
@@ -600,7 +736,7 @@ export function createSceneRenderer(
       bitmaps.delete(bitmap)
     }
 
-    const upload = (bitmap: HTMLCanvasElement) => {
+    const upload = (bitmap: HTMLCanvasElement, revision: number | undefined) => {
       if (
         bitmap.width <= 0 ||
         bitmap.height <= 0 ||
@@ -609,33 +745,40 @@ export function createSceneRenderer(
       ) {
         throw new Error('Scene bitmap exceeds texture limits')
       }
-      // Compiler snapshots are immutable. A resized canvas must be uploaded
-      // again, including when it returned after being retained offscreen.
       const existing = bitmaps.get(bitmap)
       if (bitmap.isConnected) mutableCanvases.add(bitmap)
-      if (
-        existing &&
-        !mutableCanvases.has(bitmap) &&
-        existing.width === bitmap.width &&
-        existing.height === bitmap.height
-      )
-        return false
-      if (existing) deleteBitmap(bitmap)
-      const texture = createTexture()
-      bitmaps.set(bitmap, { texture, width: bitmap.width, height: bitmap.height })
+      const reusable = existing && !mutableCanvases.has(bitmap)
+      const sameSize =
+        reusable && existing.width === bitmap.width && existing.height === bitmap.height
+      if (sameSize && existing.revision === revision) return 'unchanged' as const
+      if (existing && !reusable) deleteBitmap(bitmap)
+      const texture = reusable ? existing.texture : createTexture()
       context.activeTexture(context.TEXTURE0)
       context.bindTexture(context.TEXTURE_2D, texture)
       context.pixelStorei(context.UNPACK_FLIP_Y_WEBGL, 1)
       context.pixelStorei(context.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1)
-      context.texImage2D(
-        context.TEXTURE_2D,
-        0,
-        context.RGBA,
-        context.RGBA,
-        context.UNSIGNED_BYTE,
-        bitmap
-      )
-      return true
+      if (sameSize) {
+        context.texSubImage2D(
+          context.TEXTURE_2D,
+          0,
+          0,
+          0,
+          context.RGBA,
+          context.UNSIGNED_BYTE,
+          bitmap
+        )
+      } else {
+        context.texImage2D(
+          context.TEXTURE_2D,
+          0,
+          context.RGBA,
+          context.RGBA,
+          context.UNSIGNED_BYTE,
+          bitmap
+        )
+      }
+      bitmaps.set(bitmap, { texture, width: bitmap.width, height: bitmap.height, revision })
+      return sameSize ? ('updated' as const) : ('allocated' as const)
     }
 
     const drawSprite = (texture: WebGLTexture, rect: SceneRect) => {
@@ -865,8 +1008,10 @@ export function createSceneRenderer(
     const drawFlat = (
       item: SceneOpacityPaint,
       frame: SceneFrame,
+      target: WebGLFramebuffer,
       cropRegions?: readonly SceneRect[],
-      cropMargin = 0
+      cropMargin = 0,
+      activeDepth = -1
     ): boolean => {
       const rect = viewportRect(item.rect, item.space, frame)
       if (
@@ -879,6 +1024,85 @@ export function createSceneRenderer(
         rect.y + rect.height <= 0
       )
         return true
+      if (item.kind === 'sprite' && item.blur) {
+        const entry = bitmaps.get(item.bitmap)
+        if (!entry) return false
+        const sourceRect = viewportRect(item.blur.sourceRect, item.space, frame)
+        if (
+          ![
+            sourceRect.x,
+            sourceRect.y,
+            sourceRect.width,
+            sourceRect.height,
+            rect.x,
+            rect.y,
+            rect.width,
+            rect.height,
+            item.blur.sigma,
+            item.blur.rasterScale,
+          ].every(Number.isFinite) ||
+          sourceRect.width <= 0 ||
+          sourceRect.height <= 0 ||
+          item.blur.sigma < 0 ||
+          item.blur.rasterScale <= 0
+        )
+          return false
+        let blurred: ReturnType<ReturnType<typeof createSpriteBlurPass>['render']> | undefined
+        try {
+          const pixels = estimatedBlurPixels(
+            sourceRect.width,
+            sourceRect.height,
+            entry.width,
+            entry.height,
+            item.blur.sigma
+          )
+          if (!reserveNestedBlur(pixels, entry.width * entry.height, activeDepth)) return false
+          spriteBlurPass ??= createSpriteBlurPass(context, position)
+          blurred = spriteBlurPass.render({
+            texture: entry.texture,
+            textureWidth: entry.width,
+            textureHeight: entry.height,
+            width: sourceRect.width,
+            height: sourceRect.height,
+            sigma: item.blur.sigma,
+            rasterScale: item.blur.rasterScale,
+          })
+        } finally {
+          // Restore the renderer's shared state even when initialization or the pass fails.
+          context.useProgram(activeProgram)
+          context.bindBuffer(context.ARRAY_BUFFER, quadBuffer)
+          context.enableVertexAttribArray(position)
+          context.vertexAttribPointer(position, 2, context.FLOAT, false, 0, 0)
+          context.viewport(0, 0, targetWidth, targetHeight)
+          context.bindFramebuffer(context.FRAMEBUFFER, target)
+          context.blendEquation(context.FUNC_ADD)
+          context.blendFunc(context.ONE, context.ONE_MINUS_SRC_ALPHA)
+          context.enable(context.BLEND)
+          context.disable(context.SCISSOR_TEST)
+          context.activeTexture(context.TEXTURE1)
+          context.bindTexture(context.TEXTURE_2D, snapshotTexture)
+          context.activeTexture(context.TEXTURE0)
+          context.bindTexture(context.TEXTURE_2D, snapshotTexture)
+        }
+        if (!blurred || blurred.status !== 'ready') return false
+        recordBlur(blurred)
+        const expanded = {
+          x: sourceRect.x - blurred.insetX,
+          y: sourceRect.y - blurred.insetY,
+          width: blurred.width,
+          height: blurred.height,
+        }
+        if (
+          ![expanded.x, expanded.y, expanded.width, expanded.height].every(Number.isFinite) ||
+          (['x', 'y', 'width', 'height'] as const).some(
+            (key) => Math.abs(expanded[key] - rect[key]) > 0.0001
+          )
+        )
+          return false
+        if (!setClip(item, frame)) return true
+        drawSprite(blurred.texture, expanded)
+        return true
+      }
       if (!setClip(item, frame)) return true
       if (item.kind === 'sprite') {
         const texture = bitmaps.get(item.bitmap)?.texture
@@ -941,6 +1165,651 @@ export function createSceneRenderer(
       return true
     }
 
+    const nestedDepthLimit = 3
+    const ensureNestedTarget = (depth: number, width: number, height: number) => {
+      if (
+        depth >= nestedDepthLimit ||
+        !Number.isSafeInteger(width) ||
+        !Number.isSafeInteger(height) ||
+        width <= 0 ||
+        height <= 0 ||
+        width > maxTextureSize ||
+        height > maxTextureSize
+      )
+        return null
+      const current = nestedTargets[depth]
+      if (current && (current.width !== width || current.height !== height)) {
+        releaseNestedBackdrop(current)
+        releaseNestedClipComposite(current)
+      }
+      const required = () =>
+        nestedTargets.reduce(
+          (pixels, target, index) =>
+            pixels +
+            (index === depth ? 0 : target.width * target.height) +
+            (target.backdrop?.pixels ?? 0) +
+            (target.clipComposite?.pixels ?? 0),
+          width * height
+        )
+      if (!fitNestedBudget(depth, required)) return null
+      if (required() + spriteBlurTargetPixels > nestedPixelBudget) {
+        spriteBlurPass?.dispose()
+        spriteBlurPass = undefined
+        spriteBlurTargetPixels = 0
+      }
+      let target = nestedTargets[depth]
+      if (!target) {
+        const framebuffer = context.createFramebuffer()
+        if (!framebuffer) return null
+        let texture: WebGLTexture
+        try {
+          texture = createTexture()
+        } catch (error) {
+          context.deleteFramebuffer(framebuffer)
+          throw error
+        }
+        target = { framebuffer, texture, width: 0, height: 0 }
+        nestedTargets[depth] = target
+      }
+      if (target.width === width && target.height === height) return target
+      context.activeTexture(context.TEXTURE0)
+      context.bindTexture(context.TEXTURE_2D, target.texture)
+      context.texImage2D(
+        context.TEXTURE_2D,
+        0,
+        context.RGBA,
+        width,
+        height,
+        0,
+        context.RGBA,
+        context.UNSIGNED_BYTE,
+        null
+      )
+      context.bindFramebuffer(context.FRAMEBUFFER, target.framebuffer)
+      context.framebufferTexture2D(
+        context.FRAMEBUFFER,
+        context.COLOR_ATTACHMENT0,
+        context.TEXTURE_2D,
+        target.texture,
+        0
+      )
+      if (
+        context.checkFramebufferStatus(context.FRAMEBUFFER) !== context.FRAMEBUFFER_COMPLETE ||
+        context.getError() !== context.NO_ERROR
+      )
+        return null
+      target.width = width
+      target.height = height
+      return target
+    }
+
+    const ensureNestedBackdrop = (
+      target: (typeof nestedTargets)[number],
+      maskPixels: number,
+      activeDepth: number
+    ) => {
+      // A per-depth snapshot plus two ping-pong targets and up to 32 kernels.
+      const extra = target.backdrop ? 0 : target.width * target.height * 3 + 3200
+      const required = () => nestedPixels() + extra + maskPixels
+      if (!fitNestedBudget(activeDepth, required)) return null
+      if (required() + spriteBlurTargetPixels > nestedPixelBudget) {
+        spriteBlurPass?.dispose()
+        spriteBlurPass = undefined
+        spriteBlurTargetPixels = 0
+      }
+      if (target.backdrop) return target.backdrop
+      const snapshot = createTexture()
+      try {
+        context.activeTexture(context.TEXTURE0)
+        context.bindTexture(context.TEXTURE_2D, snapshot)
+        context.texImage2D(
+          context.TEXTURE_2D,
+          0,
+          context.RGBA,
+          target.width,
+          target.height,
+          0,
+          context.RGBA,
+          context.UNSIGNED_BYTE,
+          null
+        )
+        if (context.getError() !== context.NO_ERROR)
+          throw new Error('Nested backdrop allocation failed')
+        const pass = createBackdropPass(context, snapshot)
+        target.backdrop = { snapshot, pass, pixels: extra }
+        return target.backdrop
+      } catch (error) {
+        context.deleteTexture(snapshot)
+        textures.delete(snapshot)
+        throw error
+      }
+    }
+
+    const ensureNestedClipComposite = (
+      target: (typeof nestedTargets)[number],
+      activeDepth: number
+    ) => {
+      if (target.clipComposite) return target.clipComposite
+      const pixels = target.width * target.height
+      if (
+        !Number.isSafeInteger(pixels) ||
+        pixels <= 0 ||
+        !fitNestedBudget(activeDepth, () => nestedPixels() + pixels)
+      )
+        return null
+      if (nestedPixels() + pixels + spriteBlurTargetPixels > nestedPixelBudget) {
+        spriteBlurPass?.dispose()
+        spriteBlurPass = undefined
+        spriteBlurTargetPixels = 0
+      }
+      const framebuffer = context.createFramebuffer()
+      if (!framebuffer) return null
+      let texture: WebGLTexture | undefined
+      try {
+        texture = createTexture()
+        context.activeTexture(context.TEXTURE0)
+        context.bindTexture(context.TEXTURE_2D, texture)
+        context.texImage2D(
+          context.TEXTURE_2D,
+          0,
+          context.RGBA,
+          target.width,
+          target.height,
+          0,
+          context.RGBA,
+          context.UNSIGNED_BYTE,
+          null
+        )
+        context.bindFramebuffer(context.FRAMEBUFFER, framebuffer)
+        context.framebufferTexture2D(
+          context.FRAMEBUFFER,
+          context.COLOR_ATTACHMENT0,
+          context.TEXTURE_2D,
+          texture,
+          0
+        )
+        if (
+          context.checkFramebufferStatus(context.FRAMEBUFFER) !== context.FRAMEBUFFER_COMPLETE ||
+          context.getError() !== context.NO_ERROR
+        )
+          throw new Error('Clip composite allocation failed')
+        target.clipComposite = { framebuffer, texture, pixels }
+        return target.clipComposite
+      } catch {
+        context.deleteFramebuffer(framebuffer)
+        if (texture) {
+          context.deleteTexture(texture)
+          textures.delete(texture)
+        }
+        return null
+      }
+    }
+
+    type FilteredPaint = SceneFilteredPaint
+    const rebaseFilteredPaint = (
+      item: FilteredPaint,
+      frame: SceneFrame,
+      origin: SceneRect
+    ): FilteredPaint => {
+      const shift = (rect: SceneRect, space: 'document' | 'viewport'): SceneRect => {
+        const viewport = viewportRect(rect, space, frame)
+        return { ...viewport, x: viewport.x - origin.x, y: viewport.y - origin.y }
+      }
+      const clips: SceneClip[] = sceneClips(item).map((clip) => ({
+        ...clip,
+        rect: shift(clip.rect, clip.space),
+        space: 'viewport',
+      }))
+      const base = { rect: shift(item.rect, item.space), space: 'viewport' as const, clips }
+      if (item.kind === 'filtered-group' || item.kind === 'clip-group')
+        return {
+          ...item,
+          ...base,
+          sourceRect: shift(item.sourceRect, item.space),
+          items: item.items.map((child) => rebaseFilteredPaint(child, frame, origin)),
+        }
+      if (item.kind === 'sprite' && item.blur)
+        return {
+          ...item,
+          ...base,
+          blur: { ...item.blur, sourceRect: shift(item.blur.sourceRect, item.space) },
+        }
+      return { ...item, ...base }
+    }
+
+    const drawFilteredGroup = (
+      item: SceneFilteredGroup,
+      frame: SceneFrame,
+      parentFramebuffer: WebGLFramebuffer,
+      depth: number
+    ): boolean => {
+      const rect = viewportRect(item.rect, item.space, frame)
+      const source = viewportRect(item.sourceRect, item.space, frame)
+      if (
+        ![
+          rect.x,
+          rect.y,
+          rect.width,
+          rect.height,
+          source.x,
+          source.y,
+          source.width,
+          source.height,
+          item.opacity,
+          item.sigma,
+          item.rasterScale,
+        ].every(Number.isFinite) ||
+        rect.width <= 0 ||
+        rect.height <= 0 ||
+        source.width <= 0 ||
+        source.height <= 0 ||
+        item.opacity < 0 ||
+        item.opacity > 1 ||
+        item.sigma < 0 ||
+        item.rasterScale <= 0 ||
+        (item.brightness !== undefined && item.brightness !== 1)
+      )
+        return false
+      if (
+        item.opacity === 0 ||
+        rect.x >= frame.width ||
+        rect.y >= frame.height ||
+        rect.x + rect.width <= 0 ||
+        rect.y + rect.height <= 0
+      )
+        return true
+      const width = Math.ceil(source.width * item.rasterScale)
+      const height = Math.ceil(source.height * item.rasterScale)
+      const children = item.items.map((child) => rebaseFilteredPaint(child, frame, source))
+      if (
+        children.some((child) => {
+          const childRect = child.rect
+          return (
+            ![childRect.x, childRect.y, childRect.width, childRect.height].every(Number.isFinite) ||
+            childRect.width <= 0 ||
+            childRect.height <= 0 ||
+            childRect.x < -0.0001 ||
+            childRect.y < -0.0001 ||
+            childRect.x + childRect.width > source.width + 0.0001 ||
+            childRect.y + childRect.height > source.height + 0.0001
+          )
+        })
+      )
+        return false
+      const parentWidth = targetWidth
+      const parentHeight = targetHeight
+      let texture: WebGLTexture | undefined
+      activeScratchNeeds[depth] = {
+        backdrop: item.items.some((child) => child.kind === 'backdrop'),
+        clip: false,
+      }
+      try {
+        const target = ensureNestedTarget(depth, width, height)
+        if (!target) return false
+        targetWidth = width
+        targetHeight = height
+        const localFrame: SceneFrame = {
+          ...frame,
+          width: source.width,
+          height: source.height,
+          pixelRatio: item.rasterScale,
+          scrollX: 0,
+          scrollY: 0,
+        }
+        context.useProgram(activeProgram)
+        context.bindBuffer(context.ARRAY_BUFFER, quadBuffer)
+        context.enableVertexAttribArray(position)
+        context.vertexAttribPointer(position, 2, context.FLOAT, false, 0, 0)
+        context.uniform2f(uniforms.viewport, localFrame.width, localFrame.height)
+        context.uniform2f(uniforms.texel, 1 / width, 1 / height)
+        context.uniform1f(
+          uniforms.pixelRatio,
+          Math.min(width / localFrame.width, height / localFrame.height)
+        )
+        context.uniform1i(uniforms.hasGroupMask, 0)
+        context.viewport(0, 0, width, height)
+        context.bindFramebuffer(context.FRAMEBUFFER, target.framebuffer)
+        context.disable(context.SCISSOR_TEST)
+        context.disable(context.BLEND)
+        context.clearColor(0, 0, 0, 0)
+        context.clear(context.COLOR_BUFFER_BIT)
+        context.activeTexture(context.TEXTURE1)
+        context.bindTexture(context.TEXTURE_2D, snapshotTexture)
+        context.activeTexture(context.TEXTURE0)
+        context.bindTexture(context.TEXTURE_2D, snapshotTexture)
+        context.blendEquation(context.FUNC_ADD)
+        context.blendFunc(context.ONE, context.ONE_MINUS_SRC_ALPHA)
+        context.enable(context.BLEND)
+        for (const child of children) {
+          if (child.kind === 'filtered-group') {
+            if (!drawFilteredGroup(child, localFrame, target.framebuffer, depth + 1)) return false
+          } else if (child.kind === 'clip-group') {
+            if (!drawClipGroup(child, localFrame, target.framebuffer, depth + 1)) return false
+          } else if (child.kind === 'backdrop') {
+            const mask = bitmaps.get(child.bitmap)
+            if (!mask) return false
+            const backdrop = ensureNestedBackdrop(target, mask.width * mask.height, depth)
+            if (!backdrop) return false
+            if (
+              !backdrop.pass.render({
+                rect: viewportRect(child.rect, child.space, localFrame),
+                frame: localFrame,
+                framebuffer: target.framebuffer,
+                targetWidth: width,
+                targetHeight: height,
+                maxTextureSize,
+                sigma: child.sigma,
+                saturation: child.filterSaturation ?? 1,
+                brightness: child.filterBrightness ?? 1,
+                mask: mask.texture,
+                clips: sceneClips(child),
+                radius: child.radius,
+                opacity: child.opacity,
+                exactStorage: true,
+              })
+            ) {
+              releaseNestedBackdrop(target)
+              return false
+            }
+            context.useProgram(activeProgram)
+            context.bindBuffer(context.ARRAY_BUFFER, quadBuffer)
+            context.enableVertexAttribArray(position)
+            context.vertexAttribPointer(position, 2, context.FLOAT, false, 0, 0)
+            context.viewport(0, 0, width, height)
+            context.bindFramebuffer(context.FRAMEBUFFER, target.framebuffer)
+            context.blendEquation(context.FUNC_ADD)
+            context.blendFunc(context.ONE, context.ONE_MINUS_SRC_ALPHA)
+            context.enable(context.BLEND)
+            context.disable(context.SCISSOR_TEST)
+            context.activeTexture(context.TEXTURE1)
+            context.bindTexture(context.TEXTURE_2D, snapshotTexture)
+            context.activeTexture(context.TEXTURE0)
+            context.bindTexture(context.TEXTURE_2D, snapshotTexture)
+          } else if (child.kind === 'sprite' || child.kind === 'solid') {
+            if (!drawFlat(child, localFrame, target.framebuffer, undefined, 0, depth)) return false
+          } else return false
+        }
+        const pixels = estimatedBlurPixels(source.width, source.height, width, height, item.sigma)
+        if (!reserveNestedBlur(pixels, 0, depth)) return false
+        spriteBlurPass ??= createSpriteBlurPass(context, position)
+        const result = spriteBlurPass.render({
+          texture: target.texture,
+          textureWidth: width,
+          textureHeight: height,
+          width: source.width,
+          height: source.height,
+          sigma: item.sigma,
+          rasterScale: item.rasterScale,
+        })
+        if (result.status !== 'ready') return false
+        recordBlur(result)
+        const output = {
+          x: source.x - result.insetX,
+          y: source.y - result.insetY,
+          width: result.width,
+          height: result.height,
+        }
+        if (
+          ![output.x, output.y, output.width, output.height].every(Number.isFinite) ||
+          (['x', 'y', 'width', 'height'] as const).some(
+            (key) => Math.abs(output[key] - rect[key]) > 0.0001
+          )
+        )
+          return false
+        texture = result.texture
+      } finally {
+        activeScratchNeeds[depth] = undefined
+        targetWidth = parentWidth
+        targetHeight = parentHeight
+        context.useProgram(activeProgram)
+        context.bindBuffer(context.ARRAY_BUFFER, quadBuffer)
+        context.enableVertexAttribArray(position)
+        context.vertexAttribPointer(position, 2, context.FLOAT, false, 0, 0)
+        context.uniform2f(uniforms.viewport, frame.width, frame.height)
+        context.uniform2f(uniforms.texel, 1 / parentWidth, 1 / parentHeight)
+        context.uniform1f(
+          uniforms.pixelRatio,
+          Math.min(parentWidth / frame.width, parentHeight / frame.height)
+        )
+        context.uniform1i(uniforms.hasGroupMask, 0)
+        context.viewport(0, 0, parentWidth, parentHeight)
+        context.bindFramebuffer(context.FRAMEBUFFER, parentFramebuffer)
+        context.blendEquation(context.FUNC_ADD)
+        context.blendFunc(context.ONE, context.ONE_MINUS_SRC_ALPHA)
+        context.enable(context.BLEND)
+        context.disable(context.SCISSOR_TEST)
+        context.activeTexture(context.TEXTURE1)
+        context.bindTexture(context.TEXTURE_2D, snapshotTexture)
+        context.activeTexture(context.TEXTURE0)
+        context.bindTexture(context.TEXTURE_2D, snapshotTexture)
+      }
+      if (!texture) return false
+      if (!setClip(item, frame)) return true
+      drawSprite(texture, rect)
+      return true
+    }
+
+    // Unlike a CSS filter, overflow clipping does not create a backdrop root.
+    // Preserve the parent prefix while assembling a transparent child group.
+    const drawClipGroup = (
+      item: SceneClipGroup,
+      frame: SceneFrame,
+      parentFramebuffer: WebGLFramebuffer,
+      depth: number
+    ): boolean => {
+      const source = viewportRect(item.sourceRect, item.space, frame)
+      const rect = viewportRect(item.rect, item.space, frame)
+      const clips = sceneClips(item)
+      if (
+        clips.length !== 1 ||
+        item.opacity !== 1 ||
+        (item.brightness !== undefined && item.brightness !== 1) ||
+        ![source.x, source.y, source.width, source.height, item.rasterScale].every(
+          Number.isFinite
+        ) ||
+        source.width <= 0 ||
+        source.height <= 0 ||
+        item.rasterScale <= 0 ||
+        (['x', 'y', 'width', 'height'] as const).some(
+          (key) => Math.abs(rect[key] - source[key]) > 0.0001
+        ) ||
+        item.items.some((child) => child.kind === 'clip-group')
+      )
+        return false
+      if (
+        source.x >= frame.width ||
+        source.y >= frame.height ||
+        source.x + source.width <= 0 ||
+        source.y + source.height <= 0
+      )
+        return true
+      const parentWidth = targetWidth
+      const parentHeight = targetHeight
+      const ratioX = parentWidth / frame.width
+      const ratioY = parentHeight / frame.height
+      const width = Math.ceil(source.width * item.rasterScale)
+      const height = Math.ceil(source.height * item.rasterScale)
+      const x = Math.round(source.x * ratioX)
+      const top = Math.round(source.y * ratioY)
+      if (
+        ![ratioX, ratioY, width, height, x, top].every(Number.isFinite) ||
+        Math.abs(ratioX - item.rasterScale) > 0.0001 ||
+        Math.abs(ratioY - item.rasterScale) > 0.0001 ||
+        Math.abs(source.x * ratioX - x) > 0.001 ||
+        Math.abs(source.y * ratioY - top) > 0.001 ||
+        x < 0 ||
+        top < 0 ||
+        x + width > parentWidth ||
+        top + height > parentHeight
+      )
+        return false
+      const children = item.items.map((child) => rebaseFilteredPaint(child, frame, source))
+      if (
+        children.some((child) => {
+          const childRect = child.rect
+          const escapes =
+            childRect.x < -0.0001 ||
+            childRect.y < -0.0001 ||
+            childRect.x + childRect.width > source.width + 0.0001 ||
+            childRect.y + childRect.height > source.height + 0.0001
+          const cropSafe = child.kind === 'solid' || (child.kind === 'sprite' && !child.blur)
+          return (
+            ![childRect.x, childRect.y, childRect.width, childRect.height].every(Number.isFinite) ||
+            childRect.width <= 0 ||
+            childRect.height <= 0 ||
+            (escapes && !cropSafe)
+          )
+        })
+      )
+        return false
+      const localClips = clips.map((clip) => {
+        const viewport = viewportRect(clip.rect, clip.space, frame)
+        return {
+          ...clip,
+          rect: { ...viewport, x: viewport.x - source.x, y: viewport.y - source.y },
+          space: 'viewport' as const,
+        }
+      })
+      const localFrame: SceneFrame = {
+        ...frame,
+        width: source.width,
+        height: source.height,
+        pixelRatio: item.rasterScale,
+        scrollX: 0,
+        scrollY: 0,
+      }
+      let output: WebGLTexture | undefined
+      const needsBackdrop = item.items.some((child) => child.kind === 'backdrop')
+      activeScratchNeeds[depth] = { backdrop: needsBackdrop, clip: needsBackdrop }
+      try {
+        const target = ensureNestedTarget(depth, width, height)
+        if (!target) return false
+        targetWidth = width
+        targetHeight = height
+        const restoreLocal = (destination: WebGLFramebuffer) => {
+          context.useProgram(activeProgram)
+          context.bindBuffer(context.ARRAY_BUFFER, quadBuffer)
+          context.enableVertexAttribArray(position)
+          context.vertexAttribPointer(position, 2, context.FLOAT, false, 0, 0)
+          context.uniform2f(uniforms.viewport, localFrame.width, localFrame.height)
+          context.uniform2f(uniforms.texel, 1 / width, 1 / height)
+          context.uniform1f(
+            uniforms.pixelRatio,
+            Math.min(width / localFrame.width, height / localFrame.height)
+          )
+          context.uniform1i(uniforms.hasGroupMask, 0)
+          context.viewport(0, 0, width, height)
+          context.bindFramebuffer(context.FRAMEBUFFER, destination)
+          context.blendEquation(context.FUNC_ADD)
+          context.blendFunc(context.ONE, context.ONE_MINUS_SRC_ALPHA)
+          context.enable(context.BLEND)
+          context.disable(context.SCISSOR_TEST)
+          context.activeTexture(context.TEXTURE1)
+          context.bindTexture(context.TEXTURE_2D, snapshotTexture)
+          context.activeTexture(context.TEXTURE0)
+          context.bindTexture(context.TEXTURE_2D, snapshotTexture)
+        }
+        restoreLocal(target.framebuffer)
+        context.disable(context.BLEND)
+        context.clearColor(0, 0, 0, 0)
+        context.clear(context.COLOR_BUFFER_BIT)
+        context.enable(context.BLEND)
+        for (const child of children) {
+          if (child.kind === 'clip-group') return false
+          if (child.kind === 'filtered-group') {
+            if (!drawFilteredGroup(child, localFrame, target.framebuffer, depth + 1)) return false
+            continue
+          }
+          if (child.kind === 'sprite' || child.kind === 'solid') {
+            if (!drawFlat(child, localFrame, target.framebuffer, undefined, 0, depth)) return false
+            continue
+          }
+          if (child.kind !== 'backdrop') return false
+          const mask = bitmaps.get(child.bitmap)
+          if (!mask) return false
+          const composite = ensureNestedClipComposite(target, depth)
+          if (!composite) return false
+          context.disable(context.SCISSOR_TEST)
+          context.bindFramebuffer(context.FRAMEBUFFER, parentFramebuffer)
+          context.activeTexture(context.TEXTURE0)
+          context.bindTexture(context.TEXTURE_2D, composite.texture)
+          context.copyTexSubImage2D(
+            context.TEXTURE_2D,
+            0,
+            0,
+            0,
+            x,
+            parentHeight - top - height,
+            width,
+            height
+          )
+          restoreLocal(composite.framebuffer)
+          const clipItem = {
+            ...item,
+            rect: { x: 0, y: 0, width: source.width, height: source.height },
+            space: 'viewport' as const,
+            clips: localClips,
+          }
+          if (setClip(clipItem, localFrame)) drawSprite(target.texture, clipItem.rect)
+          const backdrop = ensureNestedBackdrop(target, mask.width * mask.height, depth)
+          if (
+            !backdrop ||
+            !backdrop.pass.render({
+              rect: viewportRect(child.rect, child.space, localFrame),
+              frame: localFrame,
+              framebuffer: target.framebuffer,
+              sourceFramebuffer: composite.framebuffer,
+              foregroundOnly: true,
+              foregroundOver: true,
+              targetWidth: width,
+              targetHeight: height,
+              maxTextureSize,
+              sigma: child.sigma,
+              saturation: child.filterSaturation ?? 1,
+              brightness: child.filterBrightness ?? 1,
+              mask: mask.texture,
+              clips: sceneClips(child),
+              radius: child.radius,
+              opacity: child.opacity,
+              exactStorage: true,
+            })
+          )
+            return false
+          restoreLocal(target.framebuffer)
+        }
+        output = target.texture
+      } finally {
+        activeScratchNeeds[depth] = undefined
+        targetWidth = parentWidth
+        targetHeight = parentHeight
+        context.useProgram(activeProgram)
+        context.bindBuffer(context.ARRAY_BUFFER, quadBuffer)
+        context.enableVertexAttribArray(position)
+        context.vertexAttribPointer(position, 2, context.FLOAT, false, 0, 0)
+        context.uniform2f(uniforms.viewport, frame.width, frame.height)
+        context.uniform2f(uniforms.texel, 1 / parentWidth, 1 / parentHeight)
+        context.uniform1f(
+          uniforms.pixelRatio,
+          Math.min(parentWidth / frame.width, parentHeight / frame.height)
+        )
+        context.uniform1i(uniforms.hasGroupMask, 0)
+        context.viewport(0, 0, parentWidth, parentHeight)
+        context.bindFramebuffer(context.FRAMEBUFFER, parentFramebuffer)
+        context.blendEquation(context.FUNC_ADD)
+        context.blendFunc(context.ONE, context.ONE_MINUS_SRC_ALPHA)
+        context.enable(context.BLEND)
+        context.disable(context.SCISSOR_TEST)
+        context.activeTexture(context.TEXTURE1)
+        context.bindTexture(context.TEXTURE_2D, snapshotTexture)
+        context.activeTexture(context.TEXTURE0)
+        context.bindTexture(context.TEXTURE_2D, snapshotTexture)
+      }
+      if (!output) return false
+      if (!setClip(item, frame)) return true
+      drawSprite(output, rect)
+      return true
+    }
+
     return {
       setScene(nextScene) {
         if (disposed || failed || context.isContextLost()) {
@@ -948,32 +1817,66 @@ export function createSceneRenderer(
         }
         scene = null
         try {
-          const nextBitmaps = new Set<HTMLCanvasElement>()
+          const nextBitmaps = new Map<HTMLCanvasElement, number | undefined>()
+          const addBitmap = (bitmap: HTMLCanvasElement, revision?: number) => {
+            if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 0))
+              throw new Error('Invalid scene bitmap revision')
+            if (nextBitmaps.has(bitmap) && nextBitmaps.get(bitmap) !== revision)
+              throw new Error('Conflicting scene bitmap revisions')
+            nextBitmaps.set(bitmap, revision)
+          }
           const nextMedia = new Set<HTMLVideoElement | HTMLCanvasElement>()
+          const canvasUses = new Map<HTMLCanvasElement, { count: number; eligible: boolean }>()
+          let requiredNestedDepth = 0
+          const clipDepths = new Set<number>()
+          const backdropDepths = new Set<number>()
+          const collect = (item: SceneItem, nested = false, depth = 0): void => {
+            if (item.kind === 'filtered-group' || item.kind === 'clip-group') {
+              requiredNestedDepth = Math.max(requiredNestedDepth, depth + 1)
+              if (item.kind === 'clip-group') clipDepths.add(depth)
+              item.items.forEach((child) => collect(child, true, depth + 1))
+              return
+            }
+            if (item.kind === 'backdrop' && nested && depth > 0) backdropDepths.add(depth - 1)
+            if (item.kind === 'opacity-group') {
+              if (item.mask) addBitmap(item.mask.bitmap)
+              item.items.forEach((child) => collect(child, true))
+              return
+            }
+            if (item.kind === 'sprite') addBitmap(item.bitmap, item.revision)
+            else if (item.kind === 'backdrop') addBitmap(item.bitmap)
+            if (item.kind === 'media') {
+              nextMedia.add(item.source)
+              if (item.source instanceof HTMLCanvasElement) {
+                const previous = canvasUses.get(item.source)
+                canvasUses.set(item.source, {
+                  count: (previous?.count ?? 0) + 1,
+                  eligible: !nested && item.fit === 'fill',
+                })
+              }
+            }
+            if (item.kind === 'glass' && item.map) addBitmap(item.map.bitmap)
+          }
+          nextScene.items.forEach((item) => collect(item))
           cropCanvases.clear()
           nativeCropCanvases.clear()
-          for (const item of nextScene.items) {
-            if (item.kind === 'opacity-group' && item.mask) nextBitmaps.add(item.mask.bitmap)
-            const paints = item.kind === 'opacity-group' ? item.items : [item]
-            for (const paint of paints) {
-              if (paint.kind === 'sprite' || paint.kind === 'backdrop')
-                nextBitmaps.add(paint.bitmap)
-              if (paint.kind === 'media') {
-                const source = paint.source
-                if (source instanceof HTMLCanvasElement) {
-                  // A second use may sample other pixels in the same frame.
-                  if (nextMedia.has(source)) {
-                    cropCanvases.delete(source)
-                    nativeCropCanvases.delete(source)
-                  } else if (item.kind !== 'opacity-group' && paint.fit === 'fill') {
-                    if (declaresCanvasFormat(source)) cropCanvases.add(source)
-                    else if (nativeUpload) nativeCropCanvases.add(source)
-                  }
-                }
-                nextMedia.add(source)
-              }
-              if (paint.kind === 'glass' && paint.map) nextBitmaps.add(paint.map.bitmap)
-            }
+          for (const [source, use] of canvasUses) {
+            if (use.count !== 1 || !use.eligible) continue
+            if (declaresCanvasFormat(source)) cropCanvases.add(source)
+            else if (nativeUpload) nativeCropCanvases.add(source)
+          }
+          nestedTargets.forEach((target, depth) => {
+            if (!clipDepths.has(depth)) releaseNestedClipComposite(target)
+            if (!backdropDepths.has(depth)) releaseNestedBackdrop(target)
+          })
+          while (nestedTargets.length > requiredNestedDepth) {
+            const target = nestedTargets.pop()
+            if (!target) continue
+            releaseNestedBackdrop(target)
+            releaseNestedClipComposite(target)
+            context.deleteFramebuffer(target.framebuffer)
+            context.deleteTexture(target.texture)
+            textures.delete(target.texture)
           }
           if (mediaStaging.source && !nextMedia.has(mediaStaging.source)) mediaStaging.release()
           // Application canvases are dynamic. Never retain a snapshot texture
@@ -984,7 +1887,7 @@ export function createSceneRenderer(
               deleteBitmap(source)
             }
           }
-          for (const bitmap of nextBitmaps) {
+          for (const bitmap of nextBitmaps.keys()) {
             const bytes = retainedBitmaps.get(bitmap)
             if (bytes === undefined) continue
             retainedBytes -= bytes
@@ -1011,12 +1914,24 @@ export function createSceneRenderer(
             if (!oldest) break
             deleteBitmap(oldest)
           }
-          let uploadedBitmaps = false
-          for (const bitmap of nextBitmaps) {
-            if (upload(bitmap)) uploadedBitmaps = true
+          let allocatedBitmaps = false
+          let updatedBitmaps = false
+          for (const [bitmap, revision] of nextBitmaps) {
+            const result = upload(bitmap, revision)
+            if (result === 'allocated') allocatedBitmaps = true
+            else if (result === 'updated') updatedBitmaps = true
           }
-          if (uploadedBitmaps && context.getError() !== context.NO_ERROR)
-            throw new Error('Cannot upload scene bitmaps')
+          if (updatedBitmaps) uncheckedRevisionUpload = true
+          const now = performance.now()
+          if (
+            allocatedBitmaps ||
+            (uncheckedRevisionUpload && now - lastRevisionErrorCheck >= 2000)
+          ) {
+            lastRevisionErrorCheck = now
+            uncheckedRevisionUpload = false
+            if (context.getError() !== context.NO_ERROR)
+              throw new Error('Cannot upload scene bitmaps')
+          }
           for (const source of nextMedia) {
             if (!media.has(source)) createMedia(source)
           }
@@ -1050,6 +1965,14 @@ export function createSceneRenderer(
         )
           return false
         try {
+          if (uncheckedRevisionUpload && performance.now() - lastRevisionErrorCheck >= 2000) {
+            lastRevisionErrorCheck = performance.now()
+            uncheckedRevisionUpload = false
+            if (context.getError() !== context.NO_ERROR) {
+              failed = true
+              return false
+            }
+          }
           if (!resize(frame)) {
             failed = true
             return false
@@ -1058,12 +1981,14 @@ export function createSceneRenderer(
           // scene framebuffer authoritative for subsequent panes while
           // requiring only one WebGL-to-2D copy for all panes in the frame.
           // Large/fragmented viewports retain the original per-pane path.
-          const layerRects = !layerBatchingDisabled && layeredItems.length > 1
-            ? layeredItems.map((item) => viewportRect(item.rect, item.space, frame))
-            : []
-          const plan = layerRects.length > 1
-            ? planLayerAtlas(layerRects, frame, targetWidth, targetHeight)
-            : null
+          const layerRects =
+            !layerBatchingDisabled && layeredItems.length > 1
+              ? layeredItems.map((item) => viewportRect(item.rect, item.space, frame))
+              : []
+          const plan =
+            layerRects.length > 1
+              ? planLayerAtlas(layerRects, frame, targetWidth, targetHeight)
+              : null
           let batchLayers = false
           if (plan && !layerBatchingDisabled) {
             try {
@@ -1079,7 +2004,10 @@ export function createSceneRenderer(
               releaseLayerAtlas()
             }
           }
-          const layerSlots = new Map<SceneGlass, { slot: LayerAtlasSlot; rect: SceneRect; copied: boolean }>()
+          const layerSlots = new Map<
+            SceneGlass,
+            { slot: LayerAtlasSlot; rect: SceneRect; copied: boolean }
+          >()
           if (batchLayers && plan) {
             for (let index = 0; index < layeredItems.length; index += 1) {
               const item = layeredItems[index]
@@ -1253,9 +2181,16 @@ export function createSceneRenderer(
                   try {
                     context.activeTexture(context.TEXTURE0)
                     context.bindTexture(context.TEXTURE_2D, layerAtlas)
-                    context.copyTexSubImage2D(context.TEXTURE_2D, 0, slot.atlasX,
-                      targetHeight - slot.atlasY - slot.height, slot.sourceX,
-                      targetHeight - slot.sourceY - slot.height, slot.width, slot.height)
+                    context.copyTexSubImage2D(
+                      context.TEXTURE_2D,
+                      0,
+                      slot.atlasX,
+                      targetHeight - slot.atlasY - slot.height,
+                      slot.sourceX,
+                      targetHeight - slot.sourceY - slot.height,
+                      slot.width,
+                      slot.height
+                    )
                   } catch {
                     layerBatchingDisabled = true
                     releaseLayerAtlas()
@@ -1265,7 +2200,8 @@ export function createSceneRenderer(
                   context.bindTexture(context.TEXTURE_2D, snapshotTexture)
                 } else {
                   present(viewport, rect)
-                  if (!copyLayerSnapshot(canvas, item.nativeLayer, rect, frame, item.studio)) return false
+                  if (!copyLayerSnapshot(canvas, item.nativeLayer, rect, frame, item.studio))
+                    return false
                   context.bindFramebuffer(context.FRAMEBUFFER, sceneFramebuffer)
                   // sceneTexture is attached to this framebuffer: it must not
                   // remain bound for sampling while subsequent items are drawn.
@@ -1452,7 +2388,7 @@ export function createSceneRenderer(
                   context.blendFunc(context.ONE, context.ONE_MINUS_SRC_ALPHA)
                   context.enable(context.BLEND)
                   context.activeTexture(context.TEXTURE0)
-                } else if (!drawFlat(child, frame)) return false
+                } else if (!drawFlat(child, frame, groupFramebuffer)) return false
               }
               context.bindFramebuffer(context.FRAMEBUFFER, sceneFramebuffer)
               if (setClip(item, frame)) {
@@ -1501,11 +2437,17 @@ export function createSceneRenderer(
               }
               continue
             }
+            if (item.kind === 'filtered-group') {
+              if (!drawFilteredGroup(item, frame, sceneFramebuffer, 0)) return false
+              continue
+            }
+            if (item.kind === 'clip-group') return false
             if (item.kind === 'sprite' || item.kind === 'media' || item.kind === 'solid') {
               if (
                 !drawFlat(
                   item,
                   frame,
+                  sceneFramebuffer,
                   backdropProof && cullOutsideRegions ? backdropProof.sourceRegions : undefined,
                   regionMargin + 3
                 )
@@ -1588,7 +2530,8 @@ export function createSceneRenderer(
               // WebGL reports copy errors through its error flag, not as JS
               // exceptions. Check once for the whole batch so bad atlas data
               // cannot be published as a successful frame.
-              if (context.getError() !== context.NO_ERROR) throw new Error('Cannot copy layer atlas')
+              if (context.getError() !== context.NO_ERROR)
+                throw new Error('Cannot copy layer atlas')
               let usedWidth = 0
               let usedHeight = 0
               for (const entry of layerSlots.values()) {
@@ -1621,10 +2564,20 @@ export function createSceneRenderer(
               }
               for (const [item, entry] of layerSlots) {
                 if (!entry.copied || !item.nativeLayer || !item.studio) continue
-                if (!copyLayerSnapshot(layerStaging.canvas, item.nativeLayer, entry.rect, frame, item.studio, {
-                  x: entry.slot.atlasX - entry.slot.sourceX,
-                  y: entry.slot.atlasY - entry.slot.sourceY,
-                })) throw new Error('Cannot present layer atlas')
+                if (
+                  !copyLayerSnapshot(
+                    layerStaging.canvas,
+                    item.nativeLayer,
+                    entry.rect,
+                    frame,
+                    item.studio,
+                    {
+                      x: entry.slot.atlasX - entry.slot.sourceX,
+                      y: entry.slot.atlasY - entry.slot.sourceY,
+                    }
+                  )
+                )
+                  throw new Error('Cannot present layer atlas')
               }
             } catch {
               layerBatchingDisabled = true

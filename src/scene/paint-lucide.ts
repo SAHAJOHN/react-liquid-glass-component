@@ -13,7 +13,13 @@ const unsupported: LucidePaint = { status: 'unsupported' }
 const zero = (value: string) => !value || value === '0' || value === '0px'
 const none = (value: string) => !value || value === 'none' || value === 'normal'
 
-function plainStyle(style: CSSStyleDeclaration): boolean {
+function strokeWidth(value: string): number | null {
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:px)?$/.test(value.trim())) return null
+  const result = Number.parseFloat(value)
+  return Number.isFinite(result) && result > 0 && result <= 16 ? result : null
+}
+
+function plainStyle(style: CSSStyleDeclaration, expectedWidth: number): boolean {
   const property = (name: string) => style.getPropertyValue(name).trim()
   return (
     ['inline', 'block', 'inline-block'].includes(style.display) &&
@@ -21,7 +27,7 @@ function plainStyle(style: CSSStyleDeclaration): boolean {
     Number(style.opacity) === 1 &&
     style.fill === 'none' &&
     Number(style.strokeOpacity) === 1 &&
-    ['2', '2px'].includes(style.strokeWidth) &&
+    strokeWidth(style.strokeWidth) === expectedWidth &&
     style.strokeLinecap === 'round' &&
     style.strokeLinejoin === 'round' &&
     none(style.strokeDasharray) &&
@@ -172,8 +178,10 @@ export function paintLucide(
   const aspect = element.getAttribute('preserveAspectRatio')?.trim()
   if (aspect && aspect !== 'xMidYMid' && aspect !== 'xMidYMid meet') return unsupported
   const rootStyle = getComputedStyle(element)
+  const width = strokeWidth(rootStyle.strokeWidth)
   if (
-    !plainStyle(rootStyle) ||
+    width === null ||
+    !plainStyle(rootStyle, width) ||
     !['hidden', 'clip'].includes(rootStyle.overflowX) ||
     !['hidden', 'clip'].includes(rootStyle.overflowY) ||
     rootStyle.objectFit !== 'fill' ||
@@ -232,7 +240,7 @@ export function paintLucide(
   const shapes: Shape[] = []
   for (const child of children) {
     const style = getComputedStyle(child)
-    if (!plainStyle(style) || style.stroke !== color) return unsupported
+    if (!plainStyle(style, width) || style.stroke !== color) return unsupported
     const value = shape(child, style)
     if (!value) return unsupported
     shapes.push(value)
@@ -244,6 +252,7 @@ export function paintLucide(
     padding,
     innerRadii,
     color,
+    width,
     shapes,
   ])
   const previous = cache.get(element)
@@ -261,7 +270,7 @@ export function paintLucide(
     context.clip()
     context.scale(contentWidth / 24, contentHeight / 24)
     context.strokeStyle = color
-    context.lineWidth = 2
+    context.lineWidth = width
     context.lineCap = 'round'
     context.lineJoin = 'round'
     for (const part of shapes) {

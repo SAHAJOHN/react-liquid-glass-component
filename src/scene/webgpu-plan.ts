@@ -1,14 +1,7 @@
 import { proveBackdropSampling } from './backdrop-sampling'
 import { sceneClips, viewportClip } from './clip-stack'
 import { samplingRelation, validSamplingRegion } from './sampling-boundary'
-import type {
-  GlassScene,
-  SceneFrame,
-  SceneItem,
-  SceneOpacityPaint,
-  SceneOpacityGroupPaint,
-  SceneRect,
-} from './types'
+import type { GlassScene, SceneFrame, SceneItem, SceneOpacityPaint, SceneRect } from './types'
 import { blurRadius, studioShift } from './studio-kernel'
 import { MAX_GPU_PAINTS } from './webgpu-paint'
 import type { WebGpuStudioGlass } from './webgpu-studio'
@@ -82,17 +75,23 @@ export function planWebGpuScene(
     samplingRelation(viewportClip(item, frame), bounds) === 'outside'
   const paints: (WebGpuPaint | Group)[] = []
   const sources = new Map<HTMLCanvasElement, SceneRect | null>()
-  const bitmaps = new Set<HTMLCanvasElement>()
+  const bitmaps = new Map<HTMLCanvasElement, number | undefined>()
+  function addBitmap(bitmap: HTMLCanvasElement, revision?: number) {
+    if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 0)) return false
+    if (bitmaps.has(bitmap)) return bitmaps.get(bitmap) === revision
+    bitmaps.set(bitmap, revision)
+    return true
+  }
   let afterLens = false
   let count = 0
-  function flat(item: SceneOpacityGroupPaint): item is WebGpuPaint {
+  function flat(item: SceneItem): item is WebGpuPaint {
     if (++count > MAX_GPU_PAINTS) return false
     switch (item.kind) {
       case 'solid':
         return true
       case 'sprite':
-        bitmaps.add(item.bitmap)
-        return true
+        // The Studio blur is for the pane. A sprite's own blur needs a separate pass.
+        return !item.blur && addBitmap(item.bitmap, item.revision)
       case 'media':
         if (item.fit !== 'fill' || !(item.source instanceof HTMLCanvasElement)) return false
         // A repeated canvas can sample different pixels for each placement.
@@ -117,8 +116,7 @@ export function planWebGpuScene(
       if (!children.length) continue
       if (afterLens || !children.every(flat) || ++count > MAX_GPU_PAINTS) return null
       if (item.mask) {
-        if (!validSamplingRegion(item.mask.rect)) return null
-        bitmaps.add(item.mask.bitmap)
+        if (!validSamplingRegion(item.mask.rect) || !addBitmap(item.mask.bitmap)) return null
       }
       paints.push({ ...item, items: children })
     } else if (!outside(item)) {

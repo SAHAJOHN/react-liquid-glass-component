@@ -50,6 +50,10 @@ export interface BackdropPassInput {
   /** Read from a separate opaque scene, writing only the filtered foreground. */
   sourceFramebuffer?: WebGLFramebuffer
   foregroundOnly?: boolean
+  /** Composite filtered foreground over the destination instead of replacing it. */
+  foregroundOver?: boolean
+  /** Disable padded scratch allocation when a caller enforces a shared GPU pixel budget. */
+  exactStorage?: boolean
 }
 
 const blurFragment = (capacity: boolean) => `
@@ -418,9 +422,14 @@ export function createBackdropPass(gl: WebGLRenderingContext, snapshot: WebGLTex
           outputRegion,
           sourceFramebuffer,
           foregroundOnly = false,
+          foregroundOver = false,
+          exactStorage = false,
         } = input
         if (disposed || gl.isContextLost()) return false
-        if (foregroundOnly !== Boolean(sourceFramebuffer && sourceFramebuffer !== framebuffer))
+        if (
+          foregroundOnly !== Boolean(sourceFramebuffer && sourceFramebuffer !== framebuffer) ||
+          (foregroundOver && !foregroundOnly)
+        )
           return false
         if (
           ![
@@ -526,7 +535,8 @@ export function createBackdropPass(gl: WebGLRenderingContext, snapshot: WebGLTex
         resize(
           targetWidth,
           targetHeight,
-          frame.pixelRatio === 1 &&
+          !exactStorage &&
+            frame.pixelRatio === 1 &&
             Number.isInteger(frame.width) &&
             Number.isInteger(frame.height) &&
             targetWidth === frame.width &&
@@ -700,6 +710,11 @@ export function createBackdropPass(gl: WebGLRenderingContext, snapshot: WebGLTex
           outputRight - outputLeft,
           outputBottom - outputTop
         )
+        if (foregroundOver) {
+          gl.blendEquation(gl.FUNC_ADD)
+          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+          gl.enable(gl.BLEND)
+        }
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
         gl.activeTexture(gl.TEXTURE0)
         const discardCreatedKernels = () => {

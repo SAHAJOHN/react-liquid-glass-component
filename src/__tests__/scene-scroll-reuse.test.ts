@@ -277,6 +277,29 @@ describe('scroll style epoch', () => {
     }
   })
 
+  it.each(['self', 'ancestor'] as const)(
+    'disables reuse before inspecting protected form state when the marker is on %s',
+    (placement) => {
+      const wrapper = document.createElement('div')
+      const input = document.createElement('input')
+      input.type = 'text'
+      wrapper.append(input)
+      document.body.append(wrapper)
+      ;(placement === 'self' ? input : wrapper).setAttribute('data-liquid-glass-ignore', '')
+      for (const name of ['validity', 'checked', 'indeterminate', 'value', 'placeholder']) {
+        Object.defineProperty(input, name, {
+          configurable: true,
+          get: () => { throw new Error(`protected ${name} was read`) },
+        })
+      }
+      vi.spyOn(input, 'matches').mockImplementation(() => {
+        throw new Error('protected selector state was read')
+      })
+
+      expect(readScrollStyleEpoch()).toBeNull()
+    }
+  )
+
   it('observes imperative form state that changes CSS without an attribute mutation', () => {
     const input = document.createElement('input')
     input.type = 'checkbox'

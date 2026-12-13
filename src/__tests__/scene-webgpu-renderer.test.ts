@@ -106,6 +106,36 @@ afterEach(() => {
 })
 
 describe('WebGPU frame submission', () => {
+  it.each(['standalone', 'grouped'])(
+    'refreshes a %s SVG canvas only when its pixel revision changes',
+    async (mode) => {
+      const { scene, renderer, queue, media, glass } = await fixture()
+      const bitmap = document.createElement('canvas')
+      const render = (revision: number) => {
+        const icon = {
+          kind: 'sprite',
+          rect: pane,
+          space: 'viewport',
+          opacity: 1,
+          bitmap,
+          revision,
+        } satisfies SceneItem
+        const item: SceneItem =
+          mode === 'grouped'
+            ? { kind: 'opacity-group', rect: pane, space: 'viewport', opacity: 0.5, items: [icon] }
+            : icon
+        return renderer.render({ ...scene, items: [media, item, glass] }, frame)
+      }
+      const copies = () =>
+        queue.copyExternalImageToTexture.mock.calls.filter(([src]) => src.source === bitmap)
+      expect(render(0)).toBe(true)
+      expect(render(0)).toBe(true)
+      expect(copies()).toHaveLength(1)
+      expect(render(1)).toBe(true)
+      expect(copies()).toHaveLength(2)
+      renderer.dispose()
+    }
+  )
   it('bounds outstanding work and resumes with new pixels when the queue drains', async () => {
     const { scene, renderer, queue, completions } = await fixture()
     for (let i = 0; i < 3; i++) expect(renderer.render(scene, frame)).toBe(true)

@@ -66,7 +66,7 @@ function maskedRing() {
   }
   vi.spyOn(bitmap, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D)
   vi.mocked(paintBox).mockReturnValue(bitmap)
-  return { element, read, context }
+  return { element, read, context, pseudoStyle, bitmap }
 }
 
 afterEach(() => {
@@ -89,6 +89,23 @@ describe('pseudo-element ring compatibility', () => {
     expect(paintPseudoBox(element, '::before', 2, read).status).toBe('ready')
     expect(roundRect).toHaveBeenCalledTimes(2)
     expect(context.ellipse).not.toHaveBeenCalled()
+  })
+
+  it('binds native style methods when painting a masked pseudo through a proxy', () => {
+    const { element, read, pseudoStyle, bitmap } = maskedRing()
+    const original = pseudoStyle.getPropertyValue.bind(pseudoStyle)
+    Object.defineProperty(pseudoStyle, 'getPropertyValue', {
+      configurable: true,
+      value: function (this: CSSStyleDeclaration, name: string) {
+        if (this !== pseudoStyle) throw new TypeError('Illegal invocation')
+        return original(name)
+      },
+    })
+    vi.mocked(paintBox).mockImplementationOnce((style) => {
+      style.getPropertyValue('corner-shape')
+      return bitmap
+    })
+    expect(paintPseudoBox(element, '::before', 2, read).status).toBe('ready')
   })
 
   it('fails closed when neither rounded-rectangle API is available', () => {

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSceneCompiler } from '../scene/dom-scene'
+import type { GlassOptions } from '../scene/types'
 import type * as BoxModule from '../scene/paint-box'
 import type * as ShadowModule from '../scene/paint-shadow'
 
@@ -18,6 +19,7 @@ const frame = { width: 400, height: 800, pixelRatio: 1, scrollX: 0, scrollY: 0 }
 const pane = { x: 40, y: 20, width: 200, height: 80 }
 const activeError = 'Active text editing requires native HTML rendering'
 const groupError = 'CSS group opacity requires native HTML rendering'
+const protectedError = 'Protected native content cannot be safely excluded from glass sampling'
 
 function fixture(tag: 'input' | 'textarea' = 'input') {
   const root = document.createElement('main')
@@ -135,7 +137,7 @@ function fixture(tag: 'input' | 'textarea' = 'input') {
   } as unknown as CanvasRenderingContext2D)
   control.focus()
   const compiler = createSceneCompiler(() => {})
-  return { root, control, rootStyle, controlStyle, styles, makeStyle, bounds, compiler }
+  return { root, control, rootStyle, controlStyle, placeholderStyle, styles, makeStyle, bounds, compiler }
 }
 
 afterEach(() => {
@@ -145,6 +147,300 @@ afterEach(() => {
 })
 
 describe('active text editing outside glass sampling regions', () => {
+  it.each(['password', 'text'] as const)(
+    'does not read the value or placeholder of a protected %s input',
+    (type) => {
+      const { root, control, controlStyle, bounds } = fixture()
+      if (!(control instanceof HTMLInputElement)) throw new Error('Expected input')
+      control.type = type
+      control.setAttribute('data-liquid-glass-ignore', '')
+      controlStyle.value.contain = 'paint'
+      const value = vi.fn(() => { throw new Error('protected value was read') })
+      const placeholder = vi.fn(() => { throw new Error('protected placeholder was read') })
+      Object.defineProperty(control, 'value', { configurable: true, get: value })
+      Object.defineProperty(control, 'placeholder', { configurable: true, get: placeholder })
+      const compiler = createSceneCompiler(() => {}, null, true)
+
+      const outside = compiler.compile(root, new Map(), frame, 'white', pane)
+      expect(outside.issues).not.toContain(protectedError)
+      expect(outside.liveGeometry).toBe(true)
+      expect(outside.scrollTranslationSafe).not.toBe(true)
+      expect(outside.targets.some((target) => target.element === control)).toBe(false)
+
+      bounds.mockReturnValue(new DOMRect(40, 30, 180, 48))
+      expect(compiler.compile(root, new Map(), frame, 'white', pane).issues).toContain(protectedError)
+      expect(compiler.compile(root, new Map(), frame, 'white').issues).toContain(protectedError)
+      expect(value).not.toHaveBeenCalled()
+      expect(placeholder).not.toHaveBeenCalled()
+      compiler.dispose()
+    }
+  )
+
+  it('does not inspect textarea value, placeholder, or child text', () => {
+    const { root, control, controlStyle } = fixture('textarea')
+    if (!(control instanceof HTMLTextAreaElement)) throw new Error('Expected textarea')
+    control.setAttribute('data-liquid-glass-ignore', '')
+    controlStyle.value.contain = 'paint'
+    const value = vi.fn(() => { throw new Error('protected value was read') })
+    const placeholder = vi.fn(() => { throw new Error('protected placeholder was read') })
+    Object.defineProperty(control, 'value', { configurable: true, get: value })
+    Object.defineProperty(control, 'placeholder', { configurable: true, get: placeholder })
+    Object.defineProperty(control, 'textContent', { configurable: true, get: () => { throw new Error('protected text was read') } })
+    const compiler = createSceneCompiler(() => {}, null, true)
+    const result = compiler.compile(root, new Map(), frame, 'white', pane)
+    expect(result.issues).not.toContain(protectedError)
+    expect(result.targets.some((target) => target.element === control)).toBe(false)
+    expect(value).not.toHaveBeenCalled()
+    expect(placeholder).not.toHaveBeenCalled()
+    compiler.dispose()
+  })
+
+  it.each(['hidden', 'button', 'number'])(
+    'fails closed for protected unsupported input type %s without reading its value',
+    (type) => {
+      const { root, control } = fixture()
+      if (!(control instanceof HTMLInputElement)) throw new Error('Expected input')
+      control.type = type
+      control.setAttribute('data-liquid-glass-ignore', '')
+      const value = vi.fn(() => { throw new Error('protected value was read') })
+      Object.defineProperty(control, 'value', { configurable: true, get: value })
+      const compiler = createSceneCompiler(() => {}, null, true)
+      expect(compiler.compile(root, new Map(), frame, 'white', pane).issues).toContain(protectedError)
+      expect(value).not.toHaveBeenCalled()
+      compiler.dispose()
+    }
+  )
+
+  it('fails closed in non-glass-only mode without reading protected inputs', () => {
+    const { root, control } = fixture()
+    if (!(control instanceof HTMLInputElement)) throw new Error('Expected input')
+    control.setAttribute('data-liquid-glass-ignore', '')
+    const value = vi.fn(() => { throw new Error('protected value was read') })
+    Object.defineProperty(control, 'value', { configurable: true, get: value })
+    const compiler = createSceneCompiler(() => {})
+    expect(compiler.compile(root, new Map(), frame, 'white', pane).issues).toContain(protectedError)
+    expect(value).not.toHaveBeenCalled()
+    compiler.dispose()
+  })
+
+  it('fails closed on a protected wrapper without reading its nested input', () => {
+    const { root, control, styles, makeStyle } = fixture()
+    if (!(control instanceof HTMLInputElement)) throw new Error('Expected input')
+    const wrapper = document.createElement('div')
+    wrapper.setAttribute('data-liquid-glass-ignore', '')
+    root.insertBefore(wrapper, control)
+    wrapper.append(control)
+    styles.set(wrapper, makeStyle().value)
+    vi.spyOn(wrapper, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 590, 320, 70))
+    const value = vi.fn(() => { throw new Error('protected value was read') })
+    const placeholder = vi.fn(() => { throw new Error('protected placeholder was read') })
+    Object.defineProperty(control, 'value', { configurable: true, get: value })
+    Object.defineProperty(control, 'placeholder', { configurable: true, get: placeholder })
+    const compiler = createSceneCompiler(() => {}, null, true)
+    const result = compiler.compile(root, new Map(), frame, 'white', pane)
+    expect(result.issues).toContain(protectedError)
+    expect(result.targets.some((target) => target.element === control)).toBe(false)
+    expect(value).not.toHaveBeenCalled()
+    expect(placeholder).not.toHaveBeenCalled()
+    compiler.dispose()
+  })
+
+  it('fails closed if the protected marker encloses the scene root', () => {
+    const { root, control } = fixture()
+    if (!(control instanceof HTMLInputElement)) throw new Error('Expected input')
+    root.setAttribute('data-liquid-glass-ignore', '')
+    const value = vi.fn(() => { throw new Error('protected value was read') })
+    Object.defineProperty(control, 'value', { configurable: true, get: value })
+    const compiler = createSceneCompiler(() => {}, null, true)
+    expect(compiler.compile(root, new Map(), frame, 'white', pane).issues).toContain(protectedError)
+    expect(value).not.toHaveBeenCalled()
+    compiler.dispose()
+  })
+
+  it('fails closed when a protected subtree contains a managed glass pane', () => {
+    const { root, control, styles, makeStyle } = fixture()
+    if (!(control instanceof HTMLInputElement)) throw new Error('Expected input')
+    const wrapper = document.createElement('div')
+    const paneElement = document.createElement('div')
+    wrapper.setAttribute('data-liquid-glass-ignore', '')
+    root.insertBefore(wrapper, control)
+    wrapper.append(control, paneElement)
+    styles.set(wrapper, makeStyle().value)
+    vi.spyOn(wrapper, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 590, 320, 70))
+    const value = vi.fn(() => { throw new Error('protected value was read') })
+    Object.defineProperty(control, 'value', { configurable: true, get: value })
+    const glass: GlassOptions = {
+      radius: 0,
+      displacement: [0, 0, 0],
+      blur: 0,
+      saturation: 1,
+      color: 'transparent',
+      opacity: 0,
+    }
+    const compiler = createSceneCompiler(() => {}, null, true)
+    const result = compiler.compile(root, new Map([[paneElement, glass]]), frame, 'white', pane)
+    expect(result.issues).toContain(protectedError)
+    expect(result.scene.items.some((item) => item.kind === 'glass')).toBe(false)
+    expect(value).not.toHaveBeenCalled()
+    compiler.dispose()
+  })
+
+  it('fails closed for unbounded ancestors and rechecks when the control moves', () => {
+    const { root, control, controlStyle, rootStyle, bounds } = fixture()
+    control.setAttribute('data-liquid-glass-ignore', '')
+    controlStyle.value.contain = 'paint'
+    const compiler = createSceneCompiler(() => {}, null, true)
+    expect(compiler.compile(root, new Map(), frame, 'white', pane).issues).not.toContain(protectedError)
+    rootStyle.value.filter = 'blur(5px)'
+    expect(compiler.compile(root, new Map(), frame, 'white', pane).issues).toContain(protectedError)
+    rootStyle.value.filter = 'none'
+    rootStyle.extra.zoom = '2'
+    expect(compiler.compile(root, new Map(), frame, 'white', pane).issues).toContain(protectedError)
+    rootStyle.extra.zoom = '1'
+    bounds.mockReturnValue(new DOMRect(40, 30, 200, 48))
+    const overlapping = compiler.compile(root, new Map(), frame, 'white', pane)
+    expect(overlapping.issues).toContain(protectedError)
+    expect(overlapping.liveGeometry).toBe(true)
+    compiler.dispose()
+  })
+
+  it('uses viewport-space bounds for protected inputs after document scroll', () => {
+    const { root, control, controlStyle, bounds } = fixture()
+    control.setAttribute('data-liquid-glass-ignore', '')
+    controlStyle.value.contain = 'paint'
+    const compiler = createSceneCompiler(() => {}, null, true)
+    const scrolled = { ...frame, scrollY: 12_000 }
+    bounds.mockReturnValue(new DOMRect(40, 430, 300, 48))
+    expect(compiler.compile(root, new Map(), scrolled, 'white', pane).issues).not.toContain(
+      protectedError
+    )
+    bounds.mockReturnValue(new DOMRect(40, 30, 200, 48))
+    expect(compiler.compile(root, new Map(), scrolled, 'white', pane).issues).toContain(
+      protectedError
+    )
+    compiler.dispose()
+  })
+
+  it('skips a newly protected input on later compiles without reading it again', () => {
+    const { root, control, controlStyle } = fixture()
+    if (!(control instanceof HTMLInputElement)) throw new Error('Expected input')
+    control.blur()
+    const compiler = createSceneCompiler(() => {}, null, true)
+    const before = compiler.compile(root, new Map(), frame, 'white', pane)
+    expect(before.targets.some((target) => target.element === control)).toBe(true)
+    control.setAttribute('data-liquid-glass-ignore', '')
+    controlStyle.value.contain = 'paint'
+    const value = vi.fn(() => { throw new Error('protected value was read') })
+    Object.defineProperty(control, 'value', { configurable: true, get: value })
+    const after = compiler.compile(root, new Map(), frame, 'white', pane)
+    expect(after.issues).not.toContain(protectedError)
+    expect(after.targets.some((target) => target.element === control)).toBe(false)
+    expect(value).not.toHaveBeenCalled()
+    compiler.dispose()
+  })
+
+  it('fails closed if protected paint can reach the sampling region', () => {
+    const { root, control, controlStyle, bounds } = fixture()
+    control.setAttribute('data-liquid-glass-ignore', '')
+    controlStyle.value.contain = 'paint'
+    const compiler = createSceneCompiler(() => {}, null, true)
+    bounds.mockReturnValue(new DOMRect(40, 180, 180, 48))
+    controlStyle.value.outlineStyle = 'solid'
+    controlStyle.value.outlineWidth = '100px'
+    expect(compiler.compile(root, new Map(), frame, 'white', pane).issues).toContain(protectedError)
+    controlStyle.value.outlineStyle = 'none'
+    controlStyle.value.boxShadow = 'var(--unknown-shadow)'
+    expect(compiler.compile(root, new Map(), frame, 'white', pane).issues).toContain(protectedError)
+    compiler.dispose()
+  })
+
+  it('fails closed on placeholder shadow without reading the placeholder', () => {
+    const { root, control, controlStyle, placeholderStyle } = fixture()
+    if (!(control instanceof HTMLInputElement)) throw new Error('Expected input')
+    control.setAttribute('data-liquid-glass-ignore', '')
+    controlStyle.value.contain = 'paint'
+    placeholderStyle.value.textShadow = 'black 0px -100px 1px'
+    const placeholder = vi.fn(() => { throw new Error('protected placeholder was read') })
+    Object.defineProperty(control, 'placeholder', { configurable: true, get: placeholder })
+    const compiler = createSceneCompiler(() => {}, null, true)
+    expect(compiler.compile(root, new Map(), frame, 'white', pane).issues).toContain(protectedError)
+    expect(placeholder).not.toHaveBeenCalled()
+    compiler.dispose()
+  })
+
+  it('excludes a paint-contained input without inspecting generated pseudo content', () => {
+    const { root, control, controlStyle } = fixture()
+    if (!(control instanceof HTMLInputElement)) throw new Error('Expected input')
+    control.setAttribute('data-liquid-glass-ignore', '')
+    controlStyle.value.contain = 'paint'
+    const value = vi.fn(() => { throw new Error('protected value was read') })
+    const placeholder = vi.fn(() => { throw new Error('protected placeholder was read') })
+    Object.defineProperty(control, 'value', { configurable: true, get: value })
+    Object.defineProperty(control, 'placeholder', { configurable: true, get: placeholder })
+    const computed = vi.mocked(getComputedStyle)
+    const original = computed.getMockImplementation()
+    if (!original) throw new Error('Expected computed style fixture')
+    computed.mockImplementation((element, pseudo) => {
+      if (element === control && (pseudo === '::before' || pseudo === '::after'))
+        throw new Error('protected pseudo content was inspected')
+      return original(element, pseudo)
+    })
+    const compiler = createSceneCompiler(() => {}, null, true)
+    const result = compiler.compile(root, new Map(), frame, 'white', pane)
+    expect(result.issues).not.toContain(protectedError)
+    expect(result.targets.some((target) => target.element === control)).toBe(false)
+    expect(value).not.toHaveBeenCalled()
+    expect(placeholder).not.toHaveBeenCalled()
+    compiler.dispose()
+  })
+
+  it('fails closed without effective paint containment or with a nonzero clip margin', () => {
+    const { root, control, controlStyle } = fixture()
+    control.setAttribute('data-liquid-glass-ignore', '')
+    const compiler = createSceneCompiler(() => {}, null, true)
+    expect(compiler.compile(root, new Map(), frame, 'white', pane).issues).toContain(protectedError)
+    controlStyle.value.contain = 'paint'
+    controlStyle.extra['overflow-clip-margin'] = '20px'
+    expect(compiler.compile(root, new Map(), frame, 'white', pane).issues).toContain(protectedError)
+    controlStyle.extra['overflow-clip-margin'] = '0px'
+    expect(compiler.compile(root, new Map(), frame, 'white', pane).issues).not.toContain(protectedError)
+    compiler.dispose()
+  })
+
+  it('fails closed for a protected custom element without inspecting its contents', () => {
+    const { root, control, styles, makeStyle } = fixture()
+    if (!(control instanceof HTMLInputElement)) throw new Error('Expected input')
+    const wrapper = document.createElement('secret-field')
+    wrapper.setAttribute('data-liquid-glass-ignore', '')
+    root.insertBefore(wrapper, control)
+    wrapper.append(control)
+    styles.set(wrapper, makeStyle().value)
+    vi.spyOn(wrapper, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 590, 320, 70))
+    const value = vi.fn(() => { throw new Error('protected value was read') })
+    Object.defineProperty(control, 'value', { configurable: true, get: value })
+    const compiler = createSceneCompiler(() => {}, null, true)
+    expect(compiler.compile(root, new Map(), frame, 'white', pane).issues).toContain(protectedError)
+    expect(value).not.toHaveBeenCalled()
+    compiler.dispose()
+  })
+
+  it('fails closed on a protected wrapper containing text without inspecting that text', () => {
+    const { root, control, styles, makeStyle } = fixture()
+    const wrapper = document.createElement('div')
+    wrapper.setAttribute('data-liquid-glass-ignore', '')
+    const secret = document.createTextNode('test-only')
+    Object.defineProperty(secret, 'data', { configurable: true, get: () => { throw new Error('protected text was read') } })
+    Object.defineProperty(secret, 'textContent', { configurable: true, get: () => { throw new Error('protected textContent was read') } })
+    Object.defineProperty(wrapper, 'textContent', { configurable: true, get: () => { throw new Error('protected subtree text was read') } })
+    root.insertBefore(wrapper, control)
+    wrapper.append(secret, control)
+    styles.set(wrapper, makeStyle().value)
+    vi.spyOn(wrapper, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 590, 320, 70))
+    const compiler = createSceneCompiler(() => {}, null, true)
+    expect(compiler.compile(root, new Map(), frame, 'white', pane).issues).toContain(protectedError)
+    compiler.dispose()
+  })
+
   it.each(['input', 'textarea'] as const)(
     'keeps a focused %s native without falling back while it is outside the glass',
     (tag) => {

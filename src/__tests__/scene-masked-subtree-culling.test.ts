@@ -273,9 +273,11 @@ describe('off-region masked subtree', () => {
     expect(group.items[1]).toMatchObject({ kind: 'sprite' })
 
     grandchildStyle.opacity = '0.5'
-    expect(compiler.compile(root, new Map(), frame, 'white', pane).issues).toContain(
-      'CSS group opacity requires native HTML rendering'
-    )
+    const nested = compiler.compile(root, new Map(), frame, 'white', pane)
+    expect(nested.issues).not.toContain('CSS group opacity requires native HTML rendering')
+    expect(
+      nested.scene.items.some((item) => item.kind === 'opacity-group' && item.mask?.bitmap === mask)
+    ).toBe(true)
     compiler.dispose()
   })
 

@@ -1,4 +1,6 @@
 import { splitCss } from './paint-box'
+import { isSupportedIndividualTranslate } from './translate'
+import { hasIntersectingSubtreeMask } from './subtree-mask'
 import type { SceneRect } from './types'
 
 type StyleReader = (element: Element, pseudo?: string | null) => CSSStyleDeclaration
@@ -21,8 +23,27 @@ interface ProofInput {
   containsGlass: (element: Element) => boolean
 }
 
+export interface TransformPaintBoundsBudget {
+  remaining: number
+}
+
+export type TransformPaintBoundsProof =
+  | {
+      status: 'proven'
+      rect: SceneRect
+      watch: Element
+      strategy: 'clipped-subtree' | 'image-leaf' | 'masked-image'
+    }
+  | { status: 'unproven' }
+
+interface TransformProofInput extends Omit<ProofInput, 'canInclude' | 'shouldSkip'> {
+  shouldSkip: (element: Element) => boolean
+  budget: TransformPaintBoundsBudget
+}
+
 const omitted = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'NOSCRIPT', 'TEMPLATE'])
 const zero: Insets = { top: 0, right: 0, bottom: 0, left: 0 }
+const unproven = { status: 'unproven' } as const
 
 function finiteRect(rect: DOMRect): SceneRect | null {
   const result = { x: rect.left, y: rect.top, width: rect.width, height: rect.height }
@@ -38,6 +59,399 @@ function finiteRect(rect: DOMRect): SceneRect | null {
     result.height >= 0
     ? result
     : null
+}
+
+function finiteNumber(value: string): boolean {
+  return (
+    /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value) && Number.isFinite(Number(value))
+  )
+}
+
+function planarRotation(value: string | undefined): boolean {
+  const input = value?.trim() ?? ''
+  return (
+    !input ||
+    input === 'none' ||
+    (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:deg|rad|grad|turn)$/i.test(input) &&
+      Number.isFinite(Number.parseFloat(input)))
+  )
+}
+
+function planarScale(value: string | undefined): boolean {
+  const input = value?.trim() ?? ''
+  if (!input || input === 'none') return true
+  const components = input.split(/\s+/)
+  return components.length <= 2 && components.every(finiteNumber)
+}
+
+function planarTransform(style: CSSStyleDeclaration): boolean {
+  if (
+    (style.perspective && style.perspective !== 'none') ||
+    style.transformStyle === 'preserve-3d' ||
+    !isSupportedIndividualTranslate(style.translate) ||
+    !planarRotation(style.rotate) ||
+    !planarScale(style.scale)
+  )
+    return false
+
+  const transform = style.transform?.trim() ?? ''
+  if (!transform || transform === 'none') return true
+  if (typeof DOMMatrixReadOnly === 'undefined') return false
+  try {
+    const matrix = new DOMMatrixReadOnly(transform)
+    return (
+      matrix.is2D &&
+      [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f].every(Number.isFinite)
+    )
+  } catch {
+    return false
+  }
+}
+
+function safeZoom(style: CSSStyleDeclaration): boolean {
+  const zoom = style.getPropertyValue('zoom').trim()
+  return !zoom || zoom === 'normal' || zoom === '1' || zoom === '100%'
+}
+
+function isPaintClipRoot(style: CSSStyleDeclaration): boolean {
+  const display = style.display
+  const establishesBox = [
+    'block',
+    'flow-root',
+    'inline-block',
+    'flex',
+    'inline-flex',
+    'grid',
+    'inline-grid',
+  ].includes(display)
+  const clipsBothAxes =
+    ['hidden', 'clip'].includes(style.overflowX) && ['hidden', 'clip'].includes(style.overflowY)
+  const containsPaint = style.contain
+    .split(/\s+/)
+    .some((value) => ['paint', 'content', 'strict'].includes(value))
+  const clipMargin = style.getPropertyValue('overflow-clip-margin').trim()
+  const zeroClipMargin =
+    !clipMargin || clipMargin.split(/\s+/).every((part) => /^0(?:\.0+)?(?:px)?$/i.test(part))
+  return establishesBox && (clipsBothAxes || containsPaint) && zeroClipMargin
+}
+
+function hasBackdropFilter(style: CSSStyleDeclaration): boolean {
+  const standard = style.backdropFilter?.trim() ?? ''
+  const prefixed = style.getPropertyValue('-webkit-backdrop-filter').trim()
+  return Boolean((standard && standard !== 'none') || (prefixed && prefixed !== 'none'))
+}
+
+function hasMaskOrClip(style: CSSStyleDeclaration): boolean {
+  return Boolean(
+    (style.clipPath && style.clipPath !== 'none') ||
+    (style.maskImage && style.maskImage !== 'none') ||
+    (style.getPropertyValue('-webkit-mask-image').trim() &&
+      style.getPropertyValue('-webkit-mask-image').trim() !== 'none')
+  )
+}
+
+function hasNativeEscape(element: HTMLElement): boolean {
+  return (
+    element.shadowRoot !== null ||
+    element.localName.includes('-') ||
+    element.hasAttribute('popover') ||
+    (element.tagName === 'DIALOG' && element.hasAttribute('open')) ||
+    element instanceof HTMLInputElement ||
+    element instanceof HTMLTextAreaElement ||
+    element instanceof HTMLSelectElement ||
+    element instanceof HTMLButtonElement ||
+    element instanceof HTMLFormElement ||
+    element.matches('a[href],area[href],summary,[tabindex],[role="button"]') ||
+    element.isContentEditable ||
+    element instanceof HTMLCanvasElement ||
+    element instanceof HTMLVideoElement ||
+    element instanceof HTMLIFrameElement ||
+    element instanceof HTMLObjectElement ||
+    element instanceof HTMLEmbedElement ||
+    Boolean(document.fullscreenElement && element.contains(document.fullscreenElement))
+  )
+}
+
+function nonzeroOutline(style: CSSStyleDeclaration): boolean {
+  return style.outlineStyle !== 'none' && Number.parseFloat(style.outlineWidth) > 0
+}
+
+function hasUnboundedRootPaint(style: CSSStyleDeclaration): boolean {
+  const backgroundAttachment = style.backgroundAttachment.split(',').map((value) => value.trim())
+  return (
+    Boolean(style.filter && style.filter !== 'none') ||
+    hasBackdropFilter(style) ||
+    Boolean(style.boxShadow && style.boxShadow !== 'none') ||
+    nonzeroOutline(style) ||
+    style.borderImageSource !== 'none' ||
+    backgroundAttachment.some((value) => value && value !== 'scroll')
+  )
+}
+
+function establishesAbsoluteContainingBlock(style: CSSStyleDeclaration): boolean {
+  const contain = style.contain.split(/\s+/)
+  const willChange = style.willChange.split(',').map((value) => value.trim())
+  return Boolean(
+    (style.position !== 'static' && style.display !== 'contents') ||
+    (style.transform && style.transform !== 'none') ||
+    (style.translate && style.translate !== 'none') ||
+    (style.rotate && style.rotate !== 'none') ||
+    (style.scale && style.scale !== 'none') ||
+    (style.filter && style.filter !== 'none') ||
+    hasBackdropFilter(style) ||
+    contain.some((value) => ['layout', 'paint', 'content', 'strict'].includes(value)) ||
+    (style.containerType && style.containerType !== 'normal') ||
+    willChange.some((value) =>
+      ['transform', 'translate', 'rotate', 'scale', 'filter'].includes(value)
+    )
+  )
+}
+
+function absoluteDescendantIsClippedBy(
+  element: HTMLElement,
+  clipRoot: HTMLElement,
+  readStyle: StyleReader
+): boolean {
+  for (
+    let ancestor: Element | null = element.parentElement;
+    ancestor;
+    ancestor = ancestor.parentElement
+  ) {
+    if (!clipRoot.contains(ancestor)) return false
+    const style = readStyle(ancestor)
+    if (ancestor instanceof HTMLElement && establishesAbsoluteContainingBlock(style)) return true
+    if (ancestor === clipRoot) return false
+  }
+  return false
+}
+
+function consumeBudget(budget: TransformPaintBoundsBudget): boolean {
+  if (budget.remaining <= 0) return false
+  budget.remaining -= 1
+  return true
+}
+
+function proveClippedSubtreeBounds({
+  element,
+  root,
+  readStyle,
+  readRect,
+  shouldSkip,
+  containsGlass,
+  budget,
+}: TransformProofInput): TransformPaintBoundsProof {
+  if (!root.contains(element) || containsGlass(element)) return unproven
+
+  let clipRoot: HTMLElement | undefined
+  for (let current: Element | null = element; current; current = current.parentElement) {
+    if (current instanceof HTMLElement && isPaintClipRoot(readStyle(current))) {
+      clipRoot = current
+      break
+    }
+    if (current === root) break
+  }
+  if (!clipRoot || containsGlass(clipRoot)) return unproven
+
+  for (let ancestor: Element | null = clipRoot; ancestor; ancestor = ancestor.parentElement) {
+    const style = readStyle(ancestor)
+    if (!planarTransform(style) || !safeZoom(style)) return unproven
+    if ((style.filter && style.filter !== 'none') || hasBackdropFilter(style)) return unproven
+    if (ancestor === root) break
+    if (!ancestor.parentElement) return unproven
+  }
+
+  const rootStyle = readStyle(clipRoot)
+  if (hasUnboundedRootPaint(rootStyle)) return unproven
+  let visited = 0
+  const visit = (current: Element): boolean => {
+    if (shouldSkip(current) || omitted.has(current.tagName)) return true
+    if (!(current instanceof HTMLElement) || ++visited > 128 || !consumeBudget(budget)) return false
+    const style = readStyle(current)
+    if (style.display === 'none' || current.hasAttribute('hidden')) return true
+    if (
+      !planarTransform(style) ||
+      !safeZoom(style) ||
+      hasMaskOrClip(style) ||
+      hasNativeEscape(current) ||
+      (current !== clipRoot && style.position === 'fixed') ||
+      (current !== clipRoot &&
+        style.position === 'absolute' &&
+        !absoluteDescendantIsClippedBy(current, clipRoot, readStyle))
+    )
+      return false
+    for (const pseudo of ['::before', '::after'] as const) {
+      const pseudoStyle = readStyle(current, pseudo)
+      if (!planarTransform(pseudoStyle) || pseudoStyle.position === 'fixed') return false
+      if (
+        pseudoStyle.content &&
+        pseudoStyle.content !== 'none' &&
+        pseudoStyle.content !== 'normal' &&
+        pseudoStyle.position === 'absolute' &&
+        !establishesAbsoluteContainingBlock(style) &&
+        (current === clipRoot || !absoluteDescendantIsClippedBy(current, clipRoot, readStyle))
+      )
+        return false
+    }
+    for (const child of current.children) if (!visit(child)) return false
+    return true
+  }
+
+  if (!visit(clipRoot)) return unproven
+  const rect = finiteRect(readRect(clipRoot))
+  if (!rect || rect.width <= 0 || rect.height <= 0) return unproven
+  return {
+    status: 'proven',
+    rect: expand(rect, { top: 2, right: 2, bottom: 2, left: 2 }),
+    watch: clipRoot,
+    strategy: 'clipped-subtree',
+  }
+}
+
+function proveImageLeafBounds({
+  element,
+  root,
+  readStyle,
+  readRect,
+  budget,
+}: TransformProofInput): TransformPaintBoundsProof {
+  if (
+    !(element instanceof HTMLImageElement) ||
+    !root.contains(element) ||
+    element.hasChildNodes() ||
+    !consumeBudget(budget)
+  )
+    return unproven
+
+  for (let ancestor: Element | null = element; ancestor; ancestor = ancestor.parentElement) {
+    const style = readStyle(ancestor)
+    if (
+      !planarTransform(style) ||
+      !safeZoom(style) ||
+      (style.filter && style.filter !== 'none') ||
+      hasBackdropFilter(style)
+    )
+      return unproven
+    if (ancestor === root) break
+    if (!ancestor.parentElement) return unproven
+  }
+
+  const style = readStyle(element)
+  if (hasUnboundedRootPaint(style) || hasMaskOrClip(style)) return unproven
+  for (const pseudo of ['::before', '::after'] as const) {
+    const content = readStyle(element, pseudo).content
+    if (content && content !== 'none' && content !== 'normal') return unproven
+  }
+  const rect = finiteRect(readRect(element))
+  if (!rect || rect.width <= 0 || rect.height <= 0) return unproven
+  return {
+    status: 'proven',
+    rect: expand(rect, { top: 2, right: 2, bottom: 2, left: 2 }),
+    watch: element,
+    strategy: 'image-leaf',
+  }
+}
+
+/** A single CSS gradient mask clips a one-image subtree to its border box. */
+export function proveMaskedImageBounds({
+  element,
+  root,
+  readStyle,
+  readRect,
+  shouldSkip,
+  containsGlass,
+  budget,
+}: TransformProofInput): TransformPaintBoundsProof {
+  if (
+    !(element instanceof HTMLElement) ||
+    !root.contains(element) ||
+    containsGlass(element) ||
+    (!(element instanceof HTMLImageElement) &&
+      (element.children.length !== 1 ||
+        !(element.firstElementChild instanceof HTMLImageElement))) ||
+    [...element.childNodes].some((node) => node instanceof Text && node.data.trim()) ||
+    !consumeBudget(budget)
+  )
+    return unproven
+
+  const image = element instanceof HTMLImageElement ? element : element.firstElementChild
+  if (!(image instanceof HTMLImageElement)) return unproven
+  if (image.hasChildNodes() || shouldSkip(image) || !consumeBudget(budget)) return unproven
+  const style = readStyle(element)
+  const standard = style.maskImage?.trim() ?? ''
+  const prefixed = style.getPropertyValue('-webkit-mask-image').trim()
+  const mask = standard && standard !== 'none' ? standard : prefixed
+  const property = (name: string) => style.getPropertyValue(name).trim()
+  const initial = (value: string, expected: string) => !value || value === expected
+  const intersectingMask = splitCss(mask).length === 2 && hasIntersectingSubtreeMask(style)
+  if (
+    !/^linear-gradient\(/i.test(mask) ||
+    (splitCss(mask).length !== 1 && !intersectingMask) ||
+    /url\s*\(/i.test(mask) ||
+    (standard && standard !== 'none' && prefixed && prefixed !== 'none' && standard !== prefixed) ||
+    (!intersectingMask && !initial(property('mask-clip'), 'border-box')) ||
+    (!intersectingMask && !initial(property('-webkit-mask-clip'), 'border-box')) ||
+    (!intersectingMask && !initial(property('mask-composite'), 'add')) ||
+    (!intersectingMask &&
+      !['', 'add', 'source-over'].includes(property('-webkit-mask-composite'))) ||
+    !initial(property('mask-border-source'), 'none') ||
+    !initial(property('-webkit-mask-box-image-source'), 'none') ||
+    (style.clipPath && style.clipPath !== 'none') ||
+    !['relative', 'absolute', ...(element instanceof HTMLImageElement ? ['static'] : [])].includes(
+      style.position
+    ) ||
+    !['block', 'flow-root', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid'].includes(
+      style.display
+    ) ||
+    (style.contentVisibility && style.contentVisibility !== 'visible') ||
+    hasUnboundedRootPaint(style) ||
+    hasNativeEscape(element)
+  )
+    return unproven
+  const imageStyle = readStyle(image)
+  if (
+    imageStyle.position === 'fixed' ||
+    (imageStyle.contentVisibility && imageStyle.contentVisibility !== 'visible') ||
+    !planarTransform(imageStyle) ||
+    !safeZoom(imageStyle) ||
+    hasNativeEscape(image) ||
+    (image !== element &&
+      imageStyle.position === 'absolute' &&
+      !establishesAbsoluteContainingBlock(style))
+  )
+    return unproven
+  for (const current of [element, image]) {
+    for (const pseudo of ['::before', '::after'] as const) {
+      const generated = readStyle(current, pseudo)
+      if (generated.content && generated.content !== 'none' && generated.content !== 'normal')
+        return unproven
+    }
+  }
+  for (let ancestor: Element | null = element; ancestor; ancestor = ancestor.parentElement) {
+    const ancestorStyle = readStyle(ancestor)
+    if (
+      !planarTransform(ancestorStyle) ||
+      !safeZoom(ancestorStyle) ||
+      (ancestorStyle.filter && ancestorStyle.filter !== 'none') ||
+      hasBackdropFilter(ancestorStyle)
+    )
+      return unproven
+    if (ancestor === root) break
+    if (!ancestor.parentElement) return unproven
+  }
+  const rect = finiteRect(readRect(element))
+  if (!rect || rect.width <= 0 || rect.height <= 0) return unproven
+  return {
+    status: 'proven',
+    rect: expand(rect, { top: 2, right: 2, bottom: 2, left: 2 }),
+    watch: element,
+    strategy: 'masked-image',
+  }
+}
+
+export function proveTransformPaintBounds(input: TransformProofInput): TransformPaintBoundsProof {
+  const clipped = proveClippedSubtreeBounds(input)
+  if (clipped.status === 'proven') return clipped
+  return proveImageLeafBounds(input)
 }
 
 function union(a: SceneRect | undefined, b: SceneRect): SceneRect {

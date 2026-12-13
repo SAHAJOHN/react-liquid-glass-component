@@ -48,11 +48,11 @@ export async function createWebGpuRenderer(canvas: HTMLCanvasElement, onLost: ()
     const allowed = (width: number, height: number) =>
       width > 0 && height > 0 && width <= max && height <= max
     const classify = createSourceCheck()
-    const textures = new Map<HTMLCanvasElement, Target>()
+    const textures = new Map<HTMLCanvasElement, Target & { revision: number | null | undefined }>()
     let backdrop: Target | undefined
     let group: Target | undefined
     let inFlight = 0
-    const upload = (bitmap: HTMLCanvasElement, crop?: SceneRect) => {
+    const upload = (bitmap: HTMLCanvasElement, crop?: SceneRect, revision?: number) => {
       const width = crop?.width ?? bitmap.width
       const height = crop?.height ?? bitmap.height
       let target = textures.get(bitmap)
@@ -67,14 +67,16 @@ export async function createWebGpuRenderer(canvas: HTMLCanvasElement, onLost: ()
             GPUTextureUsage.TEXTURE_BINDING |
             GPUTextureUsage.RENDER_ATTACHMENT,
         })
-        target = { texture, view: texture.createView() }
+        target = { texture, view: texture.createView(), revision }
         textures.set(bitmap, target)
-      } else if (!crop) return target.view
+      } else if (!crop && target.revision === revision) return target.view
       device.queue.copyExternalImageToTexture(
         { source: bitmap, origin: crop ? [crop.x, crop.y] : [0, 0] },
         { texture: target.texture, premultipliedAlpha: true },
         size
       )
+      // Live crops must never be reused as unversioned static bitmaps.
+      target.revision = crop ? null : revision
       return target.view
     }
 
@@ -91,7 +93,7 @@ export async function createWebGpuRenderer(canvas: HTMLCanvasElement, onLost: ()
       if (!plan || (!plan.sources.size && !canvas.isConnected)) return false
       // Limit additional RGBA textures independently of the WebGL cache.
       let pixels = 0
-      for (const bitmap of plan.bitmaps) {
+      for (const bitmap of plan.bitmaps.keys()) {
         if (!allowed(bitmap.width, bitmap.height) || bitmap.isConnected || plan.sources.has(bitmap))
           return false
         pixels += bitmap.width * bitmap.height
@@ -174,7 +176,11 @@ export async function createWebGpuRenderer(canvas: HTMLCanvasElement, onLost: ()
           if (item.kind === 'media') {
             const media = live.get(item.source)!
             paint.draw(pass, item, media.texture, media.crop)
-          } else paint.draw(pass, item, item.kind === 'sprite' ? upload(item.bitmap) : null)
+          } else {
+            const view =
+              item.kind === 'sprite' ? upload(item.bitmap, undefined, item.revision) : null
+            paint.draw(pass, item, view)
+          }
         }
         paint.begin(frame, width, height, tile)
         let pass = begin(backdrop, scene.background)

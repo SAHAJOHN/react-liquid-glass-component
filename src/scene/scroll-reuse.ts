@@ -142,6 +142,11 @@ export function readScrollGeometry(
 /** CSSOM edits need not produce DOM mutations. Unreadable sheets disable reuse. */
 export function readScrollStyleEpoch(): string | null {
   try {
+    // Protected native controls can affect selectors outside their subtree
+    // through :has(), :invalid, :placeholder-shown and similar state. Reading
+    // that state would violate the protected-content contract, while omitting
+    // it could make an old scroll certificate unsafe. Disable reuse instead.
+    if (document.querySelector('[data-liquid-glass-ignore]')) return null
     const parts: string[] = []
     let count = 0
     let size = 0

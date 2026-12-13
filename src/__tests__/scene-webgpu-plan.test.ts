@@ -74,7 +74,12 @@ describe('WebGPU paint plan', () => {
     expect(result?.paints).toEqual([image, group])
     expect(result?.sources.size).toBe(1)
     expect(result?.sources.get(canvas)).toBeNull()
-    expect(result?.bitmaps).toEqual(new Set([mask.bitmap, sprite.bitmap]))
+    expect(result?.bitmaps).toEqual(
+      new Map([
+        [mask.bitmap, undefined],
+        [sprite.bitmap, undefined],
+      ])
+    )
     expect(plan(image, lens)?.sources.get(canvas)).toEqual(rect)
   })
   it('admits a static interlude only when all paints remain supported', () => {
@@ -90,6 +95,26 @@ describe('WebGPU paint plan', () => {
     expect(plan(image, { ...lens, clip: { rect, space: 'viewport', radius: 8 } })).toBeNull()
     expect(plan(image, { ...lens, nativeLayer: canvas })).toBeNull()
     expect(plan(...Array.from({ length: 257 }, () => sprite), lens)).toBeNull()
+  })
+  it('leaves Gaussian sprites and nested effects to the full compositor', () => {
+    const blurred = {
+      ...sprite,
+      blur: { kind: 'gaussian', sigma: 4, sourceRect: rect, rasterScale: 1 },
+    } satisfies SceneItem
+    expect(plan(image, blurred, lens)).toBeNull()
+    expect(plan(image, { ...sprite, kind: 'opacity-group', items: [blurred] }, lens)).toBeNull()
+    const group = { ...sprite, sourceRect: rect, rasterScale: 1, items: [sprite] }
+    expect(plan(image, { ...group, kind: 'clip-group' }, lens)).toBeNull()
+    expect(plan(image, { ...group, kind: 'filtered-group', sigma: 2 }, lens)).toBeNull()
+  })
+  it('rejects invalid revisions and conflicting uses of a mutable canvas', () => {
+    const updated = { ...sprite, revision: 1 }
+    expect(plan(image, updated, updated, lens)).not.toBeNull()
+    expect(plan(image, updated, { ...updated, revision: 2 }, lens)).toBeNull()
+    expect(plan(image, { ...updated, revision: -1 }, lens)).toBeNull()
+    expect(plan(image, updated, sprite, lens)).toBeNull()
+    const mask = { bitmap: sprite.bitmap, rect, space: 'viewport' as const }
+    expect(plan({ ...image, kind: 'opacity-group', items: [updated], mask }, lens)).toBeNull()
   })
   it('keeps samples at the far edge and culls only beyond the inward refraction and blur bound', () => {
     const region = studioSourceBounds(lens, frame, 1)!

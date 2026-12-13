@@ -28,6 +28,8 @@ export interface LiquidGlassSceneProps extends HTMLAttributes<HTMLDivElement> {
   maxCanvasPixels?: number
   /** Present managed panes only; native page content stays visible elsewhere. */
   presentation?: 'scene' | 'glass-only'
+  /** Allow glass-only panes to be partially clipped by the viewport. Default false. */
+  allowViewportClip?: boolean
   /** Fixed container enclosing every pane, used to keep the canvas with native controls. */
   canvasContainer?: HTMLElement | null
   /** Keep marked controls native, or opt into per-pane layered content. */
@@ -48,6 +50,7 @@ export const LiquidGlassScene = forwardRef<HTMLDivElement, LiquidGlassSceneProps
       maxPixelRatio = 2,
       maxCanvasPixels = 2_000_000,
       presentation = 'scene',
+      allowViewportClip = false,
       canvasContainer,
       foreground = 'canvas',
       onStatusChange,
@@ -101,6 +104,7 @@ export const LiquidGlassScene = forwardRef<HTMLDivElement, LiquidGlassSceneProps
       maxPixelRatio,
       maxCanvasPixels,
       presentation,
+      allowViewportClip,
       canvasContainer: canvasContainer ?? null,
       foreground,
       onStatusChange,

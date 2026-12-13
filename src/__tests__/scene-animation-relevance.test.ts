@@ -30,6 +30,7 @@ function style(): CSSStyleDeclaration {
     clipPath: 'none',
     maskImage: 'none',
     mixBlendMode: 'normal',
+    pointerEvents: 'auto',
     content: 'none',
   }
   for (const [key, value] of Object.entries(defaults))
@@ -44,6 +45,7 @@ function animation(
 ) {
   return {
     playState,
+    pending: false,
     effect: { target, pseudoElement: null, getKeyframes: () => frames },
   } as unknown as Animation
 }
@@ -100,7 +102,20 @@ function fixture() {
     animations: Animation[],
     sourceRegions: readonly SceneRect[] | undefined = regions
   ) => hasRelevantAnimations({ source, animations, regions: sourceRegions, panes: [pane] })
-  return { source, clip, target, pane, clipStyle, targetStyle, styles, read, rect, check }
+  return { source, clip, target, pane, clipStyle, targetStyle, pseudoStyle, styles, read, rect, check }
+}
+
+function anchorFixture() {
+  const context = fixture()
+  const anchor = document.createElement('i')
+  anchor.setAttribute('data-liquid-glass-nonpainting-anchor', '')
+  anchor.setAttribute('aria-hidden', 'true')
+  context.target.replaceWith(anchor)
+  context.styles.set(anchor, context.targetStyle)
+  context.targetStyle.opacity = '0'
+  context.targetStyle.pointerEvents = 'none'
+  context.rect.mockReturnValue(new DOMRect(10, 10, 200, 100))
+  return { ...context, anchor }
 }
 
 beforeEach(() => {
@@ -115,6 +130,111 @@ afterEach(() => {
 })
 
 describe('off-region animation relevance', () => {
+  it('ignores only an explicit invisible leaf anchor during 2D translation or positive scale', () => {
+    const { source, anchor, check } = anchorFixture()
+    const before = source.innerHTML
+    expect(check([animation(anchor, marquee)])).toBe(false)
+    expect(check([animation(anchor, [{ translate: '0px 0px' }, { translate: '0px -8px' }])])).toBe(false)
+    expect(check([animation(anchor, [
+      { transform: 'translateX(-50%) scale(1)' },
+      { transform: 'translateX(-50%) scale(1.06)' },
+    ])])).toBe(false)
+    expect(check([animation(anchor, [{ scale: '1' }, { scale: '1.06' }])])).toBe(false)
+    expect(check([animation(anchor, [
+      { transform: 'matrix(1, 0, 0, 1, 0, 0)' },
+      { transform: 'matrix(1.06, 0, 0, 1.06, 0, 0)' },
+    ])])).toBe(false)
+    expect(source.innerHTML).toBe(before)
+    expect(() => document.createElement('i').attachShadow({ mode: 'closed' })).toThrow()
+  })
+
+  it('fails closed when an anchor loses its opt-in, hidden, box, or passive properties', () => {
+    const { anchor, targetStyle, check } = anchorFixture()
+    const motion = [animation(anchor, marquee)]
+    expect(check(motion)).toBe(false)
+    anchor.removeAttribute('data-liquid-glass-nonpainting-anchor')
+    expect(check(motion)).toBe(true)
+    anchor.setAttribute('data-liquid-glass-nonpainting-anchor', '')
+    anchor.removeAttribute('aria-hidden')
+    expect(check(motion)).toBe(true)
+    anchor.setAttribute('aria-hidden', 'true')
+    targetStyle.opacity = '0.1'
+    expect(check(motion)).toBe(true)
+    targetStyle.opacity = ''
+    expect(check(motion)).toBe(true)
+    targetStyle.opacity = '0'
+    targetStyle.display = 'contents'
+    expect(check(motion)).toBe(true)
+    targetStyle.display = 'block'
+    targetStyle.pointerEvents = 'auto'
+    expect(check(motion)).toBe(true)
+  })
+
+  it('fails closed for children, custom built-ins, protected ancestry, or top-layer participation', () => {
+    const { anchor, clip, check } = anchorFixture()
+    const motion = [animation(anchor, marquee)]
+    anchor.append(document.createTextNode(' '))
+    expect(check(motion)).toBe(true)
+    anchor.replaceChildren()
+    anchor.setAttribute('is', 'x-anchor')
+    expect(check(motion)).toBe(true)
+    anchor.removeAttribute('is')
+    anchor.setAttribute('popover', 'auto')
+    expect(check(motion)).toBe(true)
+    anchor.removeAttribute('popover')
+    clip.setAttribute('data-liquid-glass-ignore', '')
+    expect(check(motion)).toBe(true)
+    clip.removeAttribute('data-liquid-glass-ignore')
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: anchor })
+    try {
+      expect(check(motion)).toBe(true)
+    } finally {
+      Reflect.deleteProperty(document, 'fullscreenElement')
+    }
+  })
+
+  it('does not ignore generated content or opacity effects on the anchor or ancestors', () => {
+    const { anchor, clip, pseudoStyle, check } = anchorFixture()
+    const moving = animation(anchor, marquee)
+    pseudoStyle.content = '"generated"'
+    expect(check([moving])).toBe(true)
+    pseudoStyle.content = 'none'
+    expect(check([moving])).toBe(false)
+    const opacity = animation(anchor, [{ opacity: 0 }, { opacity: 1 }])
+    expect(check([moving, opacity])).toBe(true)
+    const ancestorOpacity = animation(clip, [{ opacity: 0 }, { opacity: 1 }], 'paused')
+    Object.defineProperty(ancestorOpacity, 'pending', { value: true })
+    vi.spyOn(clip, 'getAnimations').mockReturnValue([ancestorOpacity])
+    expect(check([moving])).toBe(true)
+    const ancestorVariable = animation(clip, [{ '--alpha': '0' }, { '--alpha': '1' }])
+    vi.mocked(clip.getAnimations).mockReturnValue([ancestorVariable])
+    expect(check([moving])).toBe(true)
+  })
+
+  it('keeps unsupported or uncertain anchor effects relevant', () => {
+    const { anchor, clip, check } = anchorFixture()
+    expect(check([animation(anchor, [{ transform: 'rotate(0deg)' }, { transform: 'rotate(90deg)' }])])).toBe(true)
+    expect(check([animation(anchor, [{ transform: 'scale(1)' }, { transform: 'scale(-1)' }])])).toBe(true)
+    expect(check([animation(anchor, [{ filter: 'none' }, { filter: 'blur(2px)' }])])).toBe(true)
+    Object.defineProperty(clip, 'getAnimations', { configurable: true, value: undefined })
+    expect(check([animation(anchor, marquee)])).toBe(true)
+  })
+
+  it('checks platform-only effects and incomplete animation metadata before ignoring the anchor', () => {
+    const { anchor, pseudoStyle, check } = anchorFixture()
+    const moving = animation(anchor, marquee)
+    const platformOnly = animation(anchor, [{ filter: 'none' }, { filter: 'blur(2px)' }])
+    vi.spyOn(anchor, 'getAnimations').mockReturnValue([platformOnly])
+    expect(check([moving])).toBe(true)
+    vi.mocked(anchor.getAnimations).mockReturnValue([])
+    pseudoStyle.content = ''
+    expect(check([moving])).toBe(true)
+    pseudoStyle.content = 'none'
+    const withoutPending = animation(anchor, marquee)
+    Reflect.deleteProperty(withoutPending, 'pending')
+    expect(check([withoutPending])).toBe(true)
+  })
+
   it('rechecks a moving clipped subtree against retained capture coverage', () => {
     const { source, clip, pane, rect, targetStyle, check } = fixture()
     const moving = animation(clip, marquee)

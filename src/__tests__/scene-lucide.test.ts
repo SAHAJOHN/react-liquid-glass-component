@@ -124,6 +124,21 @@ describe('synchronous Lucide scene painting', () => {
     expect(constructed).toEqual(['M4 5h16', 'M4 5h16', 'M5 5h14'])
   })
 
+  it('renders inherited 1.5px strokes, invalidates on width changes, and rejects mismatched children', () => {
+    const { svg, rootValues, childValues } = fixture()
+    const initial = paintLucide(svg, 24, 24, 1)
+    rootValues.strokeWidth = childValues.strokeWidth = '1.5px'
+    const narrower = paintLucide(svg, 24, 24, 1)
+    expect(initial.status).toBe('ready')
+    expect(narrower.status).toBe('ready')
+    if (initial.status !== 'ready' || narrower.status !== 'ready') throw new Error('SVG rejected')
+    expect(narrower.bitmap).not.toBe(initial.bitmap)
+    const context = narrower.bitmap.getContext('2d')
+    expect(context?.lineWidth).toBe(1.5)
+    childValues.strokeWidth = '2px'
+    expect(paintLucide(svg, 24, 24, 1).status).toBe('unsupported')
+  })
+
   it('paints symmetric padding and circular clipping and invalidates the cache when either changes', () => {
     const { svg, rootValues } = fixture()
     const first = paintLucide(svg, 32, 32, 2)

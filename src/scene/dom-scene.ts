@@ -24,7 +24,11 @@ import { createNativeBorderSource, paintNativeBorder } from './native-border'
 import { parseBackdropFilter } from './backdrop-filter'
 import { createStackingHoistPlan } from './stacking-hoist'
 import { getBoundedRelativePaintRect, getClippedElementPaintRect } from './stacking-bounds'
-import { proveUnsupportedSubtreeBounds } from './foreground-region-proof'
+import {
+  proveMaskedImageBounds,
+  proveTransformPaintBounds,
+  proveUnsupportedSubtreeBounds,
+} from './foreground-region-proof'
 import {
   inspectTextEffect,
   paintTextEffect,
@@ -34,17 +38,31 @@ import {
 } from './text-effects'
 import { inspectImageFilter, paintImageFilter, type SupportedImageFilter } from './image-filter'
 import { createBlurredImageSource, type BlurredImageSource } from './blurred-image'
+import { inspectQuarterTurnImage, paintQuarterTurnImage } from './quarter-turn-image'
+import { inspectAffineImageWrapper, paintAffineImageWrapper } from './affine-image-wrapper'
+import { inspectAffineIcon, paintAffineIcon } from './affine-icon'
+import { paintSimpleSvg } from './paint-simple-svg'
+import { inspectImageOutline, paintImageOutline } from './image-outline'
+import { proveNativeControlPaintBounds } from './native-control-bounds'
+import { inspectBlurredText, paintBlurredText } from './blurred-text-plan'
+import { clearBlurredGroupCache, composeBlurredGroup } from './blurred-group'
+import { planFilteredGroup } from './filtered-group-plan'
+import { proveHiddenNativeControl } from './hidden-controls'
+import { planSpriteBlur } from './sprite-blur-pass'
+import { parseCssBlur } from './css-blur'
 import { isSupportedIndividualTranslate } from './translate'
 import { createOpacityGroupPainter } from './opacity-group'
 import {
   createAssetCache,
   canReuseLoadedImage,
   canStretchSvg,
+  inspectSimpleUnderline,
   paintControlText,
   paintImage,
   paintText,
   serializeSvg,
   stableSvgRasterDimension,
+  validateSvg,
 } from './paint-content'
 
 type StyleReader = (element: Element, pseudo?: string | null) => CSSStyleDeclaration
@@ -76,6 +94,8 @@ interface SvgRasterSize {
   dpr: number
 }
 const omitted = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'NOSCRIPT', 'TEMPLATE'])
+const excludedSvgDescendants =
+  '[data-liquid-glass-ignore], [data-liquid-glass-foreground], [contenteditable]'
 const editableInputTypes = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number'])
 const deferrableActiveInputTypes = new Set(['text', 'search', 'email', 'url', 'tel'])
 const filterError = 'CSS filters outside LiquidGlass require native HTML rendering'
@@ -85,6 +105,10 @@ const clippedBackgroundError =
   'Text-clipped and fixed CSS backgrounds require native HTML rendering'
 const textStrokeError = 'CSS text strokes require native HTML rendering'
 const activeEditingError = 'Active text editing requires native HTML rendering'
+const transformError =
+  'Rotated, skewed, mirrored or perspective transforms require native HTML rendering'
+const individualTransformError =
+  'Individual CSS transform properties require native HTML rendering; use transform instead'
 
 type Filter =
   | { kind: 'none' }
@@ -96,7 +120,7 @@ type Filter =
 function readFilter(value: string | undefined): Filter {
   const input = value?.trim() ?? ''
   if (!input || input === 'none') return { kind: 'none' }
-  if (/^blur\(\s*0(?:\.0+)?px\s*\)$/i.test(input)) return { kind: 'identity' }
+  if (parseCssBlur(input) === 0) return { kind: 'identity' }
   const match = /^brightness\(\s*([+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(%)?\s*\)$/i.exec(
     input
   )
@@ -236,10 +260,8 @@ function isolatedImageFilter(
 }
 
 function blurRadius(value: string | undefined): number | null {
-  const match = /^blur\(\s*([+]?(?:\d+(?:\.\d*)?|\.\d+))px\s*\)$/i.exec(value?.trim() ?? '')
-  if (!match?.[1]) return null
-  const radius = Number(match[1])
-  return Number.isFinite(radius) && radius > 0 && radius <= 64 ? radius : null
+  const radius = parseCssBlur(value)
+  return radius !== null && radius > 0 ? radius : null
 }
 
 function translationOnlyTransform(style: CSSStyleDeclaration): boolean {
@@ -370,8 +392,14 @@ function backdropRadius(style: CSSStyleDeclaration, width: number, height: numbe
 
 // A filtered ancestor limits the backdrop that can be sampled. This renderer
 // currently holds a single flattened scene, so such groups must stay native.
-function hasBackdropRootBetween(element: Element, root: Element, readStyle: StyleReader): boolean {
+function hasBackdropRootBetween(
+  element: Element,
+  root: Element,
+  readStyle: StyleReader,
+  isolatedRoot = false
+): boolean {
   for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+    if (isolatedRoot && ancestor === root) return false
     const style = readStyle(ancestor)
     const effect = (value: string) => Boolean(value && value !== 'none')
     if (
@@ -405,7 +433,10 @@ function hasBackdropRootBetween(element: Element, root: Element, readStyle: Styl
 /** Reads ordinary DOM; callers never annotate text, media, or paint primitives. */
 export function createSceneCompiler(
   invalidate: () => void,
-  nativeForegroundRoot?: HTMLElement | null
+  nativeForegroundRoot?: HTMLElement | null,
+  allowSensitiveIgnore = false,
+  isolatedBlurRoot = false,
+  isolatedGeometry?: { space: Space; scaleX: number; scaleY: number }
 ): SceneCompiler {
   const readColor = createColorReader()
   const assets = createAssetCache(invalidate)
@@ -415,11 +446,19 @@ export function createSceneCompiler(
     { key: string; bitmap: HTMLCanvasElement | null }
   >()
   const borderCache = new WeakMap<Element, CachedPaint>()
+  const imageOutlineCache = new WeakMap<
+    HTMLImageElement,
+    { key: string; bitmap: HTMLCanvasElement }
+  >()
   const shadowCache = new WeakMap<Element, { key: string; paint: BoxShadowPaint }>()
   const pseudoCache = new WeakMap<HTMLElement, Partial<Record<PseudoName, CachedPaint>>>()
   const backdropMaskCache = new WeakMap<HTMLElement, { key: string; bitmap: HTMLCanvasElement }>()
   const subtreeMaskCache = new WeakMap<HTMLElement, { key: string; bitmap: HTMLCanvasElement }>()
   const opacityGroups = createOpacityGroupPainter()
+  const blurredGroupCompilers = new Map<
+    HTMLElement,
+    { compiler: SceneCompiler; geometry: { space: Space; scaleX: number; scaleY: number } }
+  >()
   let opaqueMask: HTMLCanvasElement | undefined
   let textCache = new WeakMap<Text, CachedPaint>()
   let imageCache = new WeakMap<Element, CachedPaint>()
@@ -483,6 +522,30 @@ export function createSceneCompiler(
       const items: SceneItem[] = []
       const targets: SceneTarget[] = []
       const issues = new Set<string>()
+      const usedBlurredGroupCompilers = new Set<HTMLElement>()
+      // A protected subtree is excluded from *every* capture pass even if the
+      // exclusion cannot be proven safe. In that case the scene falls back to
+      // native HTML; protected values must never be read to decide whether to
+      // fall back.
+      const protectedRoots = new Set<Element>(root.querySelectorAll('[data-liquid-glass-ignore]'))
+      if (root.hasAttribute('data-liquid-glass-ignore')) protectedRoots.add(root)
+      const protectedCache = new WeakMap<Element, boolean>()
+      const isProtected = (element: Element): boolean => {
+        if (!protectedRoots.size) return false
+        const cached = protectedCache.get(element)
+        if (cached !== undefined) return cached
+        let current: Element | null = element
+        while (current && root.contains(current)) {
+          if (protectedRoots.has(current)) {
+            protectedCache.set(element, true)
+            return true
+          }
+          if (current === root) break
+          current = current.parentElement
+        }
+        protectedCache.set(element, false)
+        return false
+      }
       if (root.closest('[data-liquid-glass-foreground-mode="layered"]')) {
         let nativePanes = false
         let canvasPanes = false
@@ -533,11 +596,14 @@ export function createSceneCompiler(
         foregroundCache.set(element, result)
         return result
       }
+      const shouldSkipCapture = (element: Element): boolean =>
+        isProtected(element) || isNativeForeground(element)
       assets.begin()
       const usedMapKeys = new Set<string>()
       const media: (HTMLVideoElement | HTMLCanvasElement)[] = []
       let liveGeometry = false
       let incompleteCapture = false
+      const transformProofBudget = { remaining: 512 }
       const deferredActiveEditors = new WeakSet<Element>()
       const samplingWatches: SamplingWatch[] = []
       let shadowPaintCount = 0
@@ -579,15 +645,24 @@ export function createSceneCompiler(
         if (cached) return cached
         const computed = getComputedStyle(element, pseudo)
         const zIndex = pseudo ? undefined : unboostedZ.get(element)
+        const isolatedRoot = isolatedBlurRoot && element === root && !pseudo
         const style =
-          zIndex === undefined
+          zIndex === undefined && !isolatedRoot
             ? computed
             : new Proxy(computed, {
                 get(target, property) {
-                  if (property === 'zIndex') return zIndex
+                  if (property === 'zIndex' && zIndex !== undefined) return zIndex
+                  if (isolatedRoot && property === 'filter') return 'none'
+                  if (isolatedRoot && property === 'opacity') return '1'
                   if (property === 'getPropertyValue') {
                     return (name: string) =>
-                      name === 'z-index' ? zIndex : target.getPropertyValue(name)
+                      name === 'z-index' && zIndex !== undefined
+                        ? zIndex
+                        : isolatedRoot && name === 'filter'
+                          ? 'none'
+                          : isolatedRoot && name === 'opacity'
+                            ? '1'
+                            : target.getPropertyValue(name)
                   }
                   const value = Reflect.get(target, property, target)
                   return typeof value === 'function' ? value.bind(target) : value
@@ -635,7 +710,13 @@ export function createSceneCompiler(
             style.borderBottomWidth,
             style.borderLeftWidth,
           ]
-          if (borders.some((value) => value && (!Number.isFinite(Number.parseFloat(value)) || Number.parseFloat(value) !== 0)))
+          if (
+            borders.some(
+              (value) =>
+                value &&
+                (!Number.isFinite(Number.parseFloat(value)) || Number.parseFloat(value) !== 0)
+            )
+          )
             issues.add('Layered foreground requires panes without borders')
           if (
             (style.transform && style.transform !== 'none') ||
@@ -661,7 +742,11 @@ export function createSceneCompiler(
               !parentDisplay.includes('grid'))
           )
             issues.add('Layered foreground requires pane stacking above the scene canvas')
-          for (let ancestor = parent; ancestor && ancestor !== root; ancestor = ancestor.parentElement) {
+          for (
+            let ancestor = parent;
+            ancestor && ancestor !== root;
+            ancestor = ancestor.parentElement
+          ) {
             const stackingContext =
               ancestor === readyContent && readyContentStacking !== undefined
                 ? readyContentStacking
@@ -677,7 +762,7 @@ export function createSceneCompiler(
         root,
         (element, style) => createsStackingContext(element, style, readStyle),
         readStyle,
-        isNativeForeground
+        shouldSkipCapture
       )
       // Compilation is synchronous and does not mutate the source DOM. Reuse
       // layout reads within this pass, but discard them before the next frame.
@@ -687,7 +772,7 @@ export function createSceneCompiler(
         const cached = descendantCache.get(element)
         if (cached) return cached
         const descendants = Array.from(element.querySelectorAll('*')).filter(
-          (descendant) => !isNativeForeground(descendant)
+          (descendant) => !shouldSkipCapture(descendant)
         )
         descendantCache.set(element, descendants)
         return descendants
@@ -766,9 +851,7 @@ export function createSceneCompiler(
         if (cached) return cached
         const layout = readStyle(container).display
         const levels = new Map<Element, number>()
-        const children = Array.from(container.children).filter(
-          (child) => !isNativeForeground(child)
-        )
+        const children = Array.from(container.children).filter((child) => !shouldSkipCapture(child))
         for (const child of children) {
           const childStyle = readStyle(child)
           levels.set(
@@ -792,7 +875,7 @@ export function createSceneCompiler(
             frame,
             readStyle,
             readRect,
-            shouldSkip: isNativeForeground,
+            shouldSkip: shouldSkipCapture,
           })
         : { regions: undefined, hasBackdrop: false }
       const sourceRegions = relevance.regions
@@ -869,8 +952,9 @@ export function createSceneCompiler(
         const descendants = element.getElementsByTagName('*')
         if (descendants.item(64)) return
         for (const child of [element, ...Array.from(descendants)]) {
-          if (isNativeForeground(child)) continue
+          if (shouldSkipCapture(child)) continue
           if (child instanceof SVGSVGElement) {
+            if (child.querySelector(excludedSvgDescendants)) continue
             const rect = readRect(child)
             if (!validSamplingRegion(rect)) continue
             const width = stableSvgRasterDimension(rect.width)
@@ -888,7 +972,10 @@ export function createSceneCompiler(
           }
         }
       }
-      const focusVisiblePaintBounds = ({ element, rect }: SceneTarget): SceneRect | null => {
+      const focusVisiblePaintBounds = (
+        { element, rect }: SceneTarget,
+        inspectPseudoContent = true
+      ): SceneRect | null => {
         const allowAncestorBackdrop = isDeferrableActiveEditor(element)
         for (let ancestor: Element | null = element; ancestor; ancestor = ancestor.parentElement) {
           const style = readStyle(ancestor)
@@ -912,10 +999,11 @@ export function createSceneCompiler(
           (style.mixBlendMode && style.mixBlendMode !== 'normal') ||
           (style.borderImageSource && style.borderImageSource !== 'none') ||
           (style.backgroundAttachment && style.backgroundAttachment !== 'scroll') ||
-          (['::before', '::after'] as const).some((pseudo) => {
-            const content = readStyle(element, pseudo).content
-            return content && content !== 'none' && content !== 'normal'
-          })
+          (inspectPseudoContent &&
+            (['::before', '::after'] as const).some((pseudo) => {
+              const content = readStyle(element, pseudo).content
+              return content && content !== 'none' && content !== 'normal'
+            }))
         )
           return null
 
@@ -963,6 +1051,102 @@ export function createSceneCompiler(
         const paintBounds = focusVisiblePaintBounds({ element, rect, space })
         if (!paintBounds) return true
         return sceneSamplingRelation(paintBounds, space, frame, sourceRegions) !== 'outside'
+      }
+      // A protected input may hold a password even when its `type` is text.
+      // Read geometry and styles only; never inspect text, placeholder or value.
+      // Only native text controls are treated as atomic leaves. Arbitrary
+      // elements can have a closed shadow root even when `shadowRoot` is null,
+      // so a protected wrapper cannot establish a safe paint bound.
+      const protectedBounds = (marker: Element): SceneRect | null => {
+        if (!(marker instanceof HTMLInputElement) && !(marker instanceof HTMLTextAreaElement))
+          return null
+        if (
+          marker.hasAttribute('is') ||
+          marker.hasAttribute('popover') ||
+          (marker instanceof HTMLInputElement &&
+            !['text', 'search', 'email', 'url', 'tel', 'password'].includes(marker.type))
+        )
+          return null
+        // `getBoundingClientRect()` includes CSS zoom but computed paint
+        // outsets are in CSS pixels. Do not mix those coordinate systems.
+        for (let ancestor: Element | null = marker; ancestor; ancestor = ancestor.parentElement) {
+          const zoom = readStyle(ancestor).getPropertyValue('zoom').trim()
+          if (zoom && zoom !== 'normal' && zoom !== '1' && zoom !== '100%') return null
+          if (ancestor === root) break
+          if (!ancestor.parentElement) return null
+        }
+        const style = readStyle(marker)
+        if (style.display === 'none' || marker.hasAttribute('hidden')) return null
+        // Paint containment bounds generated children, including pseudos,
+        // without reading their computed `content` (which can resolve a
+        // sensitive attr(value)). Non-atomic inline and unusual boxes do not
+        // establish a paint-containment box. A nonzero clip margin can let
+        // descendants paint outside the element and is not provable here.
+        const contain = style.contain?.split(/\s+/) ?? []
+        const atomicDisplay = [
+          'block',
+          'flow-root',
+          'inline-block',
+          'flex',
+          'inline-flex',
+          'grid',
+          'inline-grid',
+        ]
+        const clipMargin = style.getPropertyValue('overflow-clip-margin').trim()
+        if (
+          !contain.some(
+            (value) => value === 'paint' || value === 'content' || value === 'strict'
+          ) ||
+          !atomicDisplay.includes(style.display) ||
+          (clipMargin && clipMargin !== '0' && clipMargin !== '0px')
+        )
+          return null
+        // Input text is atomic and clipped by the native control. A CSS
+        // pseudo-element with its own shadow can paint beyond that box;
+        // conservatively fall back without inspecting its content.
+        for (const pseudo of ['::placeholder', '::selection'] as const) {
+          const shadow = readStyle(marker, pseudo).textShadow
+          if (shadow && shadow !== 'none') return null
+        }
+        const bounds = readRect(marker)
+        const rect = { x: bounds.left, y: bounds.top, width: bounds.width, height: bounds.height }
+        if (
+          ![
+            rect.x,
+            rect.y,
+            rect.width,
+            rect.height,
+            rect.x + rect.width,
+            rect.y + rect.height,
+          ].every(Number.isFinite) ||
+          rect.width <= 0 ||
+          rect.height <= 0
+        )
+          return null
+        return focusVisiblePaintBounds({ element: marker, rect, space: 'viewport' }, false)
+      }
+      if (protectedRoots.size) {
+        // Scroll, focus, animation, zoom and nested scroll can change whether
+        // a protected element overlaps the glass. Never reuse a certificate.
+        liveGeometry = true
+        incompleteCapture = true
+        for (const marker of protectedRoots) {
+          let bounds: SceneRect | null = null
+          try {
+            if (
+              allowSensitiveIgnore &&
+              marker !== root &&
+              ![...glasses.keys()].some((pane) => marker === pane || marker.contains(pane)) &&
+              sourceRegions?.length &&
+              sourceRegions.every(validSamplingRegion)
+            )
+              bounds = protectedBounds(marker)
+          } catch {
+            // A detached, unreadable or otherwise uncertain subtree fails closed.
+          }
+          if (!bounds || samplingRelationToRegions(bounds, sourceRegions) !== 'outside')
+            issues.add('Protected native content cannot be safely excluded from glass sampling')
+        }
       }
       // The GPU culling regions are viewport-relative; scrolling must rebuild
       // them even when no sticky or backdrop elements are present.
@@ -1274,6 +1458,65 @@ export function createSceneCompiler(
         if (failedTextEffects.has(node)) return
         const { width, height } = logicalSize(bounds, geometry)
         const ratio = rasterRatio(width, height, frame.pixelRatio)
+        if (isolatedBlurRoot) {
+          const fontSize = Number.parseFloat(style.fontSize)
+          const wordSpacing = style.wordSpacing?.trim()
+          const decorated = Boolean(style.textDecorationLine && style.textDecorationLine !== 'none')
+          const underline = decorated ? inspectSimpleUnderline(node, parent, root, readStyle) : null
+          if (
+            !Number.isFinite(fontSize) ||
+            fontSize <= 0 ||
+            fontSize > 256 ||
+            (decorated && !underline) ||
+            (wordSpacing && !['normal', '0px'].includes(wordSpacing))
+          ) {
+            issues.add('Blurred group text bounds cannot be verified')
+            return
+          }
+          const inset = Math.ceil(
+            fontSize + 2 + (underline ? Math.abs(underline.offset) + underline.thickness : 0)
+          )
+          const insets = { left: inset, top: inset, right: inset, bottom: inset }
+          const key = textKey(
+            node,
+            parent,
+            bounds,
+            style,
+            ratio,
+            `group|${geometry.scaleX}|${geometry.scaleY}|${inset}|${JSON.stringify(underline)}`
+          )
+          try {
+            const bitmap = paintCached(
+              textCache,
+              node,
+              key,
+              () =>
+                paintText(node, bounds, style, ratio, geometry.scaleX, geometry.scaleY, {
+                  insets,
+                  verifyBounds: true,
+                  ...(underline ? { underline } : {}),
+                }),
+              issues
+            )
+            const rect = toRect(bounds, geometry.space, frame)
+            items.push({
+              kind: 'sprite',
+              ...base(
+                {
+                  x: rect.x - inset * geometry.scaleX,
+                  y: rect.y - inset * geometry.scaleY,
+                  width: rect.width + inset * geometry.scaleX * 2,
+                  height: rect.height + inset * geometry.scaleY * 2,
+                },
+                geometry
+              ),
+              bitmap,
+            })
+          } catch {
+            issues.add('Blurred group text bounds cannot be verified')
+          }
+          return
+        }
         const key = textKey(
           node,
           parent,
@@ -1297,7 +1540,7 @@ export function createSceneCompiler(
       }
 
       const walk = (element: Element, inherited: Geometry) => {
-        if (isNativeForeground(element)) return
+        if (shouldSkipCapture(element)) return
         if (stacking.defer(element, () => walk(element, inherited))) return
         if (
           omitted.has(element.tagName) ||
@@ -1310,12 +1553,32 @@ export function createSceneCompiler(
           return
         }
         if (!(element instanceof HTMLElement) && !(element instanceof SVGSVGElement)) return
+        if (element instanceof SVGSVGElement && element.querySelector(excludedSvgDescendants)) {
+          issues.add('Protected SVG descendants require native HTML rendering')
+          return
+        }
         const style = readStyle(element)
         if (style.display === 'none' || element.hasAttribute('hidden')) return
         // A zero-area clip suppresses the element and all of its descendants.
         // This common screen-reader-only pattern still remains in the native DOM.
         if (/^inset\(50%\)$/.test(style.clipPath) || isEmptyLegacyClip(style)) return
+        if (
+          sourceRegions?.length &&
+          (element instanceof HTMLSelectElement ||
+            (element instanceof HTMLInputElement && element.type === 'checkbox'))
+        ) {
+          const proof = proveNativeControlPaintBounds({ element, root, readStyle, readRect })
+          if (proof && samplingRelationToRegions(proof.rect, sourceRegions) === 'outside') {
+            incompleteCapture = true
+            liveGeometry = true
+            return
+          }
+        }
         const bounds = readRect(element)
+        const quarterTurn =
+          element instanceof HTMLImageElement && style.transform && style.transform !== 'none'
+            ? inspectQuarterTurnImage({ element, style, root, bounds, readStyle })
+            : null
         if (
           warmSourceRegions &&
           style.position === 'relative' &&
@@ -1350,6 +1613,7 @@ export function createSceneCompiler(
         // A CSS filter creates a containing block for fixed descendants, even at brightness(1).
         if (filter.kind === 'brightness' || filter.kind === 'identity') geometry.transformed = true
         if (style.translate && style.translate !== 'none') geometry.transformed = true
+        let deferredTransformIssue: string | undefined
         if (style.transform !== 'none') {
           geometry.transformed = true
           const matrix = new DOMMatrixReadOnly(style.transform)
@@ -1359,11 +1623,15 @@ export function createSceneCompiler(
             Math.abs(matrix.c) > 0.00001 ||
             matrix.a <= 0 ||
             matrix.d <= 0
-          )
-            issues.add(
-              'Rotated, skewed, mirrored or perspective transforms require native HTML rendering'
-            )
-          else {
+          ) {
+            if (!quarterTurn) {
+              const finite2d =
+                matrix.is2D &&
+                [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f].every(Number.isFinite)
+              if (finite2d) deferredTransformIssue = transformError
+              else issues.add(transformError)
+            }
+          } else {
             geometry.scaleX *= matrix.a
             geometry.scaleY *= matrix.d
           }
@@ -1372,6 +1640,280 @@ export function createSceneCompiler(
           primeHiddenGroup(element, bounds)
           return
         }
+        if (
+          element instanceof HTMLElement &&
+          !glasses.has(element) &&
+          blurRadius(style.filter) !== null &&
+          (!style.zIndex || style.zIndex === 'auto')
+        ) {
+          const localIssues = new Set<string>()
+          inspectUnsupported(element, style, localIssues, filter)
+          const inspected = Array.from(localIssues).every((issue) => issue === filterError)
+            ? inspectBlurredText({
+                element,
+                root,
+                rasterScale: frame.pixelRatio,
+                readStyle,
+                shouldSkip: shouldSkipCapture,
+              })
+            : null
+          if (inspected) {
+            const key = `gpu-blurred-text|${inspected.cacheKey}`
+            const cached = textCache.get(inspected.node)
+            const painted = paintBlurredText(
+              inspected,
+              cached?.key === key
+                ? { node: inspected.node, cacheKey: inspected.cacheKey, bitmap: cached.bitmap }
+                : undefined
+            )
+            if (painted) {
+              const planned = planSpriteBlur({
+                width: painted.sourceRect.width,
+                height: painted.sourceRect.height,
+                textureWidth: painted.bitmap.width,
+                textureHeight: painted.bitmap.height,
+                sigma: painted.sigma,
+                rasterScale: painted.rasterScale,
+                maxTextureSize: 2048,
+              })
+              if (planned.status === 'ready' && planned.kind === 'blur') {
+                const sourceRect = {
+                  ...painted.sourceRect,
+                  x: painted.sourceRect.x + (geometry.space === 'document' ? frame.scrollX : 0),
+                  y: painted.sourceRect.y + (geometry.space === 'document' ? frame.scrollY : 0),
+                }
+                textCache.set(inspected.node, { key, bitmap: painted.bitmap, issues: [] })
+                items.push({
+                  kind: 'sprite',
+                  ...base(
+                    {
+                      x: sourceRect.x - planned.insetX,
+                      y: sourceRect.y - planned.insetY,
+                      width: planned.width,
+                      height: planned.height,
+                    },
+                    geometry
+                  ),
+                  bitmap: painted.bitmap,
+                  blur: {
+                    kind: 'gaussian',
+                    sigma: painted.sigma,
+                    sourceRect,
+                    rasterScale: painted.rasterScale,
+                  },
+                })
+                incompleteCapture = true
+                liveGeometry = true
+                return
+              }
+            }
+          }
+        }
+        const imageBlurPlan =
+          element instanceof HTMLElement
+            ? blurImagePlan(element, style, bounds, geometry)
+            : undefined
+        if (
+          (!isolatedBlurRoot || element !== root) &&
+          !imageBlurPlan &&
+          element instanceof HTMLElement &&
+          element.hasChildNodes() &&
+          !glasses.has(element) &&
+          inherited.opacity === 1 &&
+          Number.isFinite(inherited.scaleX) &&
+          Number.isFinite(inherited.scaleY) &&
+          inherited.scaleX > 0 &&
+          Math.abs(inherited.scaleX - inherited.scaleY) < 0.00001 &&
+          inherited.brightness === 1 &&
+          !inherited.filtered &&
+          style.position !== 'fixed' &&
+          geometry.scaleX > 0 &&
+          Math.abs(geometry.scaleX - geometry.scaleY) < 0.00001 &&
+          !deferredTransformIssue
+        ) {
+          const radius = blurRadius(style.filter)
+          if (radius !== null && radius > 0) {
+            const ownerIssues = new Set<string>()
+            inspectUnsupported(element, style, ownerIssues, filter)
+            const descendants = [element, ...Array.from(element.querySelectorAll('*'))]
+            const clips = new Set<Element>()
+            const hiddenControls: Element[] = []
+            const safe =
+              descendants.length <= 256 &&
+              ![...glasses.keys()].some((pane) => element.contains(pane)) &&
+              !(document.activeElement && element.contains(document.activeElement)) &&
+              Array.from(ownerIssues).every((issue) => issue === filterError) &&
+              descendants.every((descendant) => {
+                if (hiddenControls.some((control) => control.contains(descendant))) return true
+                if (
+                  shouldSkipCapture(descendant) ||
+                  descendant.shadowRoot ||
+                  descendant.localName.includes('-') ||
+                  descendant.matches(
+                    'canvas,video,audio,iframe,object,embed,[contenteditable],[role="textbox"],[role="combobox"],[role="searchbox"],[data-liquid-glass-ignore],[data-liquid-glass-foreground],[data-liquid-glass-scene],[data-liquid-glass-scene-canvas]'
+                  )
+                )
+                  return false
+                if (descendant.matches('input,textarea,select,option,button')) {
+                  const hidden = proveHiddenNativeControl({
+                    element: descendant,
+                    root: element,
+                    readStyle,
+                  })
+                  if (!hidden) return false
+                  hiddenControls.push(hidden.root)
+                  return true
+                }
+                const descendantStyle = readStyle(descendant)
+                if (descendantStyle.display === 'none') return true
+                if (
+                  descendant !== element &&
+                  (isEmptyLegacyClip(descendantStyle) ||
+                    /^inset\(50%\)$/.test(descendantStyle.clipPath))
+                )
+                  return true
+                if (
+                  (descendant !== element &&
+                    (descendantStyle.position === 'fixed' ||
+                      (!['none', 'identity'].includes(readFilter(descendantStyle.filter).kind) &&
+                        blurRadius(descendantStyle.filter) === null))) ||
+                  (hasBackdropFilter(descendantStyle) &&
+                    (descendant === element ||
+                      !parseBackdropFilter(backdropFilterValue(descendantStyle)))) ||
+                  hasMaskImage(descendantStyle) ||
+                  (descendantStyle.clipPath && descendantStyle.clipPath !== 'none') ||
+                  (descendantStyle.mixBlendMode && descendantStyle.mixBlendMode !== 'normal') ||
+                  (descendantStyle.contentVisibility &&
+                    descendantStyle.contentVisibility !== 'visible')
+                )
+                  return false
+                if (
+                  ['hidden', 'clip', 'auto', 'scroll'].includes(descendantStyle.overflowX) ||
+                  ['hidden', 'clip', 'auto', 'scroll'].includes(descendantStyle.overflowY)
+                )
+                  clips.add(descendant)
+                return true
+              })
+            if (safe) {
+              let capture = blurredGroupCompilers.get(element)
+              if (!capture) {
+                const initial = {
+                  space: inherited.space,
+                  scaleX: inherited.scaleX,
+                  scaleY: inherited.scaleY,
+                }
+                capture = {
+                  compiler: createSceneCompiler(invalidate, null, false, true, initial),
+                  geometry: initial,
+                }
+                blurredGroupCompilers.set(element, capture)
+              }
+              capture.geometry.space = inherited.space
+              capture.geometry.scaleX = inherited.scaleX
+              capture.geometry.scaleY = inherited.scaleY
+              const compiler = capture.compiler
+              usedBlurredGroupCompilers.add(element)
+              try {
+                const captured = compiler.compile(element, new Map(), frame, 'transparent')
+                const safeTargets = captured.targets.every(
+                  (target) => target.element instanceof HTMLAnchorElement
+                )
+                if (!captured.issues.length && !captured.media.length && safeTargets) {
+                  const group = composeBlurredGroup({
+                    owner: element,
+                    items: captured.scene.items.map((item) => ({
+                      ...item,
+                      opacity: geometry.opacity * item.opacity,
+                    })),
+                    inheritedOpacity: inherited.opacity,
+                    groupOpacity: ownOpacity,
+                    sigma: radius * geometry.scaleX,
+                    rasterScale: frame.pixelRatio,
+                    maxTextureSize: 2048,
+                    validatedInnerClipOwners: clips,
+                    immutableRevision: compiler,
+                  })
+                  if (group.status === 'ready') {
+                    items.push({
+                      ...group.item,
+                      ...(inherited.clips?.length ? { clips: inherited.clips } : {}),
+                    })
+                    targets.push(...captured.targets)
+                    incompleteCapture = true
+                    liveGeometry = true
+                    return
+                  }
+                  const hasNestedFilter = captured.scene.items.some(
+                    (item) =>
+                      item.kind === 'filtered-group' ||
+                      item.kind === 'backdrop' ||
+                      (item.kind === 'sprite' && Boolean(item.blur))
+                  )
+                  if (hasNestedFilter) {
+                    const nested = planFilteredGroup({
+                      owner: element,
+                      validatedInnerClipOwners: clips,
+                      items: captured.scene.items,
+                      sigma: radius * geometry.scaleX,
+                      rasterScale: frame.pixelRatio,
+                      opacity: geometry.opacity,
+                      space: geometry.space,
+                      ...(inherited.clips ? { clips: inherited.clips } : {}),
+                      maxTextureSize: 2048,
+                    })
+                    if (nested.status === 'ready') {
+                      items.push(nested.item)
+                      targets.push(...captured.targets)
+                      incompleteCapture = true
+                      liveGeometry = true
+                      return
+                    }
+                  }
+                }
+              } catch {
+                // Native fallback remains authoritative if an isolated capture fails.
+              }
+              clearBlurredGroupCache(element, compiler)
+            }
+          }
+        }
+        const affinePlan =
+          element instanceof HTMLElement &&
+          !glasses.has(element) &&
+          (deferredTransformIssue ||
+            hasMaskImage(style) ||
+            (style.rotate && style.rotate !== 'none') ||
+            (style.scale && style.scale !== 'none'))
+            ? inspectAffineImageWrapper({ element, root, readStyle, readRect })
+            : null
+        const affineIcon =
+          !affinePlan &&
+          element instanceof HTMLElement &&
+          !glasses.has(element) &&
+          (deferredTransformIssue ||
+            (style.rotate && style.rotate !== 'none') ||
+            (style.scale && style.scale !== 'none'))
+            ? inspectAffineIcon({ element, root, readStyle, readRect })
+            : null
+        if (
+          affineIcon &&
+          sceneSamplingRelation(
+            toRect(bounds, geometry.space, frame),
+            geometry.space,
+            frame,
+            sourceRegions
+          ) === 'outside'
+        ) {
+          samplingWatches.push({ element, relation: 'outside' })
+          liveGeometry = true
+          return
+        }
+        const affineIconBitmap = affineIcon
+          ? paintAffineIcon({
+              plan: affineIcon,
+              ratio: rasterRatio(bounds.width, bounds.height, frame.pixelRatio),
+            })
+          : null
         let preparedTextEffect: SupportedTextEffect | undefined
         if (element instanceof HTMLElement) {
           const inspected = inspectTextEffect(element, style)
@@ -1449,10 +1991,6 @@ export function createSceneCompiler(
           element instanceof HTMLImageElement
             ? isolatedImageFilter(element, style, readColor)
             : undefined
-        const imageBlurPlan =
-          element instanceof HTMLElement
-            ? blurImagePlan(element, style, bounds, geometry)
-            : undefined
         const blurHalo = imageBlurPlan ? imageBlurPlan.radius * 3 + 2 : 0
         const blurRelevant =
           !sourceRegions ||
@@ -1476,9 +2014,40 @@ export function createSceneCompiler(
         let subtreeMask: { bitmap: HTMLCanvasElement; rect: SceneRect; space: Space } | undefined
         try {
           const glass = element instanceof HTMLElement ? glasses.get(element) : undefined
+          if (glass && deferredTransformIssue) issues.add(deferredTransformIssue)
           const rect = toRect(bounds, geometry.space, frame)
           const size = logicalSize(bounds, geometry)
           const ratio = rasterRatio(size.width, size.height, frame.pixelRatio)
+          const imageOutline =
+            element instanceof HTMLImageElement &&
+            style.visibility === 'visible' &&
+            size.width > 0 &&
+            size.height > 0
+              ? inspectImageOutline({
+                  element,
+                  root,
+                  style,
+                  width: size.width,
+                  height: size.height,
+                  ratio,
+                })
+              : { status: 'none' as const }
+          if (imageOutline.status === 'unsupported') issues.add(imageOutline.reason)
+          const outlineRect =
+            imageOutline.status === 'ready'
+              ? {
+                  x: rect.x - imageOutline.plan.outsets.left * geometry.scaleX,
+                  y: rect.y - imageOutline.plan.outsets.top * geometry.scaleY,
+                  width:
+                    rect.width +
+                    (imageOutline.plan.outsets.left + imageOutline.plan.outsets.right) *
+                      geometry.scaleX,
+                  height:
+                    rect.height +
+                    (imageOutline.plan.outsets.top + imageOutline.plan.outsets.bottom) *
+                      geometry.scaleY,
+                }
+              : undefined
           let backdrop:
             | {
                 bitmap: HTMLCanvasElement
@@ -1491,6 +2060,16 @@ export function createSceneCompiler(
           if (!glass) {
             const elementIssues = new Set<string>()
             inspectUnsupported(element, style, elementIssues, filter)
+            if (deferredTransformIssue) elementIssues.add(deferredTransformIssue)
+            if (affinePlan) {
+              elementIssues.delete(transformError)
+              elementIssues.delete(individualTransformError)
+              if (affinePlan.maskStyle) elementIssues.delete(maskError)
+            }
+            if (affineIconBitmap) {
+              elementIssues.delete(transformError)
+              elementIssues.delete(individualTransformError)
+            }
             if (preparedImageFilter) elementIssues.delete(filterError)
             if (preparedImageBlur?.status === 'ready') elementIssues.delete(filterError)
             else if (preparedImageBlur?.status === 'pending') {
@@ -1505,59 +2084,152 @@ export function createSceneCompiler(
               issue === filterError ||
               issue === textShadowError ||
               issue === clippedBackgroundError ||
-              issue === activeEditingError
+              issue === activeEditingError ||
+              issue === transformError ||
+              issue === individualTransformError
+            const clippedTransformIssue = (issue: string) =>
+              boundedIssue(issue) || issue === maskError
             const deferrableActiveEditing =
               elementIssues.has(activeEditingError) && isDeferrableActiveEditor(element)
-            if (
+            const hasUnsupportedTransform =
+              elementIssues.has(transformError) || elementIssues.has(individualTransformError)
+            const maskImageCandidate =
+              elementIssues.has(maskError) &&
+              Array.from(elementIssues).every(
+                (issue) =>
+                  issue === maskError ||
+                  issue === transformError ||
+                  issue === individualTransformError
+              )
+            const transformProof =
+              hasUnsupportedTransform &&
               sourceRegions?.length &&
               elementIssues.size > 0 &&
               (!elementIssues.has(activeEditingError) || deferrableActiveEditing) &&
-              Array.from(elementIssues).every(boundedIssue)
-            ) {
-              const paintBounds = deferrableActiveEditing
-                ? element instanceof HTMLElement && elementIssues.size === 1
-                  ? focusVisiblePaintBounds({ element, rect, space: geometry.space })
-                  : null
-                : proveUnsupportedSubtreeBounds({
+              Array.from(elementIssues).every(clippedTransformIssue)
+                ? proveTransformPaintBounds({
                     element,
                     root,
                     readStyle,
                     readRect,
-                    shouldSkip: isNativeForeground,
+                    shouldSkip: shouldSkipCapture,
                     containsGlass: (candidate) =>
                       [...glasses.keys()].some(
                         (pane) => candidate === pane || candidate.contains(pane)
                       ),
-                    canInclude: (candidate, candidateStyle) => {
-                      if (hasBackdropFilter(candidateStyle)) return false
-                      const candidateIssues = new Set<string>()
-                      inspectUnsupported(
-                        candidate,
-                        candidateStyle,
-                        candidateIssues,
-                        readFilter(candidateStyle.filter)
-                      )
-                      if (
-                        candidateIssues.has(activeEditingError) &&
-                        !isDeferrableActiveEditor(candidate)
-                      )
-                        return false
-                      return Array.from(candidateIssues).every(boundedIssue)
-                    },
+                    budget: transformProofBudget,
                   })
-              const sourceRelation = paintBounds
+                : undefined
+            const maskedImageProof =
+              transformProof?.status !== 'proven' && sourceRegions?.length && maskImageCandidate
+                ? proveMaskedImageBounds({
+                    element,
+                    root,
+                    readStyle,
+                    readRect,
+                    shouldSkip: shouldSkipCapture,
+                    containsGlass: (candidate) =>
+                      [...glasses.keys()].some(
+                        (pane) => candidate === pane || candidate.contains(pane)
+                      ),
+                    budget: transformProofBudget,
+                  })
+                : undefined
+            const proof = transformProof?.status === 'proven' ? transformProof : maskedImageProof
+            const needsBoundedProof =
+              hasUnsupportedTransform || maskedImageProof?.status === 'proven'
+            if (
+              sourceRegions?.length &&
+              elementIssues.size > 0 &&
+              (!elementIssues.has(activeEditingError) || deferrableActiveEditing) &&
+              Array.from(elementIssues).every(
+                needsBoundedProof ? clippedTransformIssue : boundedIssue
+              )
+            ) {
+              let paintBounds = deferrableActiveEditing
+                ? element instanceof HTMLElement && elementIssues.size === 1
+                  ? focusVisiblePaintBounds({ element, rect, space: geometry.space })
+                  : null
+                : needsBoundedProof
+                  ? proof?.status === 'proven'
+                    ? proof.rect
+                    : null
+                  : proveUnsupportedSubtreeBounds({
+                      element,
+                      root,
+                      readStyle,
+                      readRect,
+                      shouldSkip: shouldSkipCapture,
+                      containsGlass: (candidate) =>
+                        [...glasses.keys()].some(
+                          (pane) => candidate === pane || candidate.contains(pane)
+                        ),
+                      canInclude: (candidate, candidateStyle) => {
+                        if (hasBackdropFilter(candidateStyle)) return false
+                        const candidateIssues = new Set<string>()
+                        inspectUnsupported(
+                          candidate,
+                          candidateStyle,
+                          candidateIssues,
+                          readFilter(candidateStyle.filter)
+                        )
+                        if (
+                          candidateIssues.has(activeEditingError) &&
+                          !isDeferrableActiveEditor(candidate)
+                        )
+                          return false
+                        return Array.from(candidateIssues).every(boundedIssue)
+                      },
+                    })
+              let sourceRelation = paintBounds
                 ? deferrableActiveEditing
                   ? sceneSamplingRelation(paintBounds, geometry.space, frame, sourceRegions)
                   : samplingRelationToRegions(paintBounds, sourceRegions)
                 : 'invalid'
+              let clippedFilterProof: ReturnType<typeof proveTransformPaintBounds> | undefined
+              if (
+                sourceRelation !== 'outside' &&
+                !needsBoundedProof &&
+                !deferrableActiveEditing &&
+                elementIssues.has(filterError)
+              ) {
+                clippedFilterProof = proveTransformPaintBounds({
+                  element,
+                  root,
+                  readStyle,
+                  readRect,
+                  shouldSkip: shouldSkipCapture,
+                  containsGlass: (candidate) =>
+                    [...glasses.keys()].some(
+                      (pane) => candidate === pane || candidate.contains(pane)
+                    ),
+                  budget: transformProofBudget,
+                })
+                if (
+                  clippedFilterProof.status === 'proven' &&
+                  clippedFilterProof.strategy === 'clipped-subtree' &&
+                  samplingRelationToRegions(clippedFilterProof.rect, sourceRegions) === 'outside'
+                ) {
+                  paintBounds = clippedFilterProof.rect
+                  sourceRelation = 'outside'
+                }
+              }
               if (paintBounds && sourceRelation === 'outside') {
                 // The effect cannot influence glass yet. Keep nearby descendants
                 // traversable for asset warmup, but omit distant paint entirely.
                 for (const issue of Array.from(elementIssues))
-                  if (boundedIssue(issue)) elementIssues.delete(issue)
+                  if ((needsBoundedProof ? clippedTransformIssue : boundedIssue)(issue))
+                    elementIssues.delete(issue)
                 if (deferrableActiveEditing) deferredActiveEditors.add(element)
-                incompleteCapture = true
+                const usedProof =
+                  clippedFilterProof?.status === 'proven' && paintBounds === clippedFilterProof.rect
+                    ? clippedFilterProof
+                    : proof
+                if (usedProof?.status === 'proven') {
+                  samplingWatches.push({ element: usedProof.watch, relation: 'outside' })
+                } else incompleteCapture = true
                 liveGeometry = true
+                if (proof?.status === 'proven' && proof.strategy === 'masked-image') return
                 const warmRelation = warmSourceRegions
                   ? deferrableActiveEditing
                     ? sceneSamplingRelation(paintBounds, geometry.space, frame, warmSourceRegions)
@@ -1594,10 +2266,11 @@ export function createSceneCompiler(
               backdropFilter &&
               element instanceof HTMLElement &&
               inherited.opacity === 1 &&
-              geometry.scaleX === 1 &&
-              geometry.scaleY === 1 &&
+              (geometry.scaleX === 1 || isolatedBlurRoot) &&
+              geometry.scaleX > 0 &&
+              Math.abs(geometry.scaleX - geometry.scaleY) < 0.00001 &&
               (!style.clipPath || style.clipPath === 'none') &&
-              !hasBackdropRootBetween(element, root, readStyle) &&
+              !hasBackdropRootBetween(element, root, readStyle, isolatedBlurRoot) &&
               corner !== null &&
               (plainBackdrop ||
                 (maskOrClip &&
@@ -1651,8 +2324,8 @@ export function createSceneCompiler(
                   backdropMaskCache.set(element, { key, bitmap })
                 backdrop = {
                   bitmap,
-                  sigma: backdropFilter.sigma,
-                  radius: corner,
+                  sigma: backdropFilter.sigma * geometry.scaleX,
+                  radius: corner * geometry.scaleX,
                   filterSaturation: backdropFilter.saturation,
                   filterBrightness: backdropFilter.brightness,
                 }
@@ -1758,6 +2431,120 @@ export function createSceneCompiler(
                 liveGeometry = true
               }
             )
+          if (affineIcon && affineIconBitmap) {
+            items.push({ kind: 'sprite', ...base(rect, geometry), bitmap: affineIconBitmap })
+            liveGeometry = true
+            return
+          }
+          if (affinePlan && element instanceof HTMLElement) {
+            const image = affinePlan.image
+            const source = image.currentSrc || image.src
+            if (!source) return
+            const relation = sceneSamplingRelation(rect, geometry.space, frame, sourceRegions)
+            if (relation === 'outside') {
+              samplingWatches.push({ element, relation })
+              liveGeometry = true
+              return
+            }
+            const reuseDomImage =
+              rejectedDomImages.get(image) !== source && canReuseLoadedImage(image, source)
+            let asset = reuseDomImage ? { image, status: 'ready' as const } : assets.get(source)
+            if (asset.status !== 'ready') {
+              issues.add(
+                asset.status === 'loading'
+                  ? 'Image is loading'
+                  : 'Image could not be read; check its URL and CORS permission'
+              )
+              return
+            }
+            const key = (variant: 'dom' | 'anonymous') =>
+              JSON.stringify([
+                'affine-wrapper',
+                source,
+                variant,
+                ratio,
+                affinePlan.width,
+                affinePlan.height,
+                affinePlan.imageX,
+                affinePlan.imageY,
+                affinePlan.imageWidth,
+                affinePlan.imageHeight,
+                affinePlan.matrix,
+                affinePlan.minX,
+                affinePlan.minY,
+                affinePlan.outputWidth,
+                affinePlan.outputHeight,
+                affinePlan.clipShape,
+                affinePlan.imageStyle.objectFit,
+                affinePlan.imageStyle.objectPosition,
+                [affinePlan.maskStyle, affinePlan.imageMaskStyle].map(
+                  (maskStyle) =>
+                    maskStyle &&
+                    [
+                      'mask-image',
+                      '-webkit-mask-image',
+                      'mask-mode',
+                      'mask-position',
+                      '-webkit-mask-position',
+                      'mask-size',
+                      '-webkit-mask-size',
+                      'mask-repeat',
+                      '-webkit-mask-repeat',
+                      'mask-origin',
+                      '-webkit-mask-origin',
+                      'mask-clip',
+                      '-webkit-mask-clip',
+                      'mask-composite',
+                      '-webkit-mask-composite',
+                    ].map((name) => maskStyle.getPropertyValue(name))
+                ),
+                image.naturalWidth,
+                image.naturalHeight,
+              ])
+            let variant: 'dom' | 'anonymous' = reuseDomImage ? 'dom' : 'anonymous'
+            let previous = imageCache.get(element)
+            if (previous?.key !== key(variant)) {
+              let paintIssues = new Set<string>()
+              let bitmap = paintAffineImageWrapper({
+                plan: affinePlan,
+                image: asset.image,
+                ratio,
+                issues: paintIssues,
+              })
+              if (reuseDomImage && paintIssues.has('Cross-origin image requires CORS permission')) {
+                rejectedDomImages.set(image, source)
+                asset = assets.get(source)
+                if (asset.status !== 'ready') {
+                  issues.add(
+                    asset.status === 'loading'
+                      ? 'Image is loading'
+                      : 'Image could not be read; check its URL and CORS permission'
+                  )
+                  return
+                }
+                variant = 'anonymous'
+                paintIssues = new Set<string>()
+                bitmap = paintAffineImageWrapper({
+                  plan: affinePlan,
+                  image: asset.image,
+                  ratio,
+                  issues: paintIssues,
+                })
+              }
+              if (!bitmap) {
+                if (!paintIssues.size)
+                  paintIssues.add(affinePlan.maskStyle ? maskError : transformError)
+                paintIssues.forEach((issue) => issues.add(issue))
+                return
+              }
+              previous = { key: key(variant), bitmap, issues: Array.from(paintIssues) }
+              imageCache.set(element, previous)
+            }
+            previous.issues.forEach((issue) => issues.add(issue))
+            items.push({ kind: 'sprite', ...base(rect, geometry), bitmap: previous.bitmap })
+            liveGeometry = true
+            return
+          }
           const visible = style.visibility === 'visible' && bounds.width > 0 && bounds.height > 0
           let shadows: BoxShadowPaint = { status: 'none' }
           if (visible && style.boxShadow && style.boxShadow !== 'none') {
@@ -2103,7 +2890,24 @@ export function createSceneCompiler(
             }
           }
           if (visible && element instanceof HTMLImageElement) {
-            const relation = sceneSamplingRelation(rect, geometry.space, frame, sourceRegions)
+            const imagePaintRect = outlineRect ?? rect
+            const outsets =
+              imageOutline.status === 'ready'
+                ? {
+                    top: imageOutline.plan.outsets.top * geometry.scaleY,
+                    right: imageOutline.plan.outsets.right * geometry.scaleX,
+                    bottom: imageOutline.plan.outsets.bottom * geometry.scaleY,
+                    left: imageOutline.plan.outsets.left * geometry.scaleX,
+                  }
+                : undefined
+            const watchImage = (relation: 'inside' | 'outside' | 'invalid') =>
+              samplingWatches.push({ element, relation, ...(outsets ? { outsets } : {}) })
+            const relation = sceneSamplingRelation(
+              imagePaintRect,
+              geometry.space,
+              frame,
+              sourceRegions
+            )
             // Until selection, src can be the largest srcset candidate. The
             // native load or error event will invalidate the unpainted image.
             if (
@@ -2114,7 +2918,7 @@ export function createSceneCompiler(
               !element.complete &&
               !element.naturalWidth
             ) {
-              samplingWatches.push({ element, relation })
+              watchImage(relation)
               return
             }
             const source = element.currentSrc || element.src
@@ -2124,25 +2928,26 @@ export function createSceneCompiler(
               relation === 'inside' &&
               geometry.clips?.some(
                 (clip) =>
-                  clip.space === geometry.space && samplingRelation(rect, clip.rect) === 'outside'
+                  clip.space === geometry.space && samplingRelation(imagePaintRect, clip.rect) === 'outside'
               )
             if (sourceRegions && (relation === 'outside' || (clipped && !fixedContainer))) {
               // Keep the asynchronous asset warm so it can be drawn as soon as
               // it approaches a pane, without eagerly loading an entire page.
               const near =
-                sceneSamplingRelation(rect, geometry.space, frame, warmSourceRegions) !== 'outside'
+                sceneSamplingRelation(imagePaintRect, geometry.space, frame, warmSourceRegions) !==
+                'outside'
               if (
                 near &&
                 source &&
                 (rejectedDomImages.get(element) === source || !canReuseLoadedImage(element, source))
               )
                 assets.get(source)
-              samplingWatches.push({ element, relation })
+              watchImage(relation)
               return
             }
             if (!source) return
             const reportUnavailable = (status: 'loading' | 'error') => {
-              if (sourceRegions) samplingWatches.push({ element, relation })
+              if (sourceRegions) watchImage(relation)
               // Keep complete paints for scroll reuse. If a clipped source
               // is still loading, this frame alone can safely omit it.
               if (clipped) {
@@ -2165,7 +2970,7 @@ export function createSceneCompiler(
             ) {
               const asset = assets.get(source)
               if (asset.status === 'error') reportUnavailable('error')
-              else if (sourceRegions) samplingWatches.push({ element, relation })
+              else if (sourceRegions) watchImage(relation)
               return
             }
             // A loaded same-origin DOM image is already a valid CanvasImageSource.
@@ -2192,7 +2997,22 @@ export function createSceneCompiler(
                 style.objectPosition,
                 style.borderRadius,
                 preparedImageFilter ?? 'none',
+                quarterTurn ? `quarter:${quarterTurn.direction}` : 'unrotated',
               ].join('|')
+            const rasterImage = (image: HTMLImageElement, paintIssues: Set<string>) => {
+              if (!quarterTurn)
+                return paintImage(image, size.width, size.height, ratio, style, paintIssues)
+              const rotated = paintQuarterTurnImage({
+                image,
+                plan: quarterTurn,
+                ratio,
+                style,
+                issues: paintIssues,
+              })
+              if (rotated) return rotated
+              if (!paintIssues.size) paintIssues.add('Quarter-turn image could not be rendered')
+              return document.createElement('canvas')
+            }
             const applyImageFilter = (
               sourceBitmap: HTMLCanvasElement,
               paintIssues: Set<string>
@@ -2211,10 +3031,7 @@ export function createSceneCompiler(
               bitmap = previous.bitmap
             } else {
               let paintIssues = new Set<string>()
-              bitmap = applyImageFilter(
-                paintImage(asset.image, size.width, size.height, ratio, style, paintIssues),
-                paintIssues
-              )
+              bitmap = applyImageFilter(rasterImage(asset.image, paintIssues), paintIssues)
               if (reuseDomImage && paintIssues.has('Cross-origin image requires CORS permission')) {
                 // A same-origin URL can redirect to a no-CORS CDN. The DOM image
                 // then taints canvas even though its requested URL looked reusable.
@@ -2233,10 +3050,7 @@ export function createSceneCompiler(
                   bitmap = previous.bitmap
                 } else {
                   paintIssues = new Set<string>()
-                  bitmap = applyImageFilter(
-                    paintImage(asset.image, size.width, size.height, ratio, style, paintIssues),
-                    paintIssues
-                  )
+                  bitmap = applyImageFilter(rasterImage(asset.image, paintIssues), paintIssues)
                   const result = {
                     key: key(variant),
                     bitmap,
@@ -2257,6 +3071,26 @@ export function createSceneCompiler(
             if (variant === 'dom' && imageCache.get(element)?.issues.length === 0)
               assets.prime(source, element.naturalWidth, element.naturalHeight)
             items.push({ kind: 'sprite', ...base(rect, geometry), bitmap })
+            if (imageOutline.status === 'ready' && outlineRect) {
+              const previousOutline = imageOutlineCache.get(element)
+              const outlineBitmap =
+                previousOutline?.key === imageOutline.plan.key
+                  ? previousOutline.bitmap
+                  : paintImageOutline(imageOutline.plan)
+              if (!outlineBitmap) issues.add('Image outline could not be rendered')
+              else {
+                if (previousOutline?.key !== imageOutline.plan.key)
+                  imageOutlineCache.set(element, {
+                    key: imageOutline.plan.key,
+                    bitmap: outlineBitmap,
+                  })
+                items.push({
+                  kind: 'sprite',
+                  ...base(outlineRect, geometry),
+                  bitmap: outlineBitmap,
+                })
+              }
+            }
             return
           }
           if (visible && element instanceof SVGSVGElement) {
@@ -2302,12 +3136,24 @@ export function createSceneCompiler(
               issues.add('SVG viewport exceeds the safe raster size')
               return
             }
-            const source = serializeSvg(element, svgSize.width, svgSize.height, issues)
             const icon = paintLucide(element, svgSize.width, svgSize.height, svgSize.ratio)
             if (icon.status === 'ready') {
+              validateSvg(element, issues)
               items.push({ kind: 'sprite', ...base(rect, geometry), bitmap: icon.bitmap })
               return
             }
+            const simple = paintSimpleSvg(element, svgSize.width, svgSize.height, svgSize.ratio)
+            if (simple.status === 'ready') {
+              validateSvg(element, issues)
+              items.push({
+                kind: 'sprite',
+                ...base(rect, geometry),
+                bitmap: simple.bitmap,
+                revision: simple.revision,
+              })
+              return
+            }
+            const source = serializeSvg(element, svgSize.width, svgSize.height, issues)
             const asset = assets.get(source)
             if (asset.status !== 'ready') {
               const clipped =
@@ -2520,6 +3366,99 @@ export function createSceneCompiler(
               const measured = measurePseudoBox(element, name, readStyle)
               if (measured.status === 'none') return undefined
               if (measured.status === 'unsupported') {
+                if (
+                  measured.detail === 'PSEUDO_BLEND' &&
+                  sourceRegions?.length &&
+                  bounds.width > 0 &&
+                  bounds.height > 0 &&
+                  [bounds.left, bounds.top, bounds.right, bounds.bottom].every(Number.isFinite)
+                ) {
+                  const pseudoStyle = readStyle(element, name)
+                  const maskImages = [
+                    pseudoStyle.maskImage,
+                    pseudoStyle.getPropertyValue('-webkit-mask-image'),
+                  ]
+                    .map((value) => value.trim())
+                    .filter((value) => value && value !== 'none')
+                  const maskClips = [
+                    pseudoStyle.maskClip,
+                    pseudoStyle.getPropertyValue('-webkit-mask-clip'),
+                  ]
+                    .flatMap((value) => value.split(',').map((part) => part.trim()))
+                    .filter(Boolean)
+                  const maskBorders = [
+                    pseudoStyle.getPropertyValue('mask-border-source'),
+                    pseudoStyle.getPropertyValue('-webkit-mask-box-image-source'),
+                  ]
+                    .map((value) => value.trim())
+                    .filter((value) => value && value !== 'none')
+                  const boundedUrlMask =
+                    maskImages.length > 0 &&
+                    maskImages.every((value) => /^url\(\s*["'][^"']+["']\s*\)$/i.test(value)) &&
+                    maskClips.length > 0 &&
+                    maskClips.every((value) => value === 'border-box') &&
+                    maskBorders.length === 0
+                  const backgroundLayers = splitCss(pseudoStyle.backgroundImage).map((value) =>
+                    value.trim()
+                  )
+                  const backgroundClips = splitCss(pseudoStyle.backgroundClip).map((value) =>
+                    value.trim()
+                  )
+                  const boundedGradient =
+                    backgroundLayers.length === 1 &&
+                    /^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i.test(
+                      backgroundLayers[0] ?? ''
+                    ) &&
+                    backgroundClips.length > 0 &&
+                    backgroundClips.every((value) =>
+                      ['border-box', 'padding-box', 'content-box'].includes(value)
+                    )
+                  const bounded = measurePseudoBox(element, name, (target, pseudoName) => {
+                    const candidate = readStyle(target, pseudoName)
+                    if (target !== element || pseudoName !== name) return candidate
+                    return new Proxy(candidate, {
+                      get(styleTarget, property) {
+                        if (property === 'mixBlendMode') return 'normal'
+                        if (boundedUrlMask && property === 'maskImage') return 'none'
+                        if (boundedGradient && property === 'backgroundSize') return 'auto'
+                        if (property === 'getPropertyValue') {
+                          return (propertyName: string) =>
+                            boundedUrlMask && propertyName === '-webkit-mask-image'
+                              ? 'none'
+                              : styleTarget.getPropertyValue(propertyName)
+                        }
+                        const value = Reflect.get(styleTarget, property, styleTarget)
+                        return typeof value === 'function' ? value.bind(styleTarget) : value
+                      },
+                    })
+                  })
+                  if (
+                    bounded.status === 'ready' &&
+                    samplingRelationToRegions(bounded.rect, sourceRegions) === 'outside'
+                  ) {
+                    const outsets = {
+                      top: Math.max(0, bounds.top - bounded.rect.y),
+                      right: Math.max(0, bounded.rect.x + bounded.rect.width - bounds.right),
+                      bottom: Math.max(0, bounded.rect.y + bounded.rect.height - bounds.bottom),
+                      left: Math.max(0, bounds.left - bounded.rect.x),
+                    }
+                    const watchRect = {
+                      x: bounds.left - outsets.left,
+                      y: bounds.top - outsets.top,
+                      width: bounds.width + outsets.left + outsets.right,
+                      height: bounds.height + outsets.top + outsets.bottom,
+                    }
+                    if (
+                      Object.values(outsets).every(Number.isFinite) &&
+                      samplingRelationToRegions(watchRect, sourceRegions) === 'outside'
+                    ) {
+                      samplingWatches.push({ element, relation: 'outside', outsets })
+                      incompleteCapture = true
+                      liveGeometry = true
+                      return undefined
+                    }
+                  }
+                }
                 issues.add(measured.reason)
                 if (measured.detail) issues.add(measured.detail)
                 return undefined
@@ -2719,22 +3658,23 @@ export function createSceneCompiler(
             // Keep complete groups when building a reusable scroll capture. A live frame
             // can omit isolated paints, including their shadows, before rasterizing them.
             const defer = outside && (nested || !fixedContainer)
-            const canIsolate = !nested || (!!sourceRegions?.length && !inherited.masked)
-            const group = defer
-              ? { status: 'deferred' as const }
-              : canIsolate && !focused
-                ? opacityGroups.compose({
-                    owner: element,
-                    items: paints,
-                    inheritedOpacity: inherited.opacity,
-                    groupOpacity: ownOpacity,
-                    bakeOpacity: nested,
-                    frame,
-                  })
-                : {
-                    status: 'unsupported' as const,
-                    reason: nested ? 'nested opacity' : 'visible focus',
-                  }
+            const input = {
+              owner: element,
+              items: paints,
+              inheritedOpacity: inherited.opacity,
+              groupOpacity: ownOpacity,
+              frame,
+            }
+            const group = (() => {
+              if (defer) return { status: 'deferred' as const }
+              if (focused) return { status: 'unsupported' as const, reason: 'visible focus' }
+              if (!nested) return opacityGroups.compose(input)
+              if (sourceRegions?.length && !inherited.masked)
+                return opacityGroups.compose({ ...input, bakeOpacity: true })
+              if (samplingRegion && !validSamplingRegion(samplingRegion))
+                return { status: 'unsupported' as const, reason: 'invalid sampling region' }
+              return opacityGroups.composeNestedStatic({ ...input, focused })
+            })()
             if (group.status === 'ready')
               items.splice(groupStart, items.length - groupStart, group.item)
             else if (
@@ -2757,9 +3697,9 @@ export function createSceneCompiler(
       }
 
       walk(root, {
-        space: 'document',
-        scaleX: 1,
-        scaleY: 1,
+        space: isolatedGeometry?.space ?? 'document',
+        scaleX: isolatedGeometry?.scaleX ?? 1,
+        scaleY: isolatedGeometry?.scaleY ?? 1,
         opacity: 1,
         brightness: 1,
         filtered: false,
@@ -2787,6 +3727,13 @@ export function createSceneCompiler(
         )
       }
       assets.end()
+      for (const [owner, capture] of blurredGroupCompilers) {
+        if (!usedBlurredGroupCompilers.has(owner)) {
+          clearBlurredGroupCache(owner, capture.compiler)
+          capture.compiler.dispose()
+          blurredGroupCompilers.delete(owner)
+        }
+      }
       for (const key of mapBitmaps.keys()) {
         if (!usedMapKeys.has(key)) mapBitmaps.delete(key)
       }
@@ -2814,7 +3761,7 @@ export function createSceneCompiler(
           // DOM using this compile's styles before certifying pure translation.
           for (const element of [root, ...Array.from(root.querySelectorAll('*'))]) {
             if (
-              isNativeForeground(element) ||
+              shouldSkipCapture(element) ||
               omitted.has(element.tagName) ||
               element.hasAttribute('data-liquid-glass-scene-canvas') ||
               element.classList.contains('liquid-glass-scene__canvas') ||
@@ -2891,6 +3838,11 @@ export function createSceneCompiler(
       fonts?.removeEventListener('loadingdone', onFontsChanged)
       fonts?.removeEventListener('loadingerror', onFontsChanged)
       assets.dispose()
+      blurredGroupCompilers.forEach((capture, owner) => {
+        clearBlurredGroupCache(owner, capture.compiler)
+        capture.compiler.dispose()
+      })
+      blurredGroupCompilers.clear()
       opacityGroups.dispose()
       mapBitmaps.clear()
     },
@@ -2968,9 +3920,7 @@ function inspectUnsupported(
     (style.scale && style.scale !== 'none') ||
     !isSupportedIndividualTranslate(style.translate)
   )
-    issues.add(
-      'Individual CSS transform properties require native HTML rendering; use transform instead'
-    )
+    issues.add(individualTransformError)
   if (element.shadowRoot) issues.add('Shadow DOM content requires native HTML rendering')
   if (style.writingMode !== 'horizontal-tb')
     issues.add('Vertical text requires native HTML rendering')
