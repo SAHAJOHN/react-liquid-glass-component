@@ -177,6 +177,27 @@ function pane(): Extract<SceneItem, { kind: 'glass' }> {
 }
 
 describe('glass-only renderer source-region culling', () => {
+  it('presents only the proven glass footprint without rescaling the scene', () => {
+    const { gl, renderer, frame } = fixture()
+    renderer.setScene(scoped([pane()]))
+    expect(renderer.render(frame)).toBe(true)
+    // Round outwards, including the optical apron, in bottom-left GL coordinates.
+    expect(gl.scissor).toHaveBeenLastCalledWith(4, 64, 32, 32)
+    expect(gl.uniform4f.mock.lastCall?.slice(1)).toEqual([0, 0, 100, 100])
+    expect(gl.disable).toHaveBeenLastCalledWith(gl.SCISSOR_TEST)
+    renderer.dispose()
+  })
+
+  it('leaves full scenes and unproven glass-only frames unscissored', () => {
+    const { gl, renderer, frame } = fixture()
+    renderer.setScene({ background: [1, 1, 1, 1], items: [pane()] })
+    expect(renderer.render(frame)).toBe(true)
+    renderer.setScene(scoped([backdrop(region)]))
+    expect(renderer.render(frame)).toBe(true)
+    expect(gl.scissor).not.toHaveBeenCalled()
+    renderer.dispose()
+  })
+
   it('uses the current optical footprint instead of the wider compiler capture window', () => {
     const { gl, renderer, frame, source } = fixture()
     const nearSource = document.createElement('canvas')

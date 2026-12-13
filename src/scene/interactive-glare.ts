@@ -5,6 +5,7 @@ const subscribers = new Map<() => void, number>()
 const passiveCapture = { passive: true, capture: true }
 // Touch browsers may dispatch compatibility mouse events after a gesture.
 const mouseSuppressionMs = 800
+const responseIntervalMs = 1000 / 30
 let touchId: number | undefined
 let lastTouchTime = -Infinity
 let pointerOffset = 0
@@ -24,10 +25,13 @@ function schedule() {
 
 function flush(time: number) {
   frame = undefined
-  if (time - lastUpdate < 32) {
-    schedule()
+  if (!Number.isFinite(time) || time < 0 || time <= lastUpdate) {
+    if (interactiveGlareOffset.current !== pointerOffset) schedule()
     return
   }
+  // The original easing closed 25% of the gap per 1/30 s. Limit the first
+  // update and any stalled frame to one such step.
+  const steps = Math.min(1, (time - lastUpdate) / responseIntervalMs)
   lastUpdate = time
   const difference = pointerOffset - interactiveGlareOffset.current
   if (Math.abs(difference) < 0.15) {
@@ -37,7 +41,7 @@ function flush(time: number) {
     }
     return
   }
-  interactiveGlareOffset.current += difference * 0.25
+  interactiveGlareOffset.current += difference * (1 - 0.75 ** steps)
   notify()
   schedule()
 }

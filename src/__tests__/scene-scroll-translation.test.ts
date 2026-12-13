@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSceneCompiler } from '../scene/dom-scene'
+import * as paintContent from '../scene/paint-content'
 import type { GlassOptions, SceneRect } from '../scene/types'
 import type * as PaintBox from '../scene/paint-box'
 
@@ -154,6 +155,34 @@ afterEach(() => {
 })
 
 describe('scroll-translation certificate', () => {
+  it('reuses a clipped image only once its pixels are in the capture', () => {
+    const { section, styles, style, compile, compiler } = fixture()
+    vi.mocked(section.getBoundingClientRect).mockReturnValue(new DOMRect(0, 100, 200, 100))
+    const image = document.createElement('img')
+    image.src = '/carousel.png'
+    Object.defineProperties(image, {
+      naturalWidth: { value: 120 },
+      naturalHeight: { value: 80 },
+      complete: { configurable: true, value: false },
+    })
+    styles.set(image, style())
+    section.append(image)
+    vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(235, 110, 120, 80))
+    const bitmap = document.createElement('canvas')
+    vi.spyOn(paintContent, 'paintImage').mockReturnValue(bitmap)
+    const clipped = compile()
+    expect(clipped.issues).toEqual([])
+    expect(clipped.scrollTranslationSafe).not.toBe(true)
+    expect(paintContent.paintImage).not.toHaveBeenCalled()
+    Object.defineProperty(image, 'complete', { value: true })
+    const ready = compile()
+    expect(ready.issues).toEqual([])
+    expect(ready.scrollTranslationSafe).toBe(true)
+    expect(ready.scene.items.some((item) => item.kind === 'sprite' && item.bitmap === bitmap))
+      .toBe(true)
+    compiler.dispose()
+  })
+
   it('compiles a fixed subtree as its own stacking root without inspecting external siblings', () => {
     const { compiler, navigation, glasses } = fixture()
     const result = compiler.compile(navigation, glasses, frame, 'transparent', region, [region])

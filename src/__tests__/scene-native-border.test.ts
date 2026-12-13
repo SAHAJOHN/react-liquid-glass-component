@@ -99,6 +99,21 @@ describe('native rounded bottom border source', () => {
     expect(createNativeBorderSource(style(), 220, 50, 1.1)).toBeNull()
   })
 
+  it('keeps fractional grid widths exact with a bounded, pixel-aligned raster', () => {
+    for (const [width, ratio] of [
+      [239.5, 2],
+      [258.25, 4],
+      [258.75, 4],
+    ] as const) {
+      const spec = createNativeBorderSource(style(), width, 49, 1)
+      expect(spec).toMatchObject({ width, height: 49, ratio })
+      expect(decodeURIComponent(spec!.source)).toContain(`width:${width}px;height:49px`)
+    }
+    expect(createNativeBorderSource(style(), 218.125, 49, 1)).toBeNull()
+    expect(createNativeBorderSource(style(), 1024.25, 49, 1)).toBeNull()
+    expect(createNativeBorderSource(style(), 800.25, 500, 1)).toBeNull()
+  })
+
   it.each([
     [
       'background image',

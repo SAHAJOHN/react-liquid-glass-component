@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LiquidGlass, LiquidGlassScene } from '../index'
+import * as acceleration from '../scene/accelerated-scene'
 import * as compilerModule from '../scene/dom-scene'
 import * as rendererModule from '../scene/renderer'
 import type { CompiledScene, SceneRect } from '../scene/types'
@@ -99,10 +100,48 @@ describe('native foreground presentation', () => {
   }
 
   it('keeps the existing canvas-on-top presentation by default', () => {
+    const accelerate = vi.spyOn(acceleration, 'accelerateScene')
     const { host, canvas } = fixture()
+    expect(accelerate).not.toHaveBeenCalled()
+    expect(rendererModule.createSceneRenderer).toHaveBeenLastCalledWith(canvas, false)
     expect(host).not.toHaveAttribute('data-liquid-glass-foreground-mode', 'native')
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     expect(canvas.style.zIndex).toBe('2147483647')
+  })
+
+  it('lets the same renderer measure a canvas mounted after the first ready frame', async () => {
+    const setScene = vi.fn()
+    vi.spyOn(acceleration, 'accelerateScene').mockImplementation((_output, gl) => ({
+      ...gl,
+      setScene,
+    }))
+    const { host, nav, canvas } = fixture('native')
+    expect(rendererModule.createSceneRenderer).toHaveBeenCalledWith(canvas, false)
+    expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
+    const source = document.createElement('canvas')
+    source.width = 1920
+    source.height = 1080
+    compiled.media = [source]
+    compiled.scene = {
+      ...compiled.scene,
+      items: [
+        {
+          kind: 'media',
+          source,
+          fit: 'fill',
+          position: [0, 0],
+          rect: { x: 0, y: 0, width: 400, height: 800 },
+          space: 'document',
+          radius: 0,
+          opacity: 1,
+        },
+      ],
+    }
+    await act(async () => nav.before(source))
+    tick()
+    expect(setScene).toHaveBeenLastCalledWith(compiled.scene)
+    expect(rendererModule.createSceneRenderer).toHaveBeenCalledOnce()
+    expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
   })
 
   it('opts into native foreground while retaining a clipped, non-interactive canvas and HTML controls', () => {

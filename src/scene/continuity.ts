@@ -1,5 +1,6 @@
 import type { SceneRect } from './types'
 import type { GlassStudioProps } from '../studio-props'
+import { blurRadius as studioBlurRadius, studioShift } from './studio-kernel'
 
 /** Preserve the last complete frame briefly while same-scene assets decode. */
 export const PENDING_FRAME_MS = 350
@@ -88,13 +89,8 @@ export function glassSamplingRegion(
     top = Math.min(top, rect.y)
     right = Math.max(right, rect.x + rect.width)
     bottom = Math.max(bottom, rect.y + rect.height)
-    const shift =
-      1.414213562 *
-      1000 *
-      refDistance *
-      Math.sqrt(Math.max(0, refFactor * refFactor - 1)) *
-      (1 + 0.02 * refDispersion)
-    const radius = Math.max(0, Math.min(200, Math.round(blurRadius)))
+    const shift = studioShift(studio)
+    const radius = studioBlurRadius(blurRadius)
     // Round outward to cover backing-buffer quantization and overlapping lenses.
     totalApron += shift + radius / ratio + aa + 4
   }

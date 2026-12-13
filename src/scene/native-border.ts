@@ -71,7 +71,6 @@ export function createNativeBorderSource(
     height <= 0 ||
     ratio < 0.5 ||
     ratio > 2 ||
-    !isPixelAligned(width * ratio) ||
     !isPixelAligned(height * ratio) ||
     Math.round(width * ratio) < 1 ||
     Math.round(height * ratio) < 1 ||
@@ -86,6 +85,12 @@ export function createNativeBorderSource(
   )
     return null
 
+  // Fractional grid tracks can split a CSS pixel across two or four columns.
+  // Increase only this raster scale and keep the same backing-store limits below.
+  if (!isPixelAligned(width * ratio)) {
+    if ((ratio !== 1 && ratio !== 2) || !isPixelAligned(width * 4)) return null
+    ratio = isPixelAligned(width * 2) ? 2 : 4
+  }
   // Remove sub-micro-pixel layout noise before choosing integer SVG bounds.
   width = Math.round(width * ratio) / ratio
   height = Math.round(height * ratio) / ratio

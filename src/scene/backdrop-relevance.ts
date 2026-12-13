@@ -191,7 +191,19 @@ export function expandBackdropRelevance({
   const layers: Layer[] = []
   let hasBackdrop = false
   try {
-    const visit = (element: Element, transformed: boolean): boolean => {
+    // Transform chains matter only for blur layers. Share ancestor checks
+    // between sibling layers, keeping the proof local to this compilation.
+    const translations = new WeakMap<Element, boolean>()
+    const translationOnly = (element: Element): boolean => {
+      const known = translations.get(element)
+      if (known !== undefined) return known
+      const valid =
+        isTranslationOnly(readStyle(element)) &&
+        (element === root || (!!element.parentElement && translationOnly(element.parentElement)))
+      translations.set(element, valid)
+      return valid
+    }
+    const visit = (element: Element): boolean => {
       if (
         shouldSkip?.(element) ||
         omitted.has(element.tagName) ||
@@ -205,7 +217,6 @@ export function expandBackdropRelevance({
       const opacity = style.opacity ? Number.parseFloat(style.opacity) : 1
       if (!Number.isFinite(opacity)) return false
       if (opacity <= 0) return true
-      const uncertainGeometry = transformed || !isTranslationOnly(style)
       const value = backdrop(style)
       if (value === null || value) {
         hasBackdrop = true
@@ -218,7 +229,7 @@ export function expandBackdropRelevance({
             if (!validRect(rect) || layers.length >= MAX_LAYERS) return false
             const parsed = value === null ? null : parseBackdropFilter(value)
             const halo =
-              parsed && !uncertainGeometry
+              parsed && translationOnly(element)
                 ? {
                     x: (Math.ceil(3 * parsed.sigma * scaleX) + 2) / scaleX,
                     y: (Math.ceil(3 * parsed.sigma * scaleY) + 2) / scaleY,
@@ -232,10 +243,10 @@ export function expandBackdropRelevance({
       // The compiler paints the root SVG as one image rather than walking its
       // descendants. Inspecting its backdrop as one layer matches that boundary.
       if (element instanceof SVGSVGElement) return true
-      for (const child of element.children) if (!visit(child, uncertainGeometry)) return false
+      for (const child of element.children) if (!visit(child)) return false
       return true
     }
-    if (!visit(root, false)) return unproven
+    if (!visit(root)) return unproven
   } catch {
     // Unmeasurable DOM must not cause a false proof that assets are irrelevant.
     return unproven

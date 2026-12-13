@@ -29,10 +29,10 @@ describe('interactive glare', () => {
     return event
   }
 
-  function flush() {
+  function flush(at = time + 34) {
     const pending = [...frames.values()]
     frames.clear()
-    time += 34
+    time = at
     pending.forEach((callback) => callback(time))
   }
 
@@ -63,6 +63,45 @@ describe('interactive glare', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+  })
+
+  it.each([60, 90, 120, 144])('follows the same easing curve on every %i Hz frame', (hz) => {
+    const repaint = vi.fn()
+    const off = subscribeInteractiveGlare(repaint)
+    try {
+      pointer('pointermove', 1000)
+      flush(0)
+      expect(interactiveGlareOffset.current).toBe(7)
+      for (let i = 1; i <= hz / 3; i++) {
+        flush((i * 1000) / hz)
+        expect(repaint).toHaveBeenCalledTimes(i + 1)
+        expect(interactiveGlareOffset.current).toBeCloseTo(28 * (1 - 0.75 ** (1 + (i * 30) / hz)), 8)
+      }
+      for (let i = 0; i < hz && frames.size; i++) flush(time + 1000 / hz)
+      expect(interactiveGlareOffset.current).toBe(28)
+      expect(frames.size).toBe(0)
+    } finally {
+      off()
+    }
+  })
+
+  it('ignores invalid timestamps and limits catch-up after a long pause', () => {
+    const repaint = vi.fn()
+    const off = subscribeInteractiveGlare(repaint)
+    try {
+      touch('touchstart', 1000)
+      flush(10)
+      for (const stamp of [10, 9, NaN, Infinity]) flush(stamp)
+      expect(repaint).toHaveBeenCalledOnce()
+      expect(interactiveGlareOffset.current).toBe(7)
+      flush(5010)
+      expect(interactiveGlareOffset.current).toBeCloseTo(12.25)
+      flush(5010 + 1000 / 120)
+      expect(repaint).toHaveBeenCalledTimes(3)
+    } finally {
+      off()
+    }
+    expect(frames.size).toBe(0)
   })
 
   it('tracks mouse hover without a button and shares passive listeners', () => {

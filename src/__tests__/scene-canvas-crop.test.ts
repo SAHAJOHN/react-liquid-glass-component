@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { proveBackdropSampling } from '../scene/backdrop-sampling'
-import { canvasCrop, createSceneRenderer } from '../scene/renderer'
+import { canvasCrop } from '../scene/canvas-crop'
+import { createSceneRenderer } from '../scene/renderer'
 import { GLASS_STUDIO_DEFAULTS } from '../studio-props'
 import type { GlassScene, SceneFrame, SceneItem, SceneRect } from '../scene/types'
 
@@ -15,7 +16,11 @@ vi.mock('../scene/backdrop-pass', () => ({
 const frame: SceneFrame = { width: 200, height: 100, scrollX: 0, scrollY: 0, pixelRatio: 1 }
 const region: SceneRect = { x: 30, y: 20, width: 100, height: 50 }
 
-function fixture(attributes: Record<string, unknown> = { colorSpace: 'srgb' }) {
+function fixture(
+  attributes: Record<string, unknown> = { colorSpace: 'srgb' },
+  webgl2 = false,
+  preferWebGL2 = webgl2
+) {
   let id = 0
   const create = () => ({ id: ++id })
   const gl = {
@@ -24,6 +29,8 @@ function fixture(attributes: Record<string, unknown> = { colorSpace: 'srgb' }) {
     TEXTURE_WRAP_S: 11, TEXTURE_WRAP_T: 12, CLAMP_TO_EDGE: 13, TEXTURE_MIN_FILTER: 14,
     TEXTURE_MAG_FILTER: 15, LINEAR: 16, RGBA: 18, UNSIGNED_BYTE: 19, FRAMEBUFFER: 20,
     COLOR_ATTACHMENT0: 21, FRAMEBUFFER_COMPLETE: 22, FLOAT: 23, BLEND: 24,
+    UNPACK_SKIP_PIXELS: 38, UNPACK_SKIP_ROWS: 39,
+    INVALID_ENUM: 1280, INVALID_VALUE: 1281, INVALID_OPERATION: 1282, OUT_OF_MEMORY: 1285,
     SCISSOR_TEST: 25, UNPACK_PREMULTIPLY_ALPHA_WEBGL: 26, UNPACK_FLIP_Y_WEBGL: 27,
     TRIANGLE_STRIP: 30, NO_ERROR: 0, MAX_TEXTURE_SIZE: 31, DEPTH_TEST: 32,
     CULL_FACE: 33, ONE: 34, ONE_MINUS_SRC_ALPHA: 35, FUNC_ADD: 36, COLOR_BUFFER_BIT: 37,
@@ -44,6 +51,11 @@ function fixture(attributes: Record<string, unknown> = { colorSpace: 'srgb' }) {
     uniform2fv: vi.fn(), drawArrays: vi.fn(), clearColor: vi.fn(), clear: vi.fn(),
     blendEquation: vi.fn(), blendFunc: vi.fn(), copyTexSubImage2D: vi.fn(),
   }
+  if (webgl2) {
+    class WebGL2Mock {}
+    vi.stubGlobal('WebGL2RenderingContext', WebGL2Mock)
+    Object.setPrototypeOf(gl, WebGL2Mock.prototype)
+  }
   const source = document.createElement('canvas')
   source.width = 400
   source.height = 2000
@@ -60,16 +72,18 @@ function fixture(attributes: Record<string, unknown> = { colorSpace: 'srgb' }) {
     this: HTMLCanvasElement,
     contextId: string
   ) {
-    if (contextId === 'webgl') return gl as unknown as WebGLRenderingContext
+    if (contextId === 'webgl2' && webgl2) return gl as unknown as WebGL2RenderingContext
+    if (contextId === 'webgl') return webgl2 ? null : (gl as unknown as WebGLRenderingContext)
     if (contextId !== '2d') return null
     if (this === source) {
       sourceReads()
       return sourceContext as unknown as CanvasRenderingContext2D
     }
     if (!staging.includes(this)) staging.push(this)
-    return stagingContext as unknown as CanvasRenderingContext2D
+    return Object.assign(stagingContext, { canvas: this }) as unknown as CanvasRenderingContext2D
   } as HTMLCanvasElement['getContext'])
-  const renderer = createSceneRenderer(document.createElement('canvas'))
+  const output = document.createElement('canvas')
+  const renderer = createSceneRenderer(output, preferWebGL2)
   if (!renderer) throw new Error('Cannot create WebGL test renderer')
   const media: SceneItem = {
     kind: 'media', source, rect: { x: 0, y: 0, width: 200, height: 1000 },
@@ -85,7 +99,14 @@ function fixture(attributes: Record<string, unknown> = { colorSpace: 'srgb' }) {
     samplingRegions: [region], renderRegions: [region],
   })
   const imageUploads = () => gl.texImage2D.mock.calls.map((args) => args[args.length - 1])
-  return { gl, renderer, source, sourceReads, sourceContext, stagingContext, staging, media, glass, scene, imageUploads }
+  return { gl, renderer, output, source, sourceReads, sourceContext, stagingContext, staging, media, glass, scene, imageUploads }
+}
+
+function nativeFixture() {
+  const result = fixture({}, true)
+  delete result.source.dataset.liquidGlassCanvas
+  delete result.source.dataset.liquidGlassCanvasFormat
+  return result
 }
 
 beforeEach(() => {
@@ -97,6 +118,7 @@ afterEach(() => {
   document.body.replaceChildren()
   vi.restoreAllMocks()
   vi.clearAllMocks()
+  vi.unstubAllGlobals()
 })
 
 describe('canvas sampling crop geometry', () => {
@@ -137,11 +159,30 @@ describe('canvas sampling crop geometry', () => {
     const rect = { x: 0, y: 0, width: 4000, height: 4000 }
     expect(canvasCrop(source, rect, [], 4)).toBeUndefined()
     expect(canvasCrop(source, rect, [{ ...region, x: Infinity }], 4)).toBeUndefined()
-    expect(canvasCrop(source, rect, [{ x: 10, y: 10, width: 1200, height: 1200 }], 4)).toBeUndefined()
+    const large = [{ x: 10, y: 10, width: 1200, height: 1200 }]
+    expect(canvasCrop(source, rect, large, 4)).toBeUndefined()
+    expect(canvasCrop(source, rect, large, 4, 2_000_000)).toBeDefined()
+    const oversized = [{ x: 10, y: 10, width: 1600, height: 1600 }]
+    expect(canvasCrop(source, rect, oversized, 4, 2_000_000)).toBeUndefined()
   })
 })
 
 describe('cropped canvas media upload', () => {
+  it('keeps the declared 2D crop when an unmarked canvas also intersects the glass', () => {
+    const { renderer, source, staging, media, glass, scene, imageUploads } = fixture()
+    if (media.kind !== 'media') throw new Error('Expected canvas media')
+    const other = document.createElement('canvas')
+    const probe = vi.spyOn(other, 'getContext')
+    renderer.setScene(scene({ ...media, source: other }, media, glass))
+    expect(renderer.render(frame)).toBe(true)
+    expect(probe).not.toHaveBeenCalled()
+    expect(imageUploads()).toContain(other)
+    expect(staging).toHaveLength(1)
+    expect(imageUploads()).toContain(staging[0])
+    expect(imageUploads()).not.toContain(source)
+    renderer.dispose()
+  })
+
   it('uploads an sRGB8 crop and remaps media coordinates', () => {
     const { gl, renderer, source, sourceReads, stagingContext, staging, media, glass, scene, imageUploads } = fixture()
     renderer.setScene(scene(media, glass))
@@ -158,6 +199,134 @@ describe('cropped canvas media upload', () => {
     expect(mediaUniform?.[3]).toBeLessThan(1)
     expect(mediaUniform?.[4]).toBeLessThan(1)
     renderer.dispose()
+  })
+
+  it('uses a WebGL2 source rectangle for one unmarked canvas and restores unpack state', () => {
+    const { gl, renderer, source, media, glass, scene, sourceReads } = nativeFixture()
+    vi.spyOn(performance, 'now').mockReturnValue(100)
+    renderer.setScene(scene(media, glass))
+    expect(renderer.render(frame)).toBe(true)
+    expect(sourceReads).not.toHaveBeenCalled()
+    const call = gl.texImage2D.mock.calls.find((args) => args.includes(source))
+    expect(call?.slice(3, 5)).toEqual([224, 128])
+    // A 2x source. First sampled top is floor((20 - 4.1) * 2) - 2 = 29.
+    const skips = () =>
+      gl.pixelStorei.mock.calls.filter(
+        ([parameter]) => parameter === gl.UNPACK_SKIP_PIXELS || parameter === gl.UNPACK_SKIP_ROWS
+      )
+    expect(skips()).toEqual([
+      [gl.UNPACK_SKIP_PIXELS, 49],
+      [gl.UNPACK_SKIP_ROWS, source.height - 29 - 128],
+      [gl.UNPACK_SKIP_PIXELS, 0],
+      [gl.UNPACK_SKIP_ROWS, 0],
+    ])
+    const checks = gl.getError.mock.calls.length
+    expect(renderer.render({ ...frame, scrollY: 20 })).toBe(true)
+    expect(skips().slice(-3)[0]).toEqual([gl.UNPACK_SKIP_ROWS, source.height - 69 - 128])
+    expect(gl.texSubImage2D.mock.calls.find((args) => args.includes(source))?.slice(4, 6))
+      .toEqual([224, 128])
+    expect(gl.getError).toHaveBeenCalledTimes(checks)
+    renderer.dispose()
+  })
+
+  it('uses the same owned context after a restart without a live source', () => {
+    const { renderer, output, scene, glass } = nativeFixture()
+    renderer.dispose()
+    const next = createSceneRenderer(output, false)
+    expect(next).not.toBeNull()
+    next?.setScene(scene(glass))
+    expect(next?.render(frame)).toBe(true)
+    next?.dispose()
+  })
+
+  it('switches to full upload and back if a source is shared, then checks resized input', () => {
+    const { gl, renderer, source, media, glass, scene } = nativeFixture()
+    for (const items of [[media], [media, media], [media]]) {
+      renderer.setScene(scene(...items, glass))
+      expect(renderer.render(frame)).toBe(true)
+    }
+    const calls = gl.texImage2D.mock.calls.filter((args) => args.includes(source))
+    expect(calls.map((args) => args.length)).toEqual([9, 6, 9])
+    source.height += 100
+    expect(renderer.render(frame)).toBe(true)
+    expect(gl.pixelStorei).toHaveBeenCalledWith(gl.UNPACK_SKIP_ROWS, source.height - 31 - 128)
+    renderer.dispose()
+  })
+
+  it('keeps separate native crops and the declared sRGB staging canvas', () => {
+    const { gl, renderer, media, staging, glass, scene } = fixture({ colorSpace: 'srgb' }, true)
+    const a = document.createElement('canvas')
+    const b = document.createElement('canvas')
+    for (const source of [a, b]) {
+      source.width = 400
+      source.height = 2000
+      vi.spyOn(source, 'getContext')
+    }
+    renderer.setScene(scene({ ...media, source: a }, media, { ...media, source: b }, glass))
+    expect(renderer.render(frame)).toBe(true)
+    expect(staging).toHaveLength(1)
+    for (const source of [a, b]) {
+      expect(source.getContext).not.toHaveBeenCalled()
+      expect(gl.texImage2D.mock.calls.find((args) => args.includes(source))).toHaveLength(9)
+    }
+    renderer.dispose()
+  })
+
+  it('retries rejected native rectangles at full size and disables further attempts', () => {
+    const { gl, renderer, source, media, glass, scene } = nativeFixture()
+    const sizes: number[] = []
+    gl.texImage2D.mockImplementation((...args: unknown[]) => {
+      if (!args.includes(source)) return
+      sizes.push(args.length)
+      if (args.length === 9) gl.getError.mockReturnValueOnce(gl.INVALID_OPERATION)
+    })
+    renderer.setScene(scene(media, glass))
+    expect(renderer.render(frame)).toBe(true)
+    expect(sizes).toEqual([9, 6])
+    expect(gl.uniform4f).toHaveBeenCalledWith('u_media', 0, 0, 1, 1)
+    renderer.setScene(scene(media, glass))
+    expect(renderer.render(frame)).toBe(true)
+    expect(gl.texSubImage2D.mock.calls.find((args) => args.includes(source))).toHaveLength(7)
+    renderer.dispose()
+  })
+
+  it.each(['taint', 'memory', 'retry'])('propagates %s errors while restoring unpack state', (error) => {
+    const { gl, renderer, source, media, glass, scene } = nativeFixture()
+    gl.texImage2D.mockImplementation((...args: unknown[]) => {
+      if (!args.includes(source)) return
+      if (error === 'taint') throw new DOMException('Source unavailable', 'SecurityError')
+      if (error === 'retry' && args.length === 9) gl.getError.mockReturnValueOnce(gl.INVALID_VALUE)
+      else gl.getError.mockReturnValueOnce(gl.OUT_OF_MEMORY)
+    })
+    renderer.setScene(scene(media, glass))
+    expect(renderer.render(frame)).toBe(false)
+    expect(gl.pixelStorei).toHaveBeenCalledWith(gl.UNPACK_SKIP_PIXELS, 0)
+    expect(gl.pixelStorei).toHaveBeenCalledWith(gl.UNPACK_SKIP_ROWS, 0)
+    expect(gl.texImage2D.mock.calls.filter((args) => args.includes(source)))
+      .toHaveLength(error === 'retry' ? 2 : 1)
+    renderer.dispose()
+  })
+
+  it('falls back to WebGL1 when WebGL2 is unavailable', () => {
+    const { renderer, media, glass, scene } = fixture({ colorSpace: 'srgb' }, false, true)
+    renderer.setScene(scene(media, glass))
+    expect(renderer.render(frame)).toBe(true)
+    renderer.dispose()
+  })
+
+  it('tries the original WebGL context when the newer context name throws', () => {
+    const { renderer, scene, media, glass } = fixture()
+    renderer.dispose()
+    const output = document.createElement('canvas')
+    const context = vi.spyOn(output, 'getContext').mockImplementationOnce(() => {
+      throw new TypeError('Unknown context type')
+    })
+    const next = createSceneRenderer(output, true)
+    expect(context.mock.calls.slice(0, 2).map(([name]) => name)).toEqual(['webgl2', 'webgl'])
+    expect(next).not.toBeNull()
+    next?.setScene(scene(media, glass))
+    expect(next?.render(frame)).toBe(true)
+    next?.dispose()
   })
 
   it.each(['none', '2d-only'] as const)('never probes an unasserted %s canvas context', (marker) => {

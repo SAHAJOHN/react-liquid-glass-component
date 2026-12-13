@@ -121,6 +121,69 @@ it('reports the general pseudo failure and its sanitized detail', () => {
 })
 
 describe('off-region image deferral', () => {
+  it('does not download a responsive image fallback while the browser is choosing a source', () => {
+    const { root, image, imageRect, imageConstructor, paint, compiler } = fixture()
+    image.srcset = '/mobile.png 640w, /wide.png 3840w'
+    image.loading = 'lazy'
+    Object.defineProperties(image, {
+      complete: { configurable: true, value: false },
+      naturalWidth: { configurable: true, value: 0 },
+    })
+    expect(compiler.compile(root, new Map(), frame, 'white', region).issues).toEqual([])
+    imageRect.mockReturnValue(new DOMRect(100, 310, 50, 50))
+    const beforeSelection = compiler.compile(root, new Map(), frame, 'white', region)
+    expect(beforeSelection.issues).toEqual([])
+    expect(beforeSelection.samplingWatches).toContainEqual({ element: image, relation: 'inside' })
+    expect(imageConstructor).not.toHaveBeenCalled()
+    expect(paint).not.toHaveBeenCalled()
+    Object.defineProperties(image, {
+      currentSrc: { value: new URL('/mobile.png', document.baseURI).href },
+      complete: { value: true },
+      naturalWidth: { value: 195 },
+      naturalHeight: { value: 109 },
+    })
+    expect(compiler.compile(root, new Map(), frame, 'white', region).issues).toEqual([])
+    expect(paint.mock.calls[0]?.[0]).toBe(image)
+    compiler.dispose()
+  })
+
+  it('warms an image outside its overflow clip even when the optical apron reaches it', () => {
+    const { root, rootStyle, imageRect, loadingImage, paint, compiler } = fixture()
+    rootStyle.overflowX = 'hidden'
+    const apron = { x: -78, y: 300, width: 546, height: 150 }
+    imageRect.mockReturnValue(new DOMRect(435, 310, 173, 102))
+    const clipped = compiler.compile(root, new Map(), frame, 'white', apron)
+    expect(clipped.issues).toEqual([])
+    expect(clipped.liveGeometry).toBe(true)
+    expect(clipped.scene.items.filter((item) => item.kind === 'sprite')).toHaveLength(2)
+    expect(paint).not.toHaveBeenCalled()
+
+    imageRect.mockReturnValue(new DOMRect(401, 310, 173, 102))
+    expect(compiler.compile(root, new Map(), frame, 'white', apron).issues).toContain(
+      'Image is loading'
+    )
+    loadingImage.dispatchEvent(new Event('load'))
+    imageRect.mockReturnValue(new DOMRect(375, 310, 173, 102))
+    expect(compiler.compile(root, new Map(), frame, 'white', apron).issues).toEqual([])
+    expect(paint).toHaveBeenCalledOnce()
+    compiler.dispose()
+  })
+
+  it('does not discard image issues without proven regional and same-space clip bounds', () => {
+    const { root, rootStyle, imageRect, imageStyle, compiler } = fixture()
+    rootStyle.overflowX = 'clip'
+    const apron = { x: -78, y: 300, width: 546, height: 150 }
+    imageRect.mockReturnValue(new DOMRect(435, 310, 173, 102))
+    expect(compiler.compile(root, new Map(), frame, 'white').issues).toContain('Image is loading')
+    expect(compiler.compile(root, new Map(), frame, 'white', { ...apron, width: NaN }).issues)
+      .toContain('Image is loading')
+    imageStyle.position = 'fixed'
+    expect(compiler.compile(root, new Map(), frame, 'white', apron).issues).toContain(
+      'Image is loading'
+    )
+    compiler.dispose()
+  })
+
   it('keeps the box visible without painting an image until its DOM pixels are available', () => {
     const { root, image, imageRect, loadingImage, paint, compiler } = fixture()
     imageRect.mockReturnValue(new DOMRect(100, 310, 50, 50))
@@ -433,6 +496,29 @@ describe('off-region SVG asset deferral', () => {
     return { ...result, svg, svgRect, serialize }
   }
 
+  it('primes an inline icon during a nearby opacity delay and validates it again on entry', () => {
+    const { root, rootStyle, svg, svgRect, loadingImage, imageConstructor, paint, compiler } =
+      svgFixture()
+    rootStyle.opacity = '0'
+    svgRect.mockReturnValue(new DOMRect(100, 310, 50, 50))
+    expect(compiler.compile(root, new Map(), frame, 'white', region).issues).toEqual([])
+    expect(imageConstructor).toHaveBeenCalledOnce()
+    expect(paint).not.toHaveBeenCalled()
+    Object.defineProperties(loadingImage, {
+      naturalWidth: { value: 50 },
+      naturalHeight: { value: 50 },
+    })
+    loadingImage.dispatchEvent(new Event('load'))
+    rootStyle.opacity = '1'
+    expect(compiler.compile(root, new Map(), frame, 'white', region).issues).toEqual([])
+    expect(paint).toHaveBeenCalledOnce()
+    svg.append(document.createElementNS('http://www.w3.org/2000/svg', 'animate'))
+    expect(compiler.compile(root, new Map(), frame, 'white', region).issues).toContain(
+      'SVG SMIL animation requires native HTML rendering'
+    )
+    compiler.dispose()
+  })
+
   it('uses the synchronous icon without hiding SVG validation issues', () => {
     const { root, svg, imageConstructor, compiler } = svgFixture()
     const bitmap = document.createElement('canvas')
@@ -446,6 +532,20 @@ describe('off-region SVG asset deferral', () => {
     expect(imageConstructor).not.toHaveBeenCalled()
     expect(result.scene.items).toContainEqual(expect.objectContaining({ kind: 'sprite', bitmap }))
     expect(result.issues).toContain('SVG SMIL animation requires native HTML rendering')
+    compiler.dispose()
+  })
+
+  it('does not prime unsupported icons or issue diagnostics for invisible content', () => {
+    const { root, rootStyle, svg, imageConstructor, compiler } = svgFixture()
+    rootStyle.opacity = '0'
+    svg.append(document.createElementNS('http://www.w3.org/2000/svg', 'foreignObject'))
+    const hidden = compiler.compile(root, new Map(), frame, 'white', region)
+    expect(hidden.issues).toEqual([])
+    expect(imageConstructor).not.toHaveBeenCalled()
+    rootStyle.opacity = '1'
+    expect(compiler.compile(root, new Map(), frame, 'white', region).issues).toContain(
+      'SVG foreignObject and embedded image sources require native HTML rendering'
+    )
     compiler.dispose()
   })
 

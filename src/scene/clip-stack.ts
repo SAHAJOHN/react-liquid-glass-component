@@ -7,7 +7,7 @@ export function sceneClips(item: SceneItem): readonly SceneClip[] {
   return item.clips ?? (item.clip ? [item.clip] : [])
 }
 
-export function viewportClip(clip: SceneClip, frame: SceneFrame): SceneRect {
+export function viewportClip(clip: Pick<SceneClip, 'rect' | 'space'>, frame: SceneFrame): SceneRect {
   return {
     x: clip.rect.x - (clip.space === 'document' ? frame.scrollX : 0),
     y: clip.rect.y - (clip.space === 'document' ? frame.scrollY : 0),

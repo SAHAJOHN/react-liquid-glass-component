@@ -3,7 +3,7 @@ import { isEmptyLegacyClip, roundedClipContainsRect } from './clip-geometry'
 import { MAX_SCENE_CLIPS } from './clip-stack'
 import { paintLucide } from './paint-lucide'
 import { paintEllipsis } from './paint-ellipsis'
-import { samplingRelationToRegions, validSamplingRegion } from './sampling-boundary'
+import { samplingRelation, samplingRelationToRegions, validSamplingRegion } from './sampling-boundary'
 import { expandBackdropRelevance } from './backdrop-relevance'
 import type {
   CompiledScene,
@@ -59,6 +59,7 @@ interface Geometry {
   brightness: number
   filtered: boolean
   transformed: boolean
+  masked?: boolean
   clips?: readonly Clip[]
 }
 interface CachedPaint {
@@ -435,6 +436,7 @@ export function createSceneCompiler(
   }
   const rejectedDomImages = new WeakMap<HTMLImageElement, string>()
   const svgSizes = new WeakMap<SVGSVGElement, SvgRasterSize>()
+  const primedGroups = new WeakSet<Element>()
   const mapBitmaps = new Map<string, HTMLCanvasElement>()
   const channelIndexes = { R: 0, G: 1, B: 2 } as const
   let disposed = false
@@ -513,6 +515,10 @@ export function createSceneCompiler(
         if (!foregroundMarkers.size) return false
         const cached = foregroundCache.get(element)
         if (cached !== undefined) return cached
+        if (!nativeForegroundRoot?.contains(element)) {
+          foregroundCache.set(element, false)
+          return false
+        }
         let result = false
         for (
           let current: Element | null = element;
@@ -531,8 +537,7 @@ export function createSceneCompiler(
       const usedMapKeys = new Set<string>()
       const media: (HTMLVideoElement | HTMLCanvasElement)[] = []
       let liveGeometry = false
-      let deferredOpacityGroup = false
-      let deferredUnsupportedEffect = false
+      let incompleteCapture = false
       const deferredActiveEditors = new WeakSet<Element>()
       const samplingWatches: SamplingWatch[] = []
       let shadowPaintCount = 0
@@ -561,15 +566,16 @@ export function createSceneCompiler(
           }
         }
       }
-      const styleCache = new WeakMap<Element, Map<string, CSSStyleDeclaration>>()
+      const styleCache = new WeakMap<Element, CSSStyleDeclaration>()
+      const pseudoStyles = new Map<string, WeakMap<Element, CSSStyleDeclaration>>()
       const readStyle: StyleReader = (element, pseudo) => {
-        let cache = styleCache.get(element)
-        if (!cache) {
-          cache = new Map()
-          styleCache.set(element, cache)
-        }
         const key = pseudo ?? ''
-        const cached = cache.get(key)
+        let cache = key ? pseudoStyles.get(key) : styleCache
+        if (!cache) {
+          cache = new WeakMap()
+          pseudoStyles.set(key, cache)
+        }
+        const cached = cache.get(element)
         if (cached) return cached
         const computed = getComputedStyle(element, pseudo)
         const zIndex = pseudo ? undefined : unboostedZ.get(element)
@@ -587,7 +593,7 @@ export function createSceneCompiler(
                   return typeof value === 'function' ? value.bind(target) : value
                 },
               })
-        cache.set(key, style)
+        cache.set(element, style)
         return style
       }
       const layeredHost = root.closest('[data-liquid-glass-foreground-mode="layered"]')
@@ -839,6 +845,49 @@ export function createSceneCompiler(
         width: region.width + warmMargin * 2,
         height: region.height + warmMargin * 2,
       }))
+      const nativeRatio = frame.pixelRatio > 1.5 ? 2 : 1
+      const borderSource = (style: CSSStyleDeclaration, width: number, height: number) =>
+        style.borderBottomWidth === '1px'
+          ? createNativeBorderSource(
+              style,
+              stableSvgRasterDimension(width),
+              stableSvgRasterDimension(height),
+              nativeRatio
+            )
+          : null
+
+      // A delayed fade can first become visible directly under the lens. Only prime
+      // self-contained SVGs. Visible paint still validates the current source and size.
+      const primeHiddenGroup = (element: Element, bounds: DOMRect) => {
+        if (
+          !warmSourceRegions ||
+          primedGroups.has(element) ||
+          samplingRelationToRegions(bounds, warmSourceRegions) !== 'inside'
+        )
+          return
+        primedGroups.add(element)
+        const descendants = element.getElementsByTagName('*')
+        if (descendants.item(64)) return
+        for (const child of [element, ...Array.from(descendants)]) {
+          if (isNativeForeground(child)) continue
+          if (child instanceof SVGSVGElement) {
+            const rect = readRect(child)
+            if (!validSamplingRegion(rect)) continue
+            const width = stableSvgRasterDimension(rect.width)
+            const height = stableSvgRasterDimension(rect.height)
+            const svgIssues = new Set<string>()
+            const source = serializeSvg(child, width, height, svgIssues)
+            if (!svgIssues.size) assets.prime(source, width, height)
+          } else if (child instanceof HTMLElement) {
+            const style = readStyle(child)
+            if (style.borderBottomWidth !== '1px') continue
+            const rect = readRect(child)
+            if (!validSamplingRegion(rect)) continue
+            const spec = borderSource(style, rect.width, rect.height)
+            if (spec) assets.prime(spec.source, spec.sourceWidth, spec.sourceHeight)
+          }
+        }
+      }
       const focusVisiblePaintBounds = ({ element, rect }: SceneTarget): SceneRect | null => {
         const allowAncestorBackdrop = isDeferrableActiveEditor(element)
         for (let ancestor: Element | null = element; ancestor; ancestor = ancestor.parentElement) {
@@ -1319,7 +1368,10 @@ export function createSceneCompiler(
             geometry.scaleY *= matrix.d
           }
         }
-        if (geometry.opacity <= 0) return
+        if (geometry.opacity <= 0) {
+          primeHiddenGroup(element, bounds)
+          return
+        }
         let preparedTextEffect: SupportedTextEffect | undefined
         if (element instanceof HTMLElement) {
           const inspected = inspectTextEffect(element, style)
@@ -1504,7 +1556,7 @@ export function createSceneCompiler(
                 for (const issue of Array.from(elementIssues))
                   if (boundedIssue(issue)) elementIssues.delete(issue)
                 if (deferrableActiveEditing) deferredActiveEditors.add(element)
-                deferredUnsupportedEffect = true
+                incompleteCapture = true
                 liveGeometry = true
                 const warmRelation = warmSourceRegions
                   ? deferrableActiveEditing
@@ -1526,9 +1578,11 @@ export function createSceneCompiler(
               elementIssues.has(filterError) &&
               (filter.kind === 'none' || filter.kind === 'identity') &&
               hasBackdropFilter(style)
-            const backdropFilter = parseBackdropFilter(backdropFilterValue(style))
-            const corner = backdropRadius(style, size.width, size.height)
+            const backdropFilter =
+              !outside && boundedBackdrop ? parseBackdropFilter(backdropFilterValue(style)) : null
+            const corner = backdropFilter ? backdropRadius(style, size.width, size.height) : null
             const plainBackdrop =
+              !!backdropFilter &&
               !maskOrClip &&
               (!style.getPropertyValue('-webkit-mask-image') ||
                 style.getPropertyValue('-webkit-mask-image') === 'none') &&
@@ -1537,8 +1591,6 @@ export function createSceneCompiler(
               (!style.getPropertyValue('-webkit-mask-box-image-source') ||
                 style.getPropertyValue('-webkit-mask-box-image-source') === 'none')
             if (
-              !outside &&
-              boundedBackdrop &&
               backdropFilter &&
               element instanceof HTMLElement &&
               inherited.opacity === 1 &&
@@ -1626,6 +1678,15 @@ export function createSceneCompiler(
               (boundedLeafEffects(element, style) ||
                 boundedMaskedSubtree(element, style, readStyle))
             ) {
+              // A masked carousel can reach the lens before its lazy images finish.
+              // Use only the URL already selected by the browser, never the srcset fallback.
+              if (samplingRelationToRegions(bounds, warmSourceRegions) === 'inside') {
+                for (const image of element.getElementsByTagName('img')) {
+                  if (image.complete || !image.currentSrc || !image.naturalWidth) continue
+                  if (samplingRelationToRegions(readRect(image), warmSourceRegions) === 'inside')
+                    assets.prime(image.currentSrc, image.naturalWidth, image.naturalHeight)
+                }
+              }
               if (!boundedBackdrop) samplingWatches.push({ element, relation })
               return
             }
@@ -1865,12 +1926,9 @@ export function createSceneCompiler(
             if (backgroundsReady) {
               const boxIssues = new Set<string>()
               const relation = sceneSamplingRelation(rect, geometry.space, frame, sourceRegions)
-              // Integer raster scales avoid resizing a fractional native SVG
-              // bitmap. Unsupported geometry stays on the existing fallback.
-              const nativeRatio = frame.pixelRatio > 1.5 ? 2 : 1
               const nativeBorder =
                 element instanceof HTMLElement && !backdrop && !separateInset
-                  ? createNativeBorderSource(style, size.width, size.height, nativeRatio)
+                  ? borderSource(style, size.width, size.height)
                   : null
               let nativeBitmap: HTMLCanvasElement | null = null
               let nativeLoading = false
@@ -2002,6 +2060,7 @@ export function createSceneCompiler(
             return
           }
 
+          if (subtreeMask) geometry.masked = true
           let childrenGeometry = geometry
           const clipsX = style.overflowX !== 'visible' && style.overflowX !== 'unset'
           const clipsY = style.overflowY !== 'visible' && style.overflowY !== 'unset'
@@ -2044,9 +2103,30 @@ export function createSceneCompiler(
             }
           }
           if (visible && element instanceof HTMLImageElement) {
-            const source = element.currentSrc || element.src
             const relation = sceneSamplingRelation(rect, geometry.space, frame, sourceRegions)
-            if (sourceRegions && relation === 'outside') {
+            // Until selection, src can be the largest srcset candidate. The
+            // native load or error event will invalidate the unpainted image.
+            if (
+              sourceRegions &&
+              element.loading === 'lazy' &&
+              element.srcset &&
+              !element.currentSrc &&
+              !element.complete &&
+              !element.naturalWidth
+            ) {
+              samplingWatches.push({ element, relation })
+              return
+            }
+            const source = element.currentSrc || element.src
+            // The optical apron may extend past an overflow clip. The box and
+            // shadow have already been painted. Only the image pixels are clipped.
+            const clipped =
+              relation === 'inside' &&
+              geometry.clips?.some(
+                (clip) =>
+                  clip.space === geometry.space && samplingRelation(rect, clip.rect) === 'outside'
+              )
+            if (sourceRegions && (relation === 'outside' || (clipped && !fixedContainer))) {
               // Keep the asynchronous asset warm so it can be drawn as soon as
               // it approaches a pane, without eagerly loading an entire page.
               const near =
@@ -2062,9 +2142,11 @@ export function createSceneCompiler(
             }
             if (!source) return
             const reportUnavailable = (status: 'loading' | 'error') => {
-              const relation = sceneSamplingRelation(rect, geometry.space, frame, sourceRegions)
               if (sourceRegions) samplingWatches.push({ element, relation })
-              if (relation === 'outside') {
+              // Keep complete paints for scroll reuse. If a clipped source
+              // is still loading, this frame alone can safely omit it.
+              if (clipped) {
+                incompleteCapture = true
                 return
               }
               issues.add(
@@ -2435,7 +2517,7 @@ export function createSceneCompiler(
                   z: number
                 }
             const pseudo = (name: PseudoName): ChildPaint | undefined => {
-              const measured = measurePseudoBox(element, name)
+              const measured = measurePseudoBox(element, name, readStyle)
               if (measured.status === 'none') return undefined
               if (measured.status === 'unsupported') {
                 issues.add(measured.reason)
@@ -2508,7 +2590,7 @@ export function createSceneCompiler(
               const entry = pseudoCache.get(element) ?? {}
               let cached = entry[name]
               if (cached?.key !== key) {
-                const painted = paintPseudoBox(element, name, pseudoRatio)
+                const painted = paintPseudoBox(element, name, pseudoRatio, readStyle)
                 if (painted.status !== 'ready') {
                   if (painted.status === 'unsupported') {
                     issues.add(painted.reason)
@@ -2624,13 +2706,29 @@ export function createSceneCompiler(
           if (ownOpacity < 1) {
             const nested = inherited.opacity < 1
             const focused = targets.slice(targetStart).some(focusVisibleAffectsGlass)
-            const group =
-              !nested && !focused
+            const paints = items.slice(groupStart)
+            const outside =
+              !focused &&
+              !!sourceRegions?.length &&
+              paints.length > 0 &&
+              paints.every(
+                (paint) =>
+                  (paint.kind === 'sprite' || paint.kind === 'solid') &&
+                  sceneSamplingRelation(paint.rect, paint.space, frame, sourceRegions) === 'outside'
+              )
+            // Keep complete groups when building a reusable scroll capture. A live frame
+            // can omit isolated paints, including their shadows, before rasterizing them.
+            const defer = outside && (nested || !fixedContainer)
+            const canIsolate = !nested || (!!sourceRegions?.length && !inherited.masked)
+            const group = defer
+              ? { status: 'deferred' as const }
+              : canIsolate && !focused
                 ? opacityGroups.compose({
                     owner: element,
-                    items: items.slice(groupStart),
+                    items: paints,
                     inheritedOpacity: inherited.opacity,
                     groupOpacity: ownOpacity,
+                    bakeOpacity: nested,
                     frame,
                   })
                 : {
@@ -2639,30 +2737,20 @@ export function createSceneCompiler(
                   }
             if (group.status === 'ready')
               items.splice(groupStart, items.length - groupStart, group.item)
-            else if (group.status === 'unsupported') {
-              const paints = items.slice(groupStart)
-              const outside =
+            else if (
+              group.status === 'deferred' ||
+              (group.status === 'unsupported' &&
                 group.reason === 'Opacity group has an ambiguous nested clip' &&
-                !!sourceRegions?.length &&
-                paints.length > 0 &&
-                paints.every(
-                  (paint) =>
-                    (paint.kind === 'sprite' || paint.kind === 'solid') &&
-                    sceneSamplingRelation(paint.rect, paint.space, frame, sourceRegions) ===
-                      'outside'
-                )
-              if (outside) {
-                // These paints cannot reach the glass or a backdrop that feeds it.
-                // Recompile on scrolling instead of projecting this incomplete scene.
-                items.splice(groupStart, paints.length)
-                deferredOpacityGroup = true
-                liveGeometry = true
-              } else {
-                issues.add('CSS group opacity requires native HTML rendering')
-                issues.add(`CSS group opacity: ${group.reason}`)
-                if (shadowPaintCount > shadowStart)
-                  issues.add('CSS box shadows with opacity require native HTML rendering')
-              }
+                outside)
+            ) {
+              items.length = groupStart
+              incompleteCapture = true
+              liveGeometry = true
+            } else if (group.status === 'unsupported') {
+              issues.add('CSS group opacity requires native HTML rendering')
+              issues.add(`CSS group opacity: ${group.reason}`)
+              if (shadowPaintCount > shadowStart)
+                issues.add('CSS box shadows with opacity require native HTML rendering')
             }
           }
         }
@@ -2705,8 +2793,7 @@ export function createSceneCompiler(
       const certifyScrollTranslation = (): boolean => {
         if (
           issues.size ||
-          deferredOpacityGroup ||
-          deferredUnsupportedEffect ||
+          incompleteCapture ||
           !fixedContainer?.isConnected ||
           fixedContainer === root ||
           !root.contains(fixedContainer) ||

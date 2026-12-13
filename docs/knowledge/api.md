@@ -146,6 +146,8 @@ export function StudioExample() {
 around the configured `glareAngle` while a finger touches the screen, including during scrolling,
 or follows mouse movement on desktop. Scrolling alone does not affect the glare. It does not use
 device sensors or request permission. Reduced-motion preferences disable the effect.
+The highlight follows animation frames with time-based easing, so more frequent updates
+preserve the response speed. The animation stops when it reaches its target.
 
 `shapeWidth` and `shapeHeight` are pixel sizing aliases. When supplied, they become the
 defaults for `width` and `height`; explicit `width` or `height` props take precedence.
@@ -232,12 +234,19 @@ mask with pixel, percentage or `calc(100% - …px)` stops. They can also use exa
 alpha-only linear gradients, intersected with `mask-composite: intersect` and
 `-webkit-mask-composite: source-in`. Chromium may serialize the prefixed value as `intersect`; the
 standard and prefixed lists must still match. The combined mask is limited to 4096 pixels per side
-and 2 million pixels total. Unsupported nested opacity, live media, additional mask layers or clipping
-within the subtree still reports fallback.
+and 2 million pixels total. Live media, additional masks and unsupported clipping within the
+subtree still trigger fallback.
 
-Some solid, pixel-aligned boxes with a single rounded bottom border use a verified, self-contained
-SVG image for their background and border. If data images or SVG `foreignObject` are unavailable,
-or if raster verification fails, the normal fallback remains active.
+In `glass-only` mode, a button can fade inside a fading card when its text, fill and shadow fit
+in a single isolated bitmap. The renderer applies the button's opacity to that bitmap before
+compositing the card. Nested fades under a subtree mask or requiring a second GPU layer still
+use native HTML when they reach the glass.
+
+Some solid boxes with a single rounded bottom border use a verified, self-contained SVG image for
+their background and border. The raster can preserve half-pixel or quarter-pixel grid widths when
+the backing size stays aligned and within the existing dimension and pixel limits. If data images
+or SVG `foreignObject` are unavailable, or if raster verification fails, the normal fallback
+remains active.
 
 The scene has limited backdrop-filter support. It can compose an empty element with one alpha
 `linear-gradient()` mask, and a uniform-radius card with `backdrop-filter: blur(...)`, when the
@@ -247,12 +256,30 @@ groups are composited before group opacity is applied. A 2D canvas inside such a
 `data-liquid-glass-canvas="2d"`; do not use this attribute on a WebGL canvas. A group can also fade
 one shadowless Studio pane or one supported backdrop when it is the group's first paint and the scene background is opaque.
 
-For a default sRGB 8-bit 2D canvas, its owner may set `data-liquid-glass-canvas-format="srgb8"`
-after the context is initialized, in addition to `data-liquid-glass-canvas="2d"`. This allows the
-glass-only renderer to crop safe source uploads without changing their pixel resolution. The
-attribute is an assertion about the existing context, not a request to create or change it.
+When a glass-only scene starts with canvas content, the renderer can use WebGL2 to upload
+just the source pixels needed by the panes. This works with unmarked canvases, including
+WebGL animation. The scene never acquires a context on an unmarked source. It uploads the
+current frame at the original pixel density. WebGL1 keeps full uploads for unmarked sources.
 
-Nested opacity, unmarked canvases, other backdrop layers inside an opacity group, unsupported inset-shadow geometry,
+For a default sRGB 8-bit 2D canvas, its owner may set `data-liquid-glass-canvas-format="srgb8"`
+after verifying the existing context, in addition to `data-liquid-glass-canvas="2d"`.
+This enables a separate bounded 2D copy on either WebGL version. Both optimizations require
+a single use outside opacity groups, `object-fit: fill` and a proven sampling region.
+
+With `presentation="glass-only"`, `foreground="native"` and a fixed `canvasContainer`,
+the scene can load an optional WebGPU renderer when four consecutive WebGL draws
+each meet the current cost threshold and include a live fill canvas of at least one million backing pixels.
+The threshold follows the browser's animation frame interval automatically. It starts at
+8 ms and drops to about 4 ms at 120 Hz. The browser and device determine the actual frame rate.
+The canvas can mount after the first ready frame, for example when a chart scrolls into view.
+The WebGL context stays the same throughout. WebGPU supports a single final shadowless Studio pane.
+On supported devices it samples a fresh video frame from a verified canvas or copies
+the required pixels from a declared sRGB 2D canvas. No new props are required.
+WebGL continues drawing while the device initializes. WebGL also draws frames that need
+other effects, fail the source checks or encounter device loss. Both renderers share
+the same asset readiness checks and scene status events.
+
+Unmarked canvases inside opacity groups, additional backdrop layers in a group, unsupported inset shadows,
 unsupported mask modes or layers beyond the supported one- or two-gradient forms,
 SVG `url(...)` filters, and complex clipping remain native HTML paths. In glass-only mode, a blur
 layer crossing the viewport edge mirrors the visible snapshot. Its edge may differ from native blur
@@ -262,6 +289,11 @@ that samples pixels outside the viewport. Text selection is not mirrored into th
 must fit inside the scene and viewport. This mode requires `shapeRoundness={2}`, `shadowFactor={0}`
 and CSS `clip-path` support; separate panes also require `clip-path: path(...)`. Content outside the panes
 remains native and interactive. Unsupported content or geometry reports `fallback`.
+The scene can prepare an incomplete image inside a nearby mask once the browser has selected
+its URL and reported dimensions. It skips image pixels fully hidden by an overflow clip and
+keeps the element's own box and shadow. A lazy responsive image with no selected candidate
+waits for the browser to choose its source before the scene requests a copy.
+
 During a short pending image or SVG load, this mode can retain the last rendered frame and report
 `pending`; the visible backdrop may briefly belong to the previous frame. A prolonged load or
 unsupported content reports `fallback` and restores native HTML.

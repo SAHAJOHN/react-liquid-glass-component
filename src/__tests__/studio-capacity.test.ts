@@ -6,7 +6,9 @@ import type { SceneFrame, SceneItem, SceneRect } from '../scene/types'
 type Resource = { id: number }
 type Failure = 'surface' | 'blur' | 'link' | 'surface-uniform' | 'blur-uniform'
 
-function fixture(options: { uniforms?: number; maxTextureSize?: number; failure?: Failure } = {}) {
+function fixture(
+  options: { uniforms?: number; maxTextureSize?: number; failure?: Failure; webgl2?: boolean } = {}
+) {
   let nextId = 0
   let injected = false
   const make = (): Resource => ({ id: ++nextId })
@@ -30,6 +32,7 @@ function fixture(options: { uniforms?: number; maxTextureSize?: number; failure?
     LINEAR: 15,
     NEAREST: 16,
     RGBA: 17,
+    RGBA32F: 37,
     UNSIGNED_BYTE: 18,
     FRAMEBUFFER: 19,
     COLOR_ATTACHMENT0: 20,
@@ -137,6 +140,11 @@ function fixture(options: { uniforms?: number; maxTextureSize?: number; failure?
     blendFunc: vi.fn(),
     blendFuncSeparate: vi.fn(),
   }
+  if (options.webgl2) {
+    class WebGL2Mock {}
+    vi.stubGlobal('WebGL2RenderingContext', WebGL2Mock)
+    Object.setPrototypeOf(gl, WebGL2Mock.prototype)
+  }
   const pass = createStudioPass(gl as unknown as WebGLRenderingContext, make() as WebGLTexture)
   const rect: SceneRect = { x: 10, y: 20, width: 300, height: 60 }
   const frame: SceneFrame = { width: 390, height: 745, pixelRatio: 1, scrollX: 0, scrollY: 0 }
@@ -171,6 +179,20 @@ function fixture(options: { uniforms?: number; maxTextureSize?: number; failure?
 }
 
 describe('Studio blur target capacity', () => {
+  it('keeps floating-point blur weights on WebGL2 without the WebGL1 extension', () => {
+    try {
+      const { gl, pass, render } = fixture({ webgl2: true })
+      expect(render()).toBe(true)
+      expect(gl.getExtension).not.toHaveBeenCalled()
+      expect(gl.texImage2D).toHaveBeenCalledWith(
+        gl.TEXTURE_2D, 0, gl.RGBA32F, 100, 1, 0, gl.RGBA, gl.FLOAT, expect.any(Float32Array)
+      )
+      pass.dispose()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('reuses bounded DPR 1 storage across toolbar height changes', () => {
     const { gl, pass, frame, render, storageHeights } = fixture()
     for (const height of [745, 763, 781, 799, 817, 835, 853, 745])

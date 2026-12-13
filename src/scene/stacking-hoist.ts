@@ -99,7 +99,20 @@ export function createStackingHoistPlan(
   const otherEscapingLevels = new Map<Element, number[]>()
   let order = 0
 
-  const visit = (element: Element, owner: Element) => {
+  // A zero-level context can own descendants, but never enters the hoist
+  // queue itself. Resolve those ancestors only for a nonzero level.
+  const owners = new WeakMap<Element, Element>()
+  const ownerOf = (element: Element): Element => {
+    const parent = element.parentElement
+    if (!parent || parent === root) return root
+    const cached = owners.get(parent)
+    if (cached) return cached
+    const owner = createsContext(parent, readStyle(parent)) ? parent : ownerOf(parent)
+    owners.set(parent, owner)
+    return owner
+  }
+
+  const visit = (element: Element) => {
     if (
       shouldSkip(element) ||
       omitted.has(element.tagName) ||
@@ -119,14 +132,20 @@ export function createStackingHoistPlan(
     )
       return
     const currentOrder = order++
-    const context = element !== root && createsContext(element, style)
-    if (context) {
-      const rawZ = style.zIndex.trim()
-      if (rawZ !== 'auto' && rawZ !== '' && !/^-?\d+$/.test(rawZ)) {
+    const rawZ = style.zIndex.trim()
+    if (
+      element !== root &&
+      rawZ &&
+      rawZ !== 'auto' &&
+      rawZ !== '0' &&
+      createsContext(element, style)
+    ) {
+      const owner = ownerOf(element)
+      if (!/^-?\d+$/.test(rawZ)) {
         unsafeOwners.add(owner)
         return
       }
-      const z = rawZ === 'auto' || rawZ === '' ? 0 : Number(rawZ)
+      const z = Number(rawZ)
       if (!Number.isSafeInteger(z)) {
         unsafeOwners.add(owner)
         return
@@ -180,11 +199,11 @@ export function createStackingHoistPlan(
       element instanceof HTMLSelectElement
     )
       return
-    for (const child of element.children) visit(child, context ? element : owner)
+    for (const child of element.children) visit(child)
   }
 
   const elements = new Map<number, Element>()
-  visit(root, root)
+  visit(root)
   const deferred = new Map<Element, Placement>()
   for (const [owner, placements] of candidates) {
     if (unsafeOwners.has(owner) || !placements.some((placement) => placement.hoisted)) continue

@@ -178,7 +178,7 @@ export function MaterialExample() {
 
 `refThickness` controls the refracting edge, `refFactor` changes how it bends the background, and `refDispersion` adds color separation. `blurRadius` and `tint` adjust the material. `GLASS_STUDIO_DEFAULTS` and `GLASS_STUDIO_RANGES` are exported for building controls. See the [full list of props and defaults](https://github.com/SAHAJOHN/react-liquid-glass-component/blob/main/docs/knowledge/api.md#liquidglass).
 
-Set `glareAngleMode="interactive"` on a managed `LiquidGlass` to move the glare with a touch, including while scrolling, or with the mouse on desktop. Scrolling alone does not move the glare. `glareAngle` sets the base angle. This mode does not use device sensors or ask for permission, and respects reduced-motion preferences.
+Set `glareAngleMode="interactive"` on a managed `LiquidGlass` to move the glare with a touch, including while scrolling, or with the mouse on desktop. The highlight updates on animation frames and uses elapsed time to keep its motion consistent across refresh rates. Scrolling alone does not move the glare. `glareAngle` sets the base angle. This mode does not use device sensors or ask for permission, and respects reduced-motion preferences.
 
 ```tsx
 <LiquidGlass glareAngle={-45} glareAngleMode="interactive">

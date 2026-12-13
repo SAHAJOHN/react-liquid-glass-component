@@ -126,17 +126,14 @@ export interface OpacityGroupInput {
   preferGpu?: boolean
   /** The caller has already isolated any nested opacity groups in these flat paints. */
   preserveFlatOpacities?: boolean
+  /** Apply this group's alpha to the completed bitmap before composing its parent. */
+  bakeOpacity?: boolean
 }
 
 /**
- * Compose a bounded opacity group in an isolated, transparent bitmap. The
- * compiler must reject nested opacity groups and unsupported paint ordering
- * before calling this function; an item list alone cannot establish either.
- *
- * Canvas bitmaps are cached per owner and reused if opacity alone changes.
- * Paint with nested alpha, brightness, glass, backdrop filters,
- * or ambiguous shared clipping fails closed. A common clip prefix is applied
- * once to the composed group, preserving its antialiased coverage.
+ * Isolate a group's paints before applying its opacity and shared clip.
+ * Flat paints can reuse their bitmap across opacity changes unless a parent
+ * needs the alpha baked in. Dynamic paints require the viewport GPU target.
  */
 export function createOpacityGroupPainter() {
   let cache = new WeakMap<Element, { key: string; bitmap: HTMLCanvasElement }>()
@@ -159,6 +156,7 @@ export function createOpacityGroupPainter() {
     frame,
     preferGpu = false,
     preserveFlatOpacities = false,
+    bakeOpacity = false,
   }: OpacityGroupInput): OpacityGroupResult {
     const unsupported = (reason: string): OpacityGroupResult => ({ status: 'unsupported', reason })
     if (!items.length) return { status: 'empty' }
@@ -285,7 +283,13 @@ export function createOpacityGroupPainter() {
       viewportWidth > 4096 ||
       viewportHeight > 4096 ||
       frame.width * frame.height * frame.pixelRatio * frame.pixelRatio > 2_000_000 + 0.01
-    if ((!preferGpu && bitmapTooLarge) || (preferGpu && viewportTooLarge))
+    // Dynamic groups are already drawn into the viewport framebuffer. A tall
+    // fading card never needs a bitmap the size of its offscreen content.
+    const dynamic = paints.some(
+      (item) => item.kind === 'media' || item.kind === 'glass' || item.kind === 'backdrop'
+    )
+    const needsViewportBudget = preferGpu || (dynamic && bitmapTooLarge)
+    if (needsViewportBudget ? viewportTooLarge : bitmapTooLarge)
       return unsupported('Opacity group bitmap exceeds safe size')
     const bounds: SceneRect = {
       x: left / scaleX,
@@ -358,13 +362,8 @@ export function createOpacityGroupPainter() {
               !roundedClipContainsRect(clip.rect, clip.radius, clip.roundness ?? 2, bounds)
           )
       )
-    if (
-      preferGpu ||
-      paints.some(
-        (item) => item.kind === 'media' || item.kind === 'glass' || item.kind === 'backdrop'
-      ) ||
-      cutsGroup
-    ) {
+    if (preferGpu || dynamic || cutsGroup) {
+      if (bakeOpacity) return unsupported('Nested opacity requires an isolated bitmap')
       // If multiple overlapping paint operations share a remaining clip, it
       // might be a nested clipping group. Clipping them individually would
       // apply antialiasing before compositing and can change edge opacity.
@@ -463,7 +462,12 @@ export function createOpacityGroupPainter() {
           ? [...item.color]
           : []),
     ])
-    const key = JSON.stringify([pixelWidth, pixelHeight, descriptors])
+    const key = JSON.stringify([
+      pixelWidth,
+      pixelHeight,
+      bakeOpacity ? groupOpacity : 1,
+      descriptors,
+    ])
     let bitmap = cache.get(owner)?.key === key ? cache.get(owner)?.bitmap : undefined
     if (!bitmap) {
       const canvas = document.createElement('canvas')
@@ -484,6 +488,14 @@ export function createOpacityGroupPainter() {
             context.fillRect(x, y, width, height)
           }
         }
+        if (bakeOpacity) {
+          // Fade the isolated result once, including overlap between text, fill
+          // and shadow. The parent's own opacity is applied after composition.
+          context.globalCompositeOperation = 'destination-in'
+          context.globalAlpha = groupOpacity
+          context.fillStyle = '#000'
+          context.fillRect(0, 0, pixelWidth, pixelHeight)
+        }
       } catch {
         return unsupported('Opacity group paint could not be composed')
       }
@@ -497,7 +509,7 @@ export function createOpacityGroupPainter() {
         bitmap,
         rect: bounds,
         space,
-        opacity,
+        opacity: bakeOpacity ? inheritedOpacity : opacity,
         ...(common.length ? { clips: common } : {}),
       },
     }

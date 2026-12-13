@@ -1,0 +1,158 @@
+import { describe, it, expect, vi } from 'vitest'
+import { GLASS_STUDIO_DEFAULTS } from '../studio-props'
+import { planWebGpuScene, studioSourceBounds } from '../scene/webgpu-plan'
+import { paintTile } from '../scene/webgpu-renderer'
+import type { GlassScene, SceneFrame, SceneItem, SceneRect } from '../scene/types'
+import type { WebGpuStudioGlass } from '../scene/webgpu-studio'
+
+const frame: SceneFrame = {
+  width: 390,
+  height: 844,
+  pixelRatio: 1,
+  devicePixelRatio: 3,
+  scrollX: 0,
+  scrollY: 500,
+}
+const rect = { x: 10, y: 24, width: 370, height: 64 }
+const lens: WebGpuStudioGlass = {
+  kind: 'glass',
+  rect,
+  space: 'viewport',
+  opacity: 1,
+  radius: 32,
+  displacement: [0, 0, 0],
+  blur: 3,
+  saturation: 1,
+  tint: [0, 0, 0, 0],
+  studio: {
+    ...GLASS_STUDIO_DEFAULTS,
+    shapeRoundness: 2,
+    refFactor: 1.4,
+    refDistance: 0.05,
+    refDispersion: 7,
+    blurRadius: 3,
+    shadowFactor: 0,
+  },
+}
+const canvas = document.createElement('canvas')
+const image = {
+  kind: 'media',
+  source: canvas,
+  fit: 'fill',
+  rect: { ...rect, y: 524 },
+  space: 'document',
+  opacity: 1,
+  radius: 0,
+  position: [0.5, 0.5],
+} satisfies SceneItem
+const sprite = {
+  kind: 'sprite',
+  space: 'viewport',
+  opacity: 1,
+  rect,
+  bitmap: document.createElement('canvas'),
+} satisfies SceneItem
+function scene(items: SceneItem[]): GlassScene {
+  return { background: [0.3, 0.2, 0.1, 1], items, samplingRegion: rect }
+}
+function plan(...items: SceneItem[]) {
+  return planWebGpuScene(scene(items), frame, frame.width, frame.height)
+}
+
+describe('WebGPU paint plan', () => {
+  it('preserves the draw order and full mask, even for multiple uses of one canvas', () => {
+    const mask = { bitmap: document.createElement('canvas'), rect, space: 'viewport' as const }
+    const group = {
+      kind: 'opacity-group',
+      items: [sprite, image],
+      rect,
+      space: 'viewport',
+      opacity: 0.4,
+      mask,
+    } satisfies SceneItem
+    const result = plan(image, group, lens)
+    expect(result?.paints).toEqual([image, group])
+    expect(result?.sources.size).toBe(1)
+    expect(result?.sources.get(canvas)).toBeNull()
+    expect(result?.bitmaps).toEqual(new Set([mask.bitmap, sprite.bitmap]))
+    expect(plan(image, lens)?.sources.get(canvas)).toEqual(rect)
+  })
+  it('admits a static interlude only when all paints remain supported', () => {
+    expect(plan(sprite, lens)?.sources.size).toBe(0)
+    expect(plan(lens, sprite)).toBeNull()
+    expect(plan(image, lens, lens)).toBeNull()
+    expect(plan(image)).toBeNull()
+    expect(plan({ ...image, fit: 'cover' }, lens)).toBeNull()
+    expect(plan({ ...image, source: document.createElement('video') }, lens)).toBeNull()
+    expect(plan({ ...sprite, kind: 'backdrop', radius: 0, sigma: 4 }, image, lens)).toBeNull()
+    expect(plan({ ...image, kind: 'opacity-group', items: [lens] }, lens)).toBeNull()
+    expect(plan(image, { ...lens, studio: { ...lens.studio, shadowFactor: 1 } })).toBeNull()
+    expect(plan(image, { ...lens, clip: { rect, space: 'viewport', radius: 8 } })).toBeNull()
+    expect(plan(image, { ...lens, nativeLayer: canvas })).toBeNull()
+    expect(plan(...Array.from({ length: 257 }, () => sprite), lens)).toBeNull()
+  })
+  it('keeps samples at the far edge and culls only beyond the inward refraction and blur bound', () => {
+    const region = studioSourceBounds(lens, frame, 1)!
+    expect(region.y + region.height).toBeCloseTo(141.8255, 3)
+    const at = (y: number) => ({ ...image, rect: { ...rect, y: y + frame.scrollY } })
+    const child = at(143)
+    const group = {
+      kind: 'opacity-group',
+      items: [child, sprite],
+      rect,
+      space: 'viewport',
+      opacity: 0.4,
+    } satisfies SceneItem
+    expect(plan(group, lens)?.paints).toEqual([{ ...group, items: [sprite] }])
+    expect(plan(at(141), lens)?.sources.has(canvas)).toBe(true)
+    expect(plan(at(143), lens)?.sources.size).toBe(0)
+    expect(
+      plan(at(143), { ...lens, studio: { ...lens.studio, blurRadius: 9 } })?.sources.has(canvas)
+    ).toBe(true)
+    expect(plan(at(143), { ...lens, studio: { ...lens.studio, refDispersion: 51 } })).toBeNull()
+  })
+  it('requires valid current-frame proof before dropping any paint', () => {
+    expect(planWebGpuScene(scene([image, lens]), frame, frame.width - 1, frame.height)).toBeNull()
+    expect(
+      planWebGpuScene(
+        { ...scene([image, lens]), background: [0, 0, 0, 0] },
+        frame,
+        frame.width,
+        frame.height
+      )
+    ).toBeNull()
+    expect(
+      planWebGpuScene(
+        { ...scene([image, lens]), samplingRegions: [rect, { ...rect, y: 700 }] },
+        frame,
+        frame.width,
+        frame.height
+      )
+    ).toBeNull()
+    const source = vi.spyOn(canvas, 'getContext')
+    try {
+      expect(plan(image, lens)).toBeTruthy()
+      expect(source).not.toHaveBeenCalled()
+    } finally {
+      source.mockRestore()
+    }
+  })
+  it('fits a rounded target allocation to the original backing grid at every edge', () => {
+    const regions: SceneRect[] = [
+      { x: 8, y: 3, width: 150, height: 70 },
+      { x: 1470, y: 1010, width: 319, height: 108 },
+      { x: 0, y: 0, width: 1789, height: 1118 },
+    ]
+    for (const r of regions) {
+      const t = paintTile(r, 1789, 1118)
+      expect(t.x).toBeGreaterThanOrEqual(0)
+      expect(t.y).toBeGreaterThanOrEqual(0)
+      expect(t.x).toBeLessThanOrEqual(r.x)
+      expect(t.y).toBeLessThanOrEqual(r.y)
+      expect(t.x + t.width).toBeLessThanOrEqual(1789)
+      expect(t.y + t.height).toBeLessThanOrEqual(1118)
+      expect(t.x + t.width).toBeGreaterThanOrEqual(r.x + r.width)
+      expect(t.y + t.height).toBeGreaterThanOrEqual(r.y + r.height)
+    }
+  })
+})

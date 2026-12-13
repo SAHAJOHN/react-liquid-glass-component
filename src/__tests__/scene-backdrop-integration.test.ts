@@ -132,6 +132,14 @@ afterEach(() => {
 })
 
 describe('masked backdrop integration', () => {
+  it('does not read mask borders for ordinary ancestors without a backdrop filter', () => {
+    const { root, wrapperStyle, compiler } = fixture()
+    const result = compiler.compile(root, new Map(), frame, 'white', region)
+    expect(result.scene.items.some((item) => item.kind === 'backdrop')).toBe(true)
+    expect(wrapperStyle.style.getPropertyValue).not.toHaveBeenCalledWith('mask-border-source')
+    compiler.dispose()
+  })
+
   it('does not ignore a prefixed backdrop filter when the standard property is none', () => {
     const { root, leafStyle, compiler } = fixture()
     leafStyle.style.backdropFilter = 'none'

@@ -146,21 +146,41 @@ export function readScrollStyleEpoch(): string | null {
     let count = 0
     let size = 0
     const seen = new Set<CSSStyleSheet>()
+    const matches = new Map<string, boolean>()
     const media = (query: string) => {
-      if (query) parts.push(query, String(matchMedia(query).matches))
+      if (!query) return
+      let active = matches.get(query)
+      if (active === undefined) {
+        active = matchMedia(query).matches
+        matches.set(query, active)
+      }
+      parts.push(query, String(active))
     }
     const rules = (list: CSSRuleList): boolean => {
-      for (const rule of Array.from(list)) {
-        const text = rule.cssText
+      for (let index = 0; index < list.length; index++) {
+        const rule = list[index]
+        if (!rule) return false
+        // Group cssText recursively serializes the same children visited below.
+        // Record the header and child count for groups with a known shape.
+        const query = rule instanceof CSSMediaRule ? rule.conditionText : undefined
+        let group: string | undefined
+        if (query !== undefined) group = `@media ${query}`
+        else if (typeof CSSLayerBlockRule !== 'undefined' && rule instanceof CSSLayerBlockRule)
+          group = `@layer ${rule.name}`
+        else if (typeof CSSSupportsRule !== 'undefined' && rule instanceof CSSSupportsRule)
+          group = `@supports ${rule.conditionText}`
+        const text = group ?? rule.cssText
         if (++count > 4096 || (size += text.length) > 1_000_000) return false
         parts.push(text)
-        if (rule instanceof CSSMediaRule) media(rule.conditionText)
+        if (query !== undefined) media(query)
         if (rule instanceof CSSImportRule) {
           media(rule.media.mediaText)
           if (!rule.styleSheet || !sheet(rule.styleSheet)) return false
         } else if ('cssRules' in rule) {
           const children = rule.cssRules
-          if (!(children instanceof CSSRuleList) || !rules(children)) return false
+          if (!(children instanceof CSSRuleList)) return false
+          if (group !== undefined) parts.push(String(children.length))
+          if (children.length && !rules(children)) return false
         }
       }
       return true
@@ -198,7 +218,10 @@ export function readScrollStyleEpoch(): string | null {
       if (control instanceof HTMLSelectElement)
         parts.push(Array.from(control.options, (option) => (option.selected ? '1' : '0')).join(''))
     }
-    return JSON.stringify(parts)
+    // Length prefixes preserve exact boundaries without escaping all the CSS.
+    let epoch = ''
+    for (const part of parts) epoch += part.length + ':' + part
+    return epoch
   } catch {
     return null
   }

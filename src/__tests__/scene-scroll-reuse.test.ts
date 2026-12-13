@@ -194,6 +194,89 @@ describe('scroll capture projection', () => {
 })
 
 describe('scroll style epoch', () => {
+  it('checks each distinct media query once per read and observes changes on the next frame', () => {
+    vi.stubGlobal('CSSRuleList', Array)
+    let matches = false
+    const media = vi.fn(() => ({ matches }))
+    vi.stubGlobal('matchMedia', media)
+    const style = document.createElement('style')
+    style.textContent =
+      '@media (min-width:800px){.a{color:red}} @media (min-width:800px){.b{color:blue}}'
+    document.head.append(style)
+    try {
+      const first = readScrollStyleEpoch()
+      expect(first).not.toBeNull()
+      expect(media).toHaveBeenCalledTimes(1)
+      matches = true
+      expect(readScrollStyleEpoch()).not.toBe(first)
+      expect(media).toHaveBeenCalledTimes(2)
+    } finally {
+      style.remove()
+    }
+  })
+
+  it('tracks layer names, supports conditions and child edits without serializing their subtrees', () => {
+    vi.stubGlobal('CSSRuleList', Array)
+    const rule = { cssText: '.a { color: green; }' }
+    class Supports {
+      conditionText = '(display: flex)'
+      cssRules = [rule]
+      get cssText(): string { throw new Error('Serialized the entire supports subtree') }
+    }
+    const supports = new Supports()
+    class Layer {
+      name = 'utilities'
+      cssRules = [supports]
+      get cssText(): string { throw new Error('Serialized the entire layer subtree') }
+    }
+    vi.stubGlobal('CSSSupportsRule', Supports)
+    vi.stubGlobal('CSSLayerBlockRule', Layer)
+    const layer = new Layer()
+    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue(
+      [{ disabled: false, cssRules: [layer] }] as unknown as StyleSheetList
+    )
+    const first = readScrollStyleEpoch()
+    expect(first).not.toBeNull()
+    layer.name = 'app'
+    const renamed = readScrollStyleEpoch()
+    expect(renamed).not.toBe(first)
+    supports.conditionText = '(display: grid)'
+    const changed = readScrollStyleEpoch()
+    expect(changed).not.toBe(renamed)
+    rule.cssText = '.a { color: blue; }'
+    expect(readScrollStyleEpoch()).not.toBe(changed)
+  })
+
+  it('tracks nested edits and live matching without serializing the entire media block', () => {
+    // jsdom exposes child rule lists as arrays.
+    vi.stubGlobal('CSSRuleList', Array)
+    let matches = false
+    vi.stubGlobal('matchMedia', () => ({ matches }))
+    const style = document.createElement('style')
+    style.textContent = '@media (min-width:800px){.sample{color:red}}'
+    document.head.append(style)
+    try {
+      const media = style.sheet?.cssRules[0]
+      if (!(media instanceof CSSMediaRule)) throw new Error('Expected a media block')
+      const rule = media.cssRules[0]
+      if (!(rule instanceof CSSStyleRule)) throw new Error('Expected a nested style rule')
+      const serialize = vi.spyOn(media, 'cssText', 'get')
+      const before = readScrollStyleEpoch()
+      expect(before).not.toBeNull()
+      matches = true
+      const matched = readScrollStyleEpoch()
+      expect(matched).not.toBe(before)
+      rule.style.setProperty('color', 'blue')
+      const edited = readScrollStyleEpoch()
+      expect(edited).not.toBe(matched)
+      media.media.mediaText = '(min-width:600px)'
+      expect(readScrollStyleEpoch()).not.toBe(edited)
+      expect(serialize).not.toHaveBeenCalled()
+    } finally {
+      style.remove()
+    }
+  })
+
   it('observes imperative form state that changes CSS without an attribute mutation', () => {
     const input = document.createElement('input')
     input.type = 'checkbox'

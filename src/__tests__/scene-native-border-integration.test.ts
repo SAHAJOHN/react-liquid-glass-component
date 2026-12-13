@@ -122,7 +122,18 @@ function fixture() {
   const paint = vi.spyOn(nativeBorder, 'paintNativeBorder').mockReturnValue(bitmap)
   const invalidate = vi.fn()
   const compiler = createSceneCompiler(invalidate)
-  return { root, heading, headingStyle, bounds, images, bitmap, paint, invalidate, compiler }
+  return {
+    root,
+    rootStyle,
+    heading,
+    headingStyle,
+    bounds,
+    images,
+    bitmap,
+    paint,
+    invalidate,
+    compiler,
+  }
 }
 
 afterEach(() => {
@@ -132,6 +143,49 @@ afterEach(() => {
 })
 
 describe('native border scene integration', () => {
+  it('warms a nearby hidden card border without painting until the card appears', () => {
+    const { root, rootStyle, bounds, images, paint, invalidate, compiler } = fixture()
+    // The group enters the warm margin before its padded heading.
+    vi.mocked(root.getBoundingClientRect).mockReturnValue(new DOMRect(0, 1310, 400, 400))
+    bounds.mockReturnValue(new DOMRect(60, 1334, 218, 49))
+    rootStyle.opacity = '0'
+    const hidden = compiler.compile(root, new Map(), frame, 'white', pane)
+    expect(hidden.issues).toEqual([])
+    expect(hidden.scene.items).toHaveLength(0)
+    expect(images).toHaveLength(1)
+    expect(paint).not.toHaveBeenCalled()
+    const image = images[0]
+    if (!image) throw new Error('Missing primed border')
+    Object.defineProperties(image, {
+      naturalWidth: { value: 242 },
+      naturalHeight: { value: 49 },
+    })
+    image.dispatchEvent(new Event('load'))
+    expect(invalidate).not.toHaveBeenCalled()
+    rootStyle.opacity = '1'
+    vi.mocked(root.getBoundingClientRect).mockReturnValue(new DOMRect(0, 6, 400, 400))
+    bounds.mockReturnValue(new DOMRect(60, 30, 218, 49))
+    expect(compiler.compile(root, new Map(), frame, 'white', pane).issues).toEqual([])
+    expect(paint).toHaveBeenCalledOnce()
+    expect(images).toHaveLength(1)
+    compiler.dispose()
+  })
+
+  it('keeps the verified border while translations introduce sub-millipixel size noise', () => {
+    const { root, bounds, images, paint, compiler } = fixture()
+    compiler.compile(root, new Map(), frame, 'white', pane)
+    images[0]?.dispatchEvent(new Event('load'))
+    for (const height of [49, 49.00001525878906, 48.99998474121094]) {
+      bounds.mockReturnValue(new DOMRect(60, 30.83824157714844, 218, height))
+      expect(compiler.compile(root, new Map(), frame, 'white', pane).issues).toEqual([])
+    }
+    expect(paint).toHaveBeenCalledOnce()
+    expect(images).toHaveLength(1)
+    bounds.mockReturnValue(new DOMRect(60, 30, 218, 49.25))
+    expect(compiler.compile(root, new Map(), frame, 'white', pane).issues).toContain(borderIssue)
+    compiler.dispose()
+  })
+
   it('waits for the SVG, invalidates on load and uses the verified bitmap', () => {
     const { root, headingStyle, images, bitmap, paint, invalidate, compiler } = fixture()
     expect(nativeBorder.createNativeBorderSource(headingStyle, 218, 49, 1)).not.toBeNull()

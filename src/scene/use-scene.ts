@@ -21,6 +21,8 @@ import {
   type GlassOnlyPane,
 } from './glass-only-clip'
 import { createSceneRenderer } from './renderer'
+import { accelerateScene } from './accelerated-scene'
+import { createFrameCadence } from './frame-cadence'
 import { samplingBoundaryChanged, validSamplingRegion } from './sampling-boundary'
 import { isSupportedIndividualTranslate } from './translate'
 import { hasRelevantAnimations } from './animation-relevance'
@@ -236,12 +238,14 @@ export function useScene(options: Options): void {
     const output = canvas.current
     if (!host || !source || !output) return
     const diagnostics = createPerformanceDiagnostics()
+    const cadence = createFrameCadence()
     let disposed = false
     let dirty = true
     let needsRepaint = false
     let frameRequest: number | undefined
     let compiled: CompiledScene | undefined
     let scrollCapture: ScrollCapture | undefined
+    let deferredCapture: 'changed' | 'settling' | undefined
     let blockedCapture: SceneFrame | undefined
     let capturedEffects: string | null = null
     let deniedCertificate: { styles: string | null } | undefined
@@ -263,14 +267,28 @@ export function useScene(options: Options): void {
     let pendingSince: number | undefined
     let pendingTimer: ReturnType<typeof setTimeout> | undefined
     const ancestorMotionCounts = new Map<Element, number>()
-    let renderer = createSceneRenderer(output)
+    const nativeForegroundRoot =
+      foreground === 'native' && presentation === 'glass-only' ? canvasContainer : null
+    // WebGL2 can upload just the visible part of a live canvas. Choose the
+    // context on our own output without acquiring one on application canvases.
+    const preferWebGL2 =
+      presentation === 'glass-only' &&
+      !!source.querySelector('canvas:not([data-liquid-glass-scene-canvas])')
+    const makeRenderer = () => {
+      const gl = createSceneRenderer(output, preferWebGL2)
+      // A page can mount its first live canvas after the WebGL context is fixed.
+      if (!gl || !nativeForegroundRoot) return gl
+      return accelerateScene(output, gl, () => {
+        needsRepaint = true
+        start()
+      })
+    }
+    let renderer = makeRenderer()
     const markDirty = () => {
       dirty = true
       deniedCertificate = undefined
       start()
     }
-    const nativeForegroundRoot =
-      foreground === 'native' && presentation === 'glass-only' ? canvasContainer : null
     const isNativeForeground = (element: Element): boolean => {
       if (!nativeForegroundRoot || !nativeForegroundRoot.contains(element)) return false
       const marker = element.closest('[data-liquid-glass-foreground]')
@@ -330,7 +348,10 @@ export function useScene(options: Options): void {
       if (state.status === 'ready') host.setAttribute('data-liquid-glass-scene-ready', 'true')
       if (state.status === 'pending') host.setAttribute('data-liquid-glass-scene-pending', 'true')
       else host.removeAttribute('data-liquid-glass-scene-pending')
-      if (canvasContainer) output.style.opacity = state.status === 'fallback' ? '0' : '1'
+      if (canvasContainer) {
+        output.style.opacity = state.status === 'fallback' ? '0' : '1'
+        if (renderer?.surface) renderer.surface.style.opacity = output.style.opacity
+      }
       host.dispatchEvent(new CustomEvent('liquid-glass:scene-status', { detail: state }))
       callback.current?.(state)
     }
@@ -361,7 +382,7 @@ export function useScene(options: Options): void {
       }
       return '#fff'
     }
-    const frame = () => {
+    const frame = (timestamp: number) => {
       const requestedRepaint = needsRepaint
       needsRepaint = false
       const now = performance.now()
@@ -399,6 +420,7 @@ export function useScene(options: Options): void {
         height,
         pixelRatio,
         devicePixelRatio: window.devicePixelRatio || 1,
+        frameIntervalMs: cadence.observe(timestamp),
         scrollX: window.scrollX,
         scrollY: window.scrollY,
       }
@@ -569,10 +591,15 @@ export function useScene(options: Options): void {
           })
         return diagnostics ? diagnostics.measure('animationCheckMs', check) : check()
       }
-      const styleEpoch = () =>
-        diagnostics
-          ? diagnostics.measure('styleEpochMs', readScrollStyleEpoch)
-          : readScrollStyleEpoch()
+      let styleEpochValue: string | null | undefined
+      const styleEpoch = () => {
+        if (styleEpochValue === undefined) {
+          styleEpochValue = diagnostics
+            ? diagnostics.measure('styleEpochMs', readScrollStyleEpoch)
+            : readScrollStyleEpoch()
+        }
+        return styleEpochValue
+      }
       let projected: CompiledScene | null = null
       let viewportChanged = false
       const unscaledViewport = !window.visualViewport || window.visualViewport.scale === 1
@@ -687,27 +714,48 @@ export function useScene(options: Options): void {
         !bouncing &&
         unscaledViewport &&
         !ancestorHasEffects &&
-        compiled?.scrollTranslationSafe === true &&
+        !!compiled &&
+        (compiled.scrollTranslationSafe === true || deferredCapture !== undefined) &&
         !compiled.issues.length &&
         (!blockedCapture ||
           dirty ||
           resized ||
           Math.abs(current.scrollY - blockedCapture.scrollY) > scrollCaptureMargin(height))
-      const dy = previous ? current.scrollY - previous.scrollY : 0
-      const captureDirection =
-        previousTime &&
-        Math.abs(dy) > Math.max(1, now - previousTime) &&
-        !documentAnimations.some((effect) => effect.playState === 'running' || effect.pending)
-          ? Math.sign(dy)
-          : 0
-      const warmCapture =
-        !scrollCapture &&
+      // A DOM update can trigger layout and canvas resizes on the next frame.
+      // During a live scroll, compile the visible region immediately and let
+      // one clean frame pass before paying for a speculative padded capture.
+      // The retry must still certify the entire new capture before reuse.
+      const deferCapture =
         mayCapture &&
-        stationaryEffects !== null &&
-        !reuseAnimations(
-          scrollCaptureRegions(currentSamplingRegions() ?? [], height, captureDirection)
+        scrolled &&
+        !resized &&
+        !!previous &&
+        (dirty || deferredCapture === 'changed') &&
+        compiled?.media.some((source) => source instanceof HTMLCanvasElement) &&
+        !viewportAnimations.some(
+          (animation) => animation.pending || animation.playState === 'running'
         )
-      const remeasure = !projected && (regularRemeasure || samplingChanged || warmCapture)
+      deferredCapture = deferCapture ? (dirty ? 'changed' : 'settling') : undefined
+      const dy = previous ? current.scrollY - previous.scrollY : 0
+      let padded: readonly SceneRect[] | undefined
+      if (!scrollCapture && mayCapture && !deferCapture && stationaryEffects !== null) {
+        const regions = currentSamplingRegions() ?? []
+        const fast =
+          previousTime &&
+          current.scrollX === previous?.scrollX &&
+          Math.abs(dy) > Math.max(1, now - previousTime)
+        // Distant animation need not prevent looking ahead. If it touches only
+        // the extra strip, keep the shorter capture that is still safe to reuse.
+        if (fast) {
+          const ahead = scrollCaptureRegions(regions, height, Math.sign(dy))
+          if (!reuseAnimations(ahead)) padded = ahead
+        }
+        if (!padded) {
+          const nearby = scrollCaptureRegions(regions, height)
+          if (!reuseAnimations(nearby)) padded = nearby
+        }
+      }
+      const remeasure = !projected && (regularRemeasure || samplingChanged || !!padded)
       const mediaPlaying =
         scrollCapture && compiled
           ? hasPlayingSceneMedia(compiled.scene, current)
@@ -743,10 +791,9 @@ export function useScene(options: Options): void {
             samplingWasUnavailable = presentation === 'glass-only' && !validSamplingRegion(region)
             const regions = presentation === 'glass-only' ? currentSamplingRegions() : undefined
             let captured: CompiledScene | null = null
-            if (warmCapture && canvasContainer && regions?.length) {
+            if (padded && canvasContainer && regions?.length) {
               const styles = styleEpoch()
               if (styles !== null) {
-                const padded = scrollCaptureRegions(regions, height, captureDirection)
                 const compileCandidate = () =>
                   compiler.compile(
                     host,
@@ -791,6 +838,7 @@ export function useScene(options: Options): void {
             if (captured) compiled = captured
             else {
               const certify =
+                !deferCapture &&
                 presentation === 'glass-only' &&
                 canvasContainer &&
                 !bouncing &&
@@ -904,7 +952,7 @@ export function useScene(options: Options): void {
             dirty = false
             generation += 1
             if (!compiled.issues.length) {
-              renderer ??= createSceneRenderer(output)
+              renderer ??= makeRenderer()
               const scene = compiled.scene
               const setScene = () => renderer?.setScene(scene)
               if (diagnostics) diagnostics.measure('setSceneMs', setScene)
@@ -1009,7 +1057,8 @@ export function useScene(options: Options): void {
               if (output.style.clipPath !== clip) output.style.clipPath = clip
             }
             report({ status: 'ready' })
-            output.dispatchEvent(
+            const surface = renderer.surface ?? output
+            surface.dispatchEvent(
               new CustomEvent('liquid-glass:scene-frame', {
                 detail: { scrollX: current.scrollX, scrollY: current.scrollY, generation },
               })
@@ -1031,13 +1080,14 @@ export function useScene(options: Options): void {
           : (compiled?.media.some(
               (media) => media instanceof HTMLCanvasElement || (!media.paused && !media.ended)
             ) ?? false)
-      // Even unrelated animations are rechecked each frame: a clipped subtree
-      // can move into the sampled area without a DOM mutation.
+      // Test the scroll window at frame start. A long draw can consume the
+      // entire window while a later RAF still has another scroll step queued.
+      // A moving clip can also enter the sampling area without a DOM mutation.
       if (
         dirty ||
         anyRunning ||
         hasLiveMedia ||
-        performance.now() < scrollingUntil ||
+        now < scrollingUntil ||
         (remeasure &&
           compiled?.scrollTranslationSafe &&
           !compiled.issues.length &&
@@ -1078,6 +1128,7 @@ export function useScene(options: Options): void {
     }
     const onVisibility = () => {
       if (document.hidden) {
+        cadence.reset()
         cancel()
         if (pendingSince !== undefined) fallback(['Scene paused while the document is hidden.'])
       } else {

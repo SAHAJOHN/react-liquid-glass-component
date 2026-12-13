@@ -97,6 +97,8 @@ export interface SceneFrame {
   height: number
   pixelRatio: number
   devicePixelRatio?: number
+  /** Estimated interval between active animation callbacks, in milliseconds. */
+  frameIntervalMs?: number
 }
 export interface GlassScene {
   background: SceneColor
@@ -109,6 +111,7 @@ export interface GlassScene {
   renderRegions?: readonly SceneRect[]
 }
 export interface SceneRenderer {
+  readonly surface?: HTMLCanvasElement
   setScene(scene: GlassScene): void
   render(frame: SceneFrame): boolean
   dispose(): void

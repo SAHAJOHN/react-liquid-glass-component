@@ -128,6 +128,70 @@ function fixture() {
 afterEach(() => vi.restoreAllMocks())
 
 describe('opacity group compiler integration', () => {
+  it('skips rasterizing a fading group outside every source region, including its shadow', () => {
+    const { root, compiler, drawing } = fixture()
+    const away = { x: 0, y: 400, width: 200, height: 60 }
+    const shadow = { x: 30, y: 25, width: 90, height: 8 }
+    const outside = compiler.compile(root, new Map(), frame, 'white', away)
+    expect(outside.issues).toEqual([])
+    expect(outside.liveGeometry).toBe(true)
+    expect(drawing.drawImage).not.toHaveBeenCalled()
+    const near = compiler.compile(root, new Map(), frame, 'white', away, [away, shadow])
+    expect(near.issues).toEqual([])
+    expect(drawing.drawImage).toHaveBeenCalled()
+    compiler.dispose()
+  })
+
+  it('defers nested opacity only while the inner paints cannot reach the glass', () => {
+    const { root, label, labelStyle, drawing, compiler } = fixture()
+    label.replaceChildren()
+    labelStyle.opacity = '0.92'
+    vi.mocked(label.getBoundingClientRect).mockReturnValue(new DOMRect(45, 320, 40, 68))
+    const pane = { x: 0, y: 30, width: 200, height: 80 }
+    const outside = compiler.compile(root, new Map(), frame, 'white', pane)
+    expect(outside.issues).toEqual([])
+    expect(outside.scene.items.some((item) => item.opacity === 0.5)).toBe(true)
+    expect(outside.liveGeometry).toBe(true)
+    expect(outside.scrollTranslationSafe).not.toBe(true)
+    expect(drawing.fillRect).not.toHaveBeenCalled()
+
+    const inside = { ...pane, y: 320 }
+    const visible = compiler.compile(root, new Map(), frame, 'white', inside)
+    expect(visible.issues).toEqual([])
+    expect(visible.scene.items.some((item) => item.opacity === 0.5)).toBe(true)
+    expect(drawing.fillRect).toHaveBeenCalledOnce()
+    expect(
+      compiler.compile(root, new Map(), frame, 'white', { ...pane, width: 0 }).issues
+    ).toContain(groupError)
+    compiler.dispose()
+  })
+
+  it('composites a nested hover fade once before applying a card backdrop and opacity', () => {
+    const { root, buttonStyle, labelStyle, compiler, drawing } = fixture()
+    buttonStyle.boxShadow = 'none'
+    buttonStyle.backdropFilter = 'blur(10px)'
+    labelStyle.opacity = '0.92'
+    labelStyle.boxShadow = 'rgb(0, 0, 0) 0px 3px 8px'
+    const pane = { x: 0, y: 30, width: 200, height: 80 }
+    const compile = () => compiler.compile(root, new Map(), frame, 'white', pane)
+    const first = compile()
+    expect(first.issues).toEqual([])
+    const group = first.scene.items.find((item) => item.kind === 'opacity-group')
+    if (group?.kind !== 'opacity-group') throw new Error('Expected a GPU card')
+    expect(group.opacity).toBe(0.5)
+    expect(group.items[0]?.kind).toBe('backdrop')
+    expect(group.items[group.items.length - 1]).toMatchObject({ kind: 'sprite', opacity: 1 })
+    expect(drawing).toMatchObject({ globalCompositeOperation: 'destination-in', globalAlpha: 0.92 })
+    drawing.fillRect.mockClear()
+    expect(compile().issues).toEqual([])
+    expect(drawing.fillRect).not.toHaveBeenCalled()
+    labelStyle.opacity = '0.85'
+    expect(compile().issues).toEqual([])
+    expect(drawing.fillRect).toHaveBeenCalledOnce()
+    expect(drawing).toMatchObject({ globalAlpha: 0.85 })
+    compiler.dispose()
+  })
+
   it('defers an ambiguous clipped opacity group only while all of its paint is outside the glass', () => {
     const { root, button, label, labelStyle, styles, compiler } = fixture()
     const first = document.createElement('div')

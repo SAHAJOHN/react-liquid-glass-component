@@ -5,6 +5,7 @@ import { LiquidGlass, LiquidGlassScene } from '../index'
 import * as compilerModule from '../scene/dom-scene'
 import * as rendererModule from '../scene/renderer'
 import * as reuseModule from '../scene/scroll-reuse'
+import * as boundsModule from '../scene/stacking-bounds'
 import type {
   CompiledScene,
   SceneCompiler,
@@ -74,11 +75,11 @@ describe('retained scroll capture scheduling', () => {
   let normalHeight: number | undefined
   let media: HTMLCanvasElement | undefined
 
-  const tick = () =>
+  const tick = (timestamp = 100) =>
     act(() => {
       const pending = [...callbacks.values()]
       callbacks.clear()
-      pending.forEach((callback) => callback(100))
+      pending.forEach((callback) => callback(timestamp))
     })
 
   beforeEach(() => {
@@ -223,10 +224,10 @@ describe('retained scroll capture scheduling', () => {
     tick()
     tick()
     expect(status).toHaveBeenLastCalledWith({ status: 'ready' })
-    const scroll = (y: number) => {
+    const scroll = (y: number, timestamp?: number) => {
       vi.stubGlobal('scrollY', y)
       act(() => window.dispatchEvent(new Event('scroll')))
-      tick()
+      tick(timestamp)
     }
     return {
       host,
@@ -241,6 +242,18 @@ describe('retained scroll capture scheduling', () => {
       },
     }
   }
+
+  it('requests native canvas crops again when a glass-only output is restored', async () => {
+    const { host, nav } = await fixture(true)
+    const output = required(nav.querySelector('[data-liquid-glass-scene-canvas]'))
+    expect(rendererModule.createSceneRenderer).toHaveBeenLastCalledWith(output, true)
+    act(() => output.dispatchEvent(new Event('webglcontextlost', { cancelable: true })))
+    expect(host).not.toHaveAttribute('data-liquid-glass-scene-ready')
+    act(() => output.dispatchEvent(new Event('webglcontextrestored')))
+    tick()
+    expect(rendererModule.createSceneRenderer).toHaveBeenLastCalledWith(output, true)
+    expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
+  })
 
   it('redraws a still scene on pointer interaction without recompiling the DOM', async () => {
     await fixture(false, undefined, true)
@@ -303,13 +316,109 @@ describe('retained scroll capture scheduling', () => {
     expect(reuseModule.readScrollStyleEpoch).toHaveBeenCalledTimes(epochReads)
   })
 
+  it('keeps the next frame scheduled when a draw outlasts the scroll window', async () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(100)
+    const { scroll } = await fixture()
+    renderFrame.mockImplementationOnce(() => {
+      clock.mockReturnValue(245)
+      return true
+    })
+    scroll(220)
+    expect(callbacks.size).toBe(1)
+    // A later RAF can move the document before its scroll event is delivered.
+    vi.stubGlobal('scrollY', 240)
+    tick()
+    expect(renderFrame).toHaveBeenLastCalledWith(expect.objectContaining({ scrollY: 240 }))
+    expect(callbacks.size).toBe(0)
+    expect(status.mock.calls.every(([state]) => state.status === 'ready')).toBe(true)
+  })
+
+  it('tracks rAF cadence independently of CPU time without dropping scroll positions', async () => {
+    const cpu = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    const { scroll } = await fixture()
+    let timestamp = 100
+    let y = 200
+    const interval = () => renderFrame.mock.lastCall?.[0].frameIntervalMs
+    const run = (hz: number) => {
+      const positions = Array.from({ length: 12 }, () => ++y)
+      renderFrame.mockClear()
+      for (const position of positions) {
+        timestamp += 1000 / hz
+        scroll(position, timestamp)
+      }
+      expect(renderFrame.mock.calls.map(([frame]) => frame.scrollY)).toEqual(positions)
+      expect(interval()).toBeCloseTo(1000 / hz)
+    }
+    run(60)
+    run(120)
+    run(60)
+    run(120)
+
+    cpu.mockReturnValue(1201)
+    tick(timestamp + 8)
+    expect(callbacks.size).toBe(0)
+    timestamp += 200
+    scroll(++y, timestamp)
+    expect(interval()).toBeCloseTo(1000 / 60)
+    run(120)
+
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    act(() => document.dispatchEvent(new Event('visibilitychange')))
+    expect(callbacks.size).toBe(0)
+    hidden.mockReturnValue(false)
+    act(() => document.dispatchEvent(new Event('visibilitychange')))
+    scroll(++y, timestamp + 8)
+    expect(interval()).toBeCloseTo(1000 / 60)
+    expect(status.mock.calls.every(([state]) => state.status === 'ready')).toBe(true)
+  })
+
   it('rebuilds when scrolling leaves captured source coverage', async () => {
     const { scroll, host } = await fixture()
     const before = compile.mock.calls.length
+    const epoch = vi.mocked(reuseModule.readScrollStyleEpoch).mockClear()
     scroll(600)
+    expect(epoch).toHaveBeenCalledTimes(1)
     expect(compile.mock.calls.length).toBeGreaterThan(before)
     expect(compile.mock.lastCall?.[2].scrollY).toBe(600)
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
+  })
+
+  it('rechecks unreadable and changed styles on subsequent scroll frames', async () => {
+    const { scroll } = await fixture()
+    const epoch = vi.mocked(reuseModule.readScrollStyleEpoch).mockClear()
+    epoch.mockReturnValueOnce(null)
+    scroll(220)
+    expect(epoch).toHaveBeenCalledTimes(1)
+    expect(compile.mock.lastCall?.[2].scrollY).toBe(220)
+    // Leave the failed capture's suppression margin before attempting another.
+    scroll(440)
+    expect(epoch).toHaveBeenCalledTimes(2)
+    expect(compile.mock.lastCall?.[2].scrollY).toBe(440)
+    epoch.mockReturnValue('new-css')
+    scroll(460)
+    expect(epoch).toHaveBeenCalledTimes(3)
+    expect(compile.mock.lastCall?.[2].scrollY).toBe(460)
+  })
+
+  it.each([
+    { y: 1600, direction: 1 },
+    { y: 550, direction: 0 },
+  ])('uses only motion-free lookahead with a moving clip at $y', async ({ y, direction }) => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(100)
+    const { source, scrollable, scroll } = await fixture()
+    const visible = compile.mock.calls[0]?.[5]
+    if (!visible) throw new Error('Expected glass sampling regions')
+    const motion = testAnimation(scrollable, 'running')
+    sourceAnimations(source, () => [motion])
+    vi.spyOn(boundsModule, 'getBoundedRelativePaintRect').mockImplementation((element) =>
+      element === scrollable ? { x: 10, y, width: 200, height: 80 } : null
+    )
+    clock.mockReturnValue(116)
+    scroll(600)
+    expect(compile.mock.lastCall?.[5]).toEqual(
+      reuseModule.scrollCaptureRegions(visible, 800, direction)
+    )
+    expect(status).toHaveBeenLastCalledWith({ status: 'ready' })
   })
 
   it('recompiles changed DOM instead of retaining old content', async () => {
@@ -321,6 +430,47 @@ describe('retained scroll capture scheduling', () => {
     scroll(230)
     expect(compile.mock.calls.length).toBeGreaterThan(before)
     expect(status).toHaveBeenLastCalledWith({ status: 'ready' })
+  })
+
+  it('keeps visible paints live across a mutation burst and certifies the next capture afresh', async () => {
+    const { scrollable, scroll, nav } = await fixture(true)
+    const visible = compile.mock.calls[0]?.[4]
+    const first = compile.mock.calls.length
+    for (const y of [210, 220]) {
+      await act(async () => {
+        scrollable.textContent = String(y)
+      })
+      scroll(y)
+      expect(compile.mock.lastCall?.[4]).toEqual(visible)
+      expect(compile.mock.lastCall?.[6]).toBeUndefined()
+      expect(renderFrame).toHaveBeenLastCalledWith(expect.objectContaining({ scrollY: y }))
+    }
+    scroll(230)
+    expect(compile.mock.lastCall?.[4]).toEqual(visible)
+    expect(compile.mock.lastCall?.[6]).toBeUndefined()
+    scroll(240)
+    expect(compile.mock.lastCall?.[4]?.height).toBeGreaterThan(visible?.height ?? Infinity)
+    expect(compile.mock.lastCall?.[6]).toBe(nav)
+    scroll(250)
+    expect(compile).toHaveBeenCalledTimes(first + 4)
+    expect(status.mock.calls.every(([state]) => state.status === 'ready')).toBe(true)
+  })
+
+  it('discards a deferred capture when its new proof rejects document translation', async () => {
+    const { scrollable, scroll } = await fixture(true)
+    const visible = compile.mock.calls[0]?.[4]
+    await act(async () => {
+      scrollable.textContent = 'New layout'
+    })
+    scroll(210)
+    scroll(220)
+    certified = false
+    scroll(230)
+    expect(compile.mock.lastCall?.[4]).toEqual(visible)
+    const count = compile.mock.calls.length
+    scroll(240)
+    expect(compile.mock.calls.length).toBeGreaterThan(count)
+    expect(renderFrame).toHaveBeenLastCalledWith(expect.objectContaining({ scrollY: 240 }))
   })
 
   it('invalidates on nested scrolling even without a document scroll offset change', async () => {

@@ -130,6 +130,50 @@ afterEach(() => {
 })
 
 describe('off-region masked subtree', () => {
+  it('warms only selected, dimensioned images near a deferred mask and rechecks the URL', () => {
+    const { root, child, maskStyle, bounds, compiler, styles, childStyle } = fixture()
+    const image = document.createElement('img')
+    image.src = '/large-fallback.png'
+    image.srcset = '/selected.png 640w, /large-fallback.png 3840w'
+    image.loading = 'lazy'
+    child.append(image)
+    styles.set(image, childStyle.value)
+    vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(410, 900, 170, 100))
+    Object.defineProperties(image, {
+      complete: { value: false },
+      currentSrc: { configurable: true, value: '' },
+      naturalWidth: { configurable: true, value: 0 },
+      naturalHeight: { configurable: true, value: 0 },
+    })
+    const requests: HTMLImageElement[] = []
+    vi.stubGlobal('Image', function Image() {
+      const copy = document.createElement('img')
+      requests.push(copy)
+      return copy
+    })
+    maskStyle.value.position = 'relative'
+    const run = () => compiler.compile(root, new Map(), frame, 'white', pane)
+    expect(run().issues).toEqual([])
+    expect(requests).toHaveLength(0)
+    Object.defineProperties(image, {
+      currentSrc: { configurable: true, value: 'https://localhost/selected.png' },
+      naturalWidth: { value: 195 },
+      naturalHeight: { value: 109 },
+    })
+    bounds.mockReturnValue(new DOMRect(0, 2600, 300, 200))
+    run()
+    expect(requests).toHaveLength(0)
+    bounds.mockReturnValue(new DOMRect(0, 900, 300, 200))
+    expect(run().issues).toEqual([])
+    run()
+    expect(requests.map((copy) => copy.src)).toEqual([image.currentSrc])
+    Object.defineProperty(image, 'currentSrc', { value: 'https://localhost/new-selection.png' })
+    run()
+    expect(requests).toHaveLength(2)
+    expect(requests[1]?.src).toBe(image.currentSrc)
+    compiler.dispose()
+  })
+
   it('applies a shared ancestor clip only once around a rasterized masked group', () => {
     const { root, maskStyle, bounds, compiler, styles } = fixture()
     const rootStyle = styles.get(root)

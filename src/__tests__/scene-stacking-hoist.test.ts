@@ -39,6 +39,19 @@ function tree() {
 afterEach(() => vi.restoreAllMocks())
 
 describe('stacking hoist plan', () => {
+  it('resolves zero-level contexts only on paths to nonzero stacking levels', () => {
+    const { root, header, nav, content, styles, createsContext } = tree()
+    const context = vi.fn(createsContext)
+    const style = styles.get(header)!
+    style.zIndex = '0'
+    style.position = 'relative'
+    const plan = createStackingHoistPlan(root, context)
+    expect(plan.isHoisted(nav)).toBe(false)
+    const checked = context.mock.calls.map(([element]) => element)
+    expect(checked.includes(header)).toBe(true)
+    expect(checked.includes(content)).toBe(false)
+  })
+
   it('uses the supplied style reader for elements and pseudo-elements on every plan', () => {
     const { root, header, nav, styles, createsContext } = tree()
     const previous = vi.mocked(globalThis.getComputedStyle).getMockImplementation()!

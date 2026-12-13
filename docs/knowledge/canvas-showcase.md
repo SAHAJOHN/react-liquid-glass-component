@@ -27,29 +27,83 @@ translate, scale, and opacity animation. It also handles identity `blur(0px)`, s
 translations, one alpha-gradient backdrop mask, uniform-radius backdrop-blur cards, and static
 opacity groups when their geometry is safe.
 
-The renderer owns one WebGL context and one composed frame. It reuses render targets and blur
+The default renderer owns one WebGL context and one composed frame. It reuses render targets and blur
 kernels between frames. The scheduler wakes for scrolling, media, animation, resize, and
-content changes, then stops when the scene is idle.
+content changes, then stops when the scene is idle. When a glass-only scene needs a single
+source region, WebGL can restrict the final canvas copy to that region. Other panes still
+sample the full scene texture.
 
 Glass-only scenes with a fixed `canvasContainer` can retain a bounded vertical scroll capture.
-Within that capture, document geometry follows the current scroll offset without another DOM
-compile. Canvas and video pixels still update. Changed content, styles, viewport or pane bounds,
-document animations, nested scrolling, and unsupported geometry return to normal compilation.
+The capture uses a 64–160 pixel safety margin and can extend ahead of fast vertical movement by up
+to one viewport, with a 960 pixel cap. Animation relevance checks can reject the extension and keep
+the shorter region. Within a retained capture, document geometry follows the current scroll offset
+without another DOM compile. Canvas and video pixels still update. Changed content, styles,
+viewport or pane bounds, relevant animation, nested scrolling and unsupported geometry
+return to normal compilation.
 Motion within a validated fixed navigation refreshes that subtree while retaining the document
 paint, provided its new optical bounds remain inside the capture and its paint remains last.
 Extra content captured ahead of the pane cannot introduce a fallback: a failed speculative
 capture is discarded and the current pane is compiled normally. The renderer limits work to the
 current optical source and its backdrop dependencies, including when the retained capture is wider.
 
-Unsupported CSS and DOM includes arbitrary CSS filters, unsupported shadow/group combinations,
-generated pseudo-content, luminance or layered masks, rotation and perspective, iframes, Shadow
-DOM, complex nested clipping, nested opacity, unsupported glass or backdrop opacity groups, and active native editing
-controls. The original HTML stays visible on fallback. `onStatusChange` reports the reasons.
+When DOM changes interrupt a live canvas scroll and the fixed navigation is stationary,
+the scene measures the visible area immediately. It waits one mutation-free frame before
+attempting a new padded capture and validates that capture from scratch. The scheduler
+uses the frame start time for the scroll window so a slow draw cannot consume the next
+scheduled sample.
+
+The compiler can skip a fading group when all its flat paints and shadows miss every source
+region. It remeasures the group on scroll. A nested fade inside the glass can use an isolated
+bitmap when there is no intervening mask and the clips can be applied safely.
+
+Arbitrary CSS filters, unsupported combinations of shadows and opacity, generated pseudo-content,
+luminance masks, rotation and perspective, iframes, Shadow DOM and complex nested clipping
+can trigger fallback. The original HTML stays visible. `onStatusChange` reports the reasons.
 Backdrop blur is fail-closed when its Gaussian sampling footprint reaches unavailable viewport
 pixels, and cross-origin media needs CORS.
 
 An animated 2D canvas inside an opacity group needs `data-liquid-glass-canvas="2d"` on the canvas.
-Only declare this for a 2D context; an unmarked canvas in such a group remains on the native path.
+Only declare this for a 2D context. Outside opacity groups, the owner can also set
+`data-liquid-glass-canvas-format="srgb8"` after creating a default sRGB 8-bit context.
+One eligible declared source can use a 2D staging canvas of up to one million pixels.
+Glass-only scenes containing a canvas prefer WebGL2 for the output when available. Each
+eligible unmarked canvas can upload a native source rectangle of up to two million pixels.
+Both paths require a proven sampling region and keep the full source pixel density. The
+renderer counts skip rows from the bottom because uploads use `UNPACK_FLIP_Y_WEBGL`. It
+resets the offsets before the next upload. A rejected rectangle can retry the same frame
+with the full source. Allocation errors, inaccessible sources and context loss still surface.
+
+### Optional WebGPU rendering for live canvases
+
+The native foreground path can load a second renderer for an expensive glass-only scene.
+Each scene estimates its frame interval from the timestamps of its existing animation callbacks.
+Six consistent intervals in the last eight provide a cadence estimate. Near 60 Hz the estimator
+requires stronger evidence before lowering the threshold. A hidden document or a gap of at
+least 100 ms resets the estimate. There is no background sampling loop.
+
+The renderer measures WebGL work with a separate clock. It starts setup when four consecutive
+successful draws with a fill canvas of at least one million backing pixels each consume roughly
+48% of the estimated interval, with the threshold bounded to 3–8 ms. This is about 8 ms at
+60 Hz, 5.3 ms at 90 Hz and 4 ms at 120 Hz. A faster estimate leaves more time for the page's
+other work by trying WebGPU sooner. The WebGL version is chosen when the scene mounts. The cost check uses
+the current scene, so a canvas added later can qualify even on a WebGL1 output.
+Setup runs once per mount and requires WebGPU and `VideoFrame`.
+WebGL stays visible during setup. Only a submitted frame can take over the presentation
+canvas marker. Listen for `liquid-glass:scene-frame` in the capture phase on the scene
+root if you need to follow the current canvas across renderer changes.
+
+The WebGPU renderer accepts one final shadowless Studio pane over an opaque scene with
+a single proven sampling region. It composites sprites, solids, supported canvases and
+flat masked groups in paint order. It allocates the two blur targets and the intermediate
+compositing textures around the optical region on the original pixel grid. The WGSL and
+GLSL passes share Gaussian weights and the bound on grazing-angle refraction.
+
+For an unmarked canvas the renderer compares a small translucent sample with a 2D
+composite before using external textures. It checks dimensions and color metadata on
+each subsequent frame and closes all video frames after submission. A declared sRGB8
+source uses regional texture copies when possible. Unverified formats, unsupported paint,
+three outstanding submissions or device loss return the current scene to WebGL.
+The frame event measures submission. GPU completion and display timing are separate.
 
 ## ScrollEdge in the demo
 

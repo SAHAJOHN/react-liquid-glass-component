@@ -56,6 +56,24 @@ function fixture() {
 }
 
 describe('backdrop relevance prepass', () => {
+  it('only checks transforms on paths to visible backdrop layers', () => {
+    const { root, add, styles, input } = fixture()
+    const branch = add(root, pane)
+    let reads = 0
+    Object.defineProperty(styles.get(branch)!, 'transform', {
+      get() {
+        reads++
+        return 'matrix(2,0,0,2,0,0)'
+      },
+    })
+    add(root, pane, { backdropFilter: 'blur(2px)' })
+    expect(expandBackdropRelevance(input()).regions).toBeDefined()
+    expect(reads).toBe(0)
+    add(branch, pane, { backdropFilter: 'blur(2px)' })
+    expect(expandBackdropRelevance(input()).regions).toBeUndefined()
+    expect(reads).toBeGreaterThan(0)
+  })
+
   it('includes an off-pane unavailable image in a relevant blur source halo', () => {
     const { root, add, input } = fixture()
     add(root, { x: 0, y: 0, width: 200, height: 100 }, { backdropFilter: 'blur(10px)' })

@@ -322,6 +322,28 @@ describe('native foreground scene compilation', () => {
     compiler.dispose()
   })
 
+  it('reads each style once per pass and rechecks a control moved out of the fixed container', () => {
+    const { root, nav, pane, foreground, outside, styles, makeStyle } = fixture()
+    const compiler = createSceneCompiler(() => {}, nav)
+    const panes = new Map([[pane, options]])
+    const snapshot = () =>
+      compiler.compile(root, panes, frame, 'white').scene.items
+        .filter((item) => item.kind === 'sprite')
+        .map((item) => item.rect.y)
+    const reads = (pseudo?: string) =>
+      vi.mocked(getComputedStyle).mock.calls.filter(([node, name]) => node === outside && name === pseudo)
+    expect(snapshot()).toContain(100)
+    for (const pseudo of [undefined, '::before', '::after']) expect(reads(pseudo)).toHaveLength(1)
+
+    styles.set(outside, makeStyle({ display: 'none' }))
+    root.prepend(foreground)
+    const changed = snapshot()
+    expect(changed).not.toContain(100)
+    expect(changed).toContain(20)
+    expect(reads()).toHaveLength(2)
+    compiler.dispose()
+  })
+
   it('skips the same foreground when compiling the container for scroll-capture projection', () => {
     const { nav, pane } = fixture()
     const compiler = createSceneCompiler(() => {}, nav)

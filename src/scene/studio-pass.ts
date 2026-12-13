@@ -1,4 +1,5 @@
 import type { SceneFrame, SceneItem, SceneRect } from './types'
+import { blurRadius as studioBlurRadius, kernel, studioShift } from './studio-kernel'
 import { MAX_SCENE_CLIPS, packSceneClips, sceneClips } from './clip-stack'
 import { studioBlurFragmentSource, studioFragmentSource, studioVertexSource } from './studio-shader'
 
@@ -55,27 +56,6 @@ function program(gl: WebGLRenderingContext, fragmentSource: string): Program {
   } finally {
     shaders.forEach((shader) => gl.deleteShader(shader))
   }
-}
-
-function kernel(radius: number) {
-  const weights: number[] = []
-  const sigma = radius / 3
-  let sum = 0
-  for (let index = 0; index <= radius; index += 1) {
-    const weight = radius === 0 ? 1 : Math.exp((-0.5 * index * index) / (sigma * sigma))
-    weights.push(weight)
-    sum += index === 0 ? weight : 2 * weight
-  }
-  const pairs = new Float32Array(200)
-  let count = 0
-  for (let index = 1; index <= radius; index += 2) {
-    const a = weights[index] ?? 0
-    const b = weights[index + 1] ?? 0
-    pairs[count * 2] = index + b / (a + b)
-    pairs[count * 2 + 1] = (a + b) / sum
-    count += 1
-  }
-  return { center: (weights[0] ?? 1) / sum, pairs, count }
 }
 
 /** One reusable Studio pipeline per scene, independent of the number of panes. */
@@ -173,7 +153,9 @@ export function createStudioPass(gl: WebGLRenderingContext, snapshot: WebGLTextu
     }
     const horizontal = target(),
       vertical = target()
-    const floatKernels = Boolean(gl.getExtension('OES_texture_float'))
+    const webgl2 =
+      typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext
+    const floatKernels = webgl2 || Boolean(gl.getExtension('OES_texture_float'))
     const kernels = new Map<
       number,
       { texture: WebGLTexture; center: number; normalization: number; count: number }
@@ -209,7 +191,8 @@ export function createStudioPass(gl: WebGLRenderingContext, snapshot: WebGLTextu
             data[i * 4 + 1] = weights.pairs[i * 2 + 1] ?? 0
             data[i * 4 + 3] = 1
           }
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 100, 1, 0, gl.RGBA, gl.FLOAT, data)
+          const internalFormat = webgl2 ? gl.RGBA32F : gl.RGBA
+          gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, 100, 1, 0, gl.RGBA, gl.FLOAT, data)
         } else {
           const data = new Uint8Array(400)
           let sum = weights.center
@@ -493,17 +476,8 @@ export function createStudioPass(gl: WebGLRenderingContext, snapshot: WebGLTextu
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
         gl.disable(gl.BLEND)
 
-        const blurRadius = Number.isFinite(settings.blurRadius)
-          ? Math.max(0, Math.min(200, Math.round(settings.blurRadius)))
-          : 1
-        // The SDF's component gradients are bounded by one. This covers the
-        // reference's largest grazing-angle offset, dispersion and Gaussian taps.
-        const shift =
-          1.414213562 *
-          1000 *
-          settings.refDistance *
-          Math.sqrt(Math.max(0, settings.refFactor * settings.refFactor - 1)) *
-          (1 + 0.02 * settings.refDispersion)
+        const blurRadius = studioBlurRadius(settings.blurRadius)
+        const shift = studioShift(settings)
         const apron = shift + blurRadius / ratio + aa + 2
         const region = pixels(
           {

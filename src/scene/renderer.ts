@@ -7,6 +7,7 @@ import type {
   SceneRect,
   SceneRenderer,
 } from './types'
+import { canvasCrop, createCanvasCrop, declaresCanvasFormat, isSrgb8Canvas } from './canvas-crop'
 import { createStudioPass } from './studio-pass'
 import { createBackdropPass } from './backdrop-pass'
 import { proveBackdropSampling } from './backdrop-sampling'
@@ -220,70 +221,7 @@ function viewportRect(
   }
 }
 
-// Align the scratch size to limit GPU reallocations while scrolling.
-const canvasCropAlignment = 32
-const maxCanvasCropPixels = 1_000_000
-
-export function canvasCrop(
-  source: HTMLCanvasElement,
-  rect: SceneRect,
-  regions: readonly SceneRect[],
-  margin: number
-): { x: number; y: number; width: number; height: number } | undefined {
-  if (
-    !validSamplingRegion(rect) ||
-    !Number.isFinite(margin) ||
-    margin < 0 ||
-    !regions.length ||
-    !regions.every(validSamplingRegion)
-  )
-    return undefined
-  let left = Infinity
-  let top = Infinity
-  let right = -Infinity
-  let bottom = -Infinity
-  for (const region of regions) {
-    const x1 = Math.max(rect.x, region.x - margin)
-    const y1 = Math.max(rect.y, region.y - margin)
-    const x2 = Math.min(rect.x + rect.width, region.x + region.width + margin)
-    const y2 = Math.min(rect.y + rect.height, region.y + region.height + margin)
-    if (x2 <= x1 || y2 <= y1) continue
-    left = Math.min(left, x1)
-    top = Math.min(top, y1)
-    right = Math.max(right, x2)
-    bottom = Math.max(bottom, y2)
-  }
-  if (!Number.isFinite(left)) return undefined
-  const sx = source.width / rect.width
-  const sy = source.height / rect.height
-  if (![sx, sy].every(Number.isFinite) || sx <= 0 || sy <= 0) return undefined
-  const x1 = Math.max(0, Math.floor((left - rect.x) * sx) - 2)
-  const y1 = Math.max(0, Math.floor((top - rect.y) * sy) - 2)
-  const x2 = Math.min(source.width, Math.ceil((right - rect.x) * sx) + 2)
-  const y2 = Math.min(source.height, Math.ceil((bottom - rect.y) * sy) + 2)
-  if (![x1, y1, x2, y2].every(Number.isFinite) || x2 <= x1 || y2 <= y1) return undefined
-  const width = Math.min(
-    source.width,
-    Math.ceil((x2 - x1) / canvasCropAlignment) * canvasCropAlignment
-  )
-  const height = Math.min(
-    source.height,
-    Math.ceil((y2 - y1) / canvasCropAlignment) * canvasCropAlignment
-  )
-  if (
-    width <= 0 ||
-    height <= 0 ||
-    width * height > maxCanvasCropPixels ||
-    width * height >= source.width * source.height * 0.75
-  )
-    return undefined
-  return {
-    x: Math.max(0, Math.min(x1, source.width - width)),
-    y: Math.max(0, Math.min(y1, source.height - height)),
-    width,
-    height,
-  }
-}
+const maxNativeCropPixels = 2_000_000
 
 function compileShader(gl: WebGLRenderingContext, type: number, source: string): WebGLShader {
   const shader = gl.createShader(type)
@@ -322,22 +260,73 @@ function createProgram(gl: WebGLRenderingContext): WebGLProgram {
   }
 }
 
-/** A complete frame is composed on the GPU and presented to this canvas once. */
-export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer | null {
-  let gl: WebGLRenderingContext | null
+// The output can survive an effect restart even when the source canvas was
+// removed. A canvas is bound to its original context type until it is replaced.
+const webgl2Outputs = new WeakSet<HTMLCanvasElement>()
+
+function sceneContext(canvas: HTMLCanvasElement, preferWebGL2: boolean): WebGLRenderingContext | null {
+  const attributes: WebGLContextAttributes = {
+    alpha: false,
+    antialias: false,
+    depth: false,
+    stencil: false,
+    preserveDrawingBuffer: false,
+  }
+  if (preferWebGL2 || webgl2Outputs.has(canvas)) {
+    try {
+      const gl = canvas.getContext('webgl2', attributes)
+      if (gl) {
+        webgl2Outputs.add(canvas)
+        return gl
+      }
+    } catch {
+      // Some WebGL1-only browsers throw for an unsupported context name.
+    }
+  }
   try {
-    gl = canvas.getContext('webgl', {
-      alpha: false,
-      antialias: false,
-      depth: false,
-      stencil: false,
-      preserveDrawingBuffer: false,
-    })
+    return canvas.getContext('webgl', attributes)
   } catch {
     return null
   }
-  if (!gl) return null
-  const context = gl
+}
+
+function uploadCanvasRegion(
+  gl: WebGL2RenderingContext,
+  source: HTMLCanvasElement,
+  crop: SceneRect,
+  resized: boolean
+) {
+  try {
+    // UNPACK_FLIP_Y_WEBGL is enabled. Skips count from the bottom, while
+    // canvasCrop and the media UV transform both measure y from the top.
+    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, crop.x)
+    gl.pixelStorei(gl.UNPACK_SKIP_ROWS, source.height - crop.y - crop.height)
+    if (resized) {
+      gl.texImage2D(
+        gl.TEXTURE_2D, 0, gl.RGBA, crop.width, crop.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, source
+      )
+    } else {
+      gl.texSubImage2D(
+        gl.TEXTURE_2D, 0, 0, 0, crop.width, crop.height, gl.RGBA, gl.UNSIGNED_BYTE, source
+      )
+    }
+  } finally {
+    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0)
+    gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0)
+  }
+}
+
+/** A complete frame is composed on the GPU and presented to this canvas once. */
+export function createSceneRenderer(
+  canvas: HTMLCanvasElement,
+  preferWebGL2 = false
+): SceneRenderer | null {
+  const context = sceneContext(canvas, preferWebGL2)
+  if (!context) return null
+  let nativeUpload =
+    typeof WebGL2RenderingContext !== 'undefined' && context instanceof WebGL2RenderingContext
+      ? context
+      : null
   const textures = new Set<WebGLTexture>()
   const bitmaps = new Map<
     HTMLCanvasElement,
@@ -351,10 +340,9 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer | 
   const maxRetainedCount = 128
   let retainedBytes = 0
   const media = new Map<HTMLVideoElement | HTMLCanvasElement, MediaTexture>()
-  let cropCanvases = new Set<HTMLCanvasElement>()
-  let mediaStaging:
-    | { source: HTMLCanvasElement; canvas: HTMLCanvasElement; context: CanvasRenderingContext2D }
-    | undefined
+  const cropCanvases = new Set<HTMLCanvasElement>()
+  const nativeCropCanvases = new Set<HTMLCanvasElement>()
+  const mediaStaging = createCanvasCrop()
   let layerStaging:
     | { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D }
     | undefined
@@ -369,13 +357,6 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer | 
   let studioPass: ReturnType<typeof createStudioPass> | undefined
   let backdropPass: ReturnType<typeof createBackdropPass> | undefined
 
-  const releaseMediaStaging = () => {
-    if (!mediaStaging) return
-    mediaStaging.canvas.width = 0
-    mediaStaging.canvas.height = 0
-    mediaStaging = undefined
-  }
-
   const dispose = () => {
     if (disposed) return
     disposed = true
@@ -388,7 +369,7 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer | 
     retainedBytes = 0
     for (const entry of media.values()) entry.stop()
     media.clear()
-    releaseMediaStaging()
+    mediaStaging.release()
     if (layerStaging) {
       layerStaging.canvas.width = 0
       layerStaging.canvas.height = 0
@@ -754,54 +735,26 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer | 
       if (entry.lastFrame === frameNumber) return entry
       let uploadSource: HTMLCanvasElement | HTMLVideoElement = source
       let crop: typeof requestedCrop
-      // The format marker asserts that the owner already created the context.
-      // Probing an uninitialized canvas could lock it into the wrong context.
-      if (
-        requestedCrop &&
-        source instanceof HTMLCanvasElement &&
-        source.dataset.liquidGlassCanvas === '2d' &&
-        source.dataset.liquidGlassCanvasFormat === 'srgb8'
-      ) {
+      if (requestedCrop && source instanceof HTMLCanvasElement && cropCanvases.has(source)) {
         try {
-          const sourceContext = source.getContext('2d')
-          const attributes = sourceContext?.getContextAttributes?.()
-          const colorType = attributes ? Reflect.get(attributes, 'colorType') : undefined
-          const unorm8 = colorType === 'unorm8' || colorType === undefined
-          if (attributes?.colorSpace === 'srgb' && unorm8) {
-            if (!mediaStaging || mediaStaging.source !== source) {
-              releaseMediaStaging()
-              const canvas = document.createElement('canvas')
-              const stagingContext = canvas.getContext('2d', { alpha: true, colorSpace: 'srgb' })
-              if (stagingContext?.getContextAttributes?.().colorSpace === 'srgb')
-                mediaStaging = { source, canvas, context: stagingContext }
-            }
-            if (mediaStaging?.source === source) {
-              const { canvas, context: stagingContext } = mediaStaging
-              if (canvas.width !== requestedCrop.width) canvas.width = requestedCrop.width
-              if (canvas.height !== requestedCrop.height) canvas.height = requestedCrop.height
-              stagingContext.setTransform(1, 0, 0, 1, 0, 0)
-              stagingContext.globalCompositeOperation = 'copy'
-              stagingContext.drawImage(
-                source,
-                requestedCrop.x,
-                requestedCrop.y,
-                requestedCrop.width,
-                requestedCrop.height,
-                0,
-                0,
-                requestedCrop.width,
-                requestedCrop.height
-              )
-              uploadSource = canvas
+          if (isSrgb8Canvas(source)) {
+            const copy = mediaStaging.copy(source, requestedCrop)
+            if (copy) {
+              uploadSource = copy
               crop = requestedCrop
             }
           }
         } catch {
-          releaseMediaStaging()
+          mediaStaging.release()
         }
       }
-      const uploadWidth = uploadSource === source ? width : uploadSource.width
-      const uploadHeight = uploadSource === source ? height : uploadSource.height
+      const native =
+        requestedCrop && source instanceof HTMLCanvasElement && nativeCropCanvases.has(source)
+          ? nativeUpload
+          : null
+      if (native) crop = requestedCrop
+      const uploadWidth = crop?.width ?? width
+      const uploadHeight = crop?.height ?? height
       const resized = entry.textureWidth !== uploadWidth || entry.textureHeight !== uploadHeight
       const sourceResized = entry.width !== width || entry.height !== height
       const url = video?.currentSrc ?? ''
@@ -812,15 +765,22 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer | 
         url !== entry.url ||
         (video.paused && entry.time !== time) ||
         (entry.tracksVideoFrames ? entry.uploadedRevision !== entry.revision : entry.time !== time)
+      const now = performance.now()
+      const validate =
+        (changed && (resized || sourceResized || url !== entry.url)) ||
+        now - entry.lastErrorCheck >= 2000
       if (changed) {
         context.activeTexture(context.TEXTURE0)
         context.bindTexture(context.TEXTURE_2D, entry.texture)
         context.pixelStorei(context.UNPACK_FLIP_Y_WEBGL, 1)
         context.pixelStorei(context.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1)
-        // Use the browser's video upload path for decoded frames. Video sub-image
-        // uploads can be rejected even when dimensions stay unchanged; stable
-        // canvas storage supports a sub-image update.
-        if (resized || video) {
+        if (native && crop && source instanceof HTMLCanvasElement) {
+          // Any earlier GL error belongs to another paint and must remain fatal.
+          if (validate && context.getError() !== context.NO_ERROR)
+            throw new Error('Cannot upload scene media')
+          uploadCanvasRegion(native, source, crop, resized)
+        } else if (resized || video) {
+          // Video sub-image uploads can be rejected even at stable dimensions.
           context.texImage2D(
             context.TEXTURE_2D,
             0,
@@ -841,15 +801,25 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer | 
           )
         }
       }
-      const now = performance.now()
       // Stable uploads still throw SecurityError for tainted sources. Poll even
       // after playback stops so an unchecked final upload cannot persist forever.
-      if (
-        (changed && (resized || sourceResized || url !== entry.url)) ||
-        now - entry.lastErrorCheck >= 2000
-      ) {
+      if (validate) {
         entry.lastErrorCheck = now
-        if (context.getError() !== context.NO_ERROR) throw new Error('Cannot upload scene media')
+        const error = context.getError()
+        if (
+          native &&
+          (error === context.INVALID_ENUM ||
+            error === context.INVALID_VALUE ||
+            error === context.INVALID_OPERATION)
+        ) {
+          // An implementation can reject the DOM-source overload. Retry the
+          // current frame at full size and validate that allocation separately.
+          nativeUpload = null
+          nativeCropCanvases.clear()
+          entry.textureWidth = 0
+          return uploadMedia(source)
+        }
+        if (error !== context.NO_ERROR) throw new Error('Cannot upload scene media')
       }
       if (changed) {
         entry.width = width
@@ -922,9 +892,15 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer | 
         const crop =
           cropRegions &&
           item.source instanceof HTMLCanvasElement &&
-          cropCanvases.size === 1 &&
-          cropCanvases.has(item.source)
-            ? canvasCrop(item.source, rect, cropRegions, cropMargin)
+          ((cropCanvases.size === 1 && cropCanvases.has(item.source)) ||
+            nativeCropCanvases.has(item.source))
+            ? canvasCrop(
+                item.source,
+                rect,
+                cropRegions,
+                cropMargin,
+                nativeCropCanvases.has(item.source) ? maxNativeCropPixels : undefined
+              )
             : undefined
         const entry = uploadMedia(item.source, crop)
         if (!entry) return true
@@ -974,7 +950,8 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer | 
         try {
           const nextBitmaps = new Set<HTMLCanvasElement>()
           const nextMedia = new Set<HTMLVideoElement | HTMLCanvasElement>()
-          const canvasUses = new Map<HTMLCanvasElement, { count: number; eligible: boolean }>()
+          cropCanvases.clear()
+          nativeCropCanvases.clear()
           for (const item of nextScene.items) {
             if (item.kind === 'opacity-group' && item.mask) nextBitmaps.add(item.mask.bitmap)
             const paints = item.kind === 'opacity-group' ? item.items : [item]
@@ -982,19 +959,23 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer | 
               if (paint.kind === 'sprite' || paint.kind === 'backdrop')
                 nextBitmaps.add(paint.bitmap)
               if (paint.kind === 'media') {
-                nextMedia.add(paint.source)
-                if (paint.source instanceof HTMLCanvasElement) {
-                  const previous = canvasUses.get(paint.source)
-                  canvasUses.set(paint.source, {
-                    count: (previous?.count ?? 0) + 1,
-                    eligible: item.kind !== 'opacity-group' && paint.fit === 'fill',
-                  })
+                const source = paint.source
+                if (source instanceof HTMLCanvasElement) {
+                  // A second use may sample other pixels in the same frame.
+                  if (nextMedia.has(source)) {
+                    cropCanvases.delete(source)
+                    nativeCropCanvases.delete(source)
+                  } else if (item.kind !== 'opacity-group' && paint.fit === 'fill') {
+                    if (declaresCanvasFormat(source)) cropCanvases.add(source)
+                    else if (nativeUpload) nativeCropCanvases.add(source)
+                  }
                 }
+                nextMedia.add(source)
               }
               if (paint.kind === 'glass' && paint.map) nextBitmaps.add(paint.map.bitmap)
             }
           }
-          if (mediaStaging && !nextMedia.has(mediaStaging.source)) releaseMediaStaging()
+          if (mediaStaging.source && !nextMedia.has(mediaStaging.source)) mediaStaging.release()
           // Application canvases are dynamic. Never retain a snapshot texture
           // for a canvas while that same element is a live media source.
           for (const source of nextMedia) {
@@ -1046,11 +1027,6 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer | 
             textures.delete(entry.texture)
             media.delete(source)
           }
-          cropCanvases = new Set(
-            Array.from(canvasUses, ([source, use]) =>
-              use.count === 1 && use.eligible ? source : null
-            ).filter((source): source is HTMLCanvasElement => source !== null)
-          )
           scene = nextScene
           layeredItems = nextScene.items.filter(
             (item): item is SceneGlass =>
@@ -1656,7 +1632,10 @@ export function createSceneRenderer(canvas: HTMLCanvasElement): SceneRenderer | 
               return this.render(frame)
             }
           }
-          present(viewport)
+          // Only the final copy is clipped. The scene texture stays complete for
+          // overlapping lenses, and the full-screen quad keeps identical UVs.
+          const regions = backdropProof?.sourceRegions
+          present(viewport, !layeredItems.length && regions?.length === 1 ? regions[0] : undefined)
           return !context.isContextLost()
         } catch {
           failed = true
