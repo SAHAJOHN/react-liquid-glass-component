@@ -64,6 +64,75 @@ function safeKeyframes(effect: KeyframeEffect): boolean {
   return sawProperty
 }
 
+const scaleNumber = '[+]?(?:\\d+\\.?\\d*|\\.\\d+)'
+const scaleFunction = new RegExp(
+  `^scale(?:X|Y)?\\(\\s*${scaleNumber}(?:\\s*,\\s*${scaleNumber})?\\s*\\)$`,
+  'i'
+)
+const scaleValue = new RegExp(`^${scaleNumber}$`)
+
+function safeScale(value: string): boolean {
+  if (value.trim() === 'none') return true
+  const values = value.trim().split(/\s+/)
+  return values.length > 0 && values.length <= 2 && values.every((part) => {
+    if (!scaleValue.test(part)) return false
+    const parsed = Number(part)
+    return Number.isFinite(parsed) && parsed > 0
+  })
+}
+
+function safeAnchorTransform(value: string): boolean {
+  if (safeTransform(value)) return true
+  const parts = value.trim().match(/[a-zA-Z]+\([^()]*\)/g)
+  if (!parts?.length || parts.join('').replace(/\s+/g, '') !== value.replace(/\s+/g, ''))
+    return false
+  return parts.every((part) => {
+    if (safeTransform(part)) return true
+    const match = matrix.exec(part)
+    if (match?.[1]) {
+      const values = match[1].split(',').map((item) => item.trim())
+      if (values.length !== 6 || values.some((item) => !item)) return false
+      const [a, b, c, d, e, f] = values.map(Number)
+      return (
+        a !== undefined &&
+        d !== undefined &&
+        [a, b, c, d, e, f].every(Number.isFinite) &&
+        a > 0 &&
+        d > 0 &&
+        b === 0 &&
+        c === 0
+      )
+    }
+    if (!scaleFunction.test(part)) return false
+    const values = part.slice(part.indexOf('(') + 1, -1).split(',').join(' ')
+    if (/^scale[xy]/i.test(part) && values.trim().split(/\s+/).length !== 1) return false
+    return safeScale(values)
+  })
+}
+
+/** A nonpainting anchor may animate only 2D translation and positive scale. */
+function anchorKeyframes(effect: KeyframeEffect): boolean {
+  if (effect.pseudoElement) return false
+  const frames = effect.getKeyframes()
+  if (!frames.length) return false
+  let sawProperty = false
+  for (const frame of frames) {
+    for (const [name, value] of Object.entries(frame)) {
+      if (metadata.has(name)) continue
+      sawProperty = true
+      if (name === 'transform') {
+        if (typeof value !== 'string' || !safeAnchorTransform(value)) return false
+      } else if (name === 'translate') {
+        if (typeof value !== 'string' || !isSupportedIndividualTranslate(value)) return false
+      } else if (name === 'scale') {
+        if ((typeof value !== 'string' && typeof value !== 'number') || !safeScale(String(value)))
+          return false
+      } else return false
+    }
+  }
+  return sawProperty
+}
+
 function keyframeEffect(effect: AnimationEffect | null): effect is KeyframeEffect {
   return (
     !!effect &&
@@ -71,6 +140,84 @@ function keyframeEffect(effect: AnimationEffect | null): effect is KeyframeEffec
     'getKeyframes' in effect &&
     typeof effect.getKeyframes === 'function'
   )
+}
+
+/**
+ * Only an explicit, empty native i element can be an animation-only geometry
+ * anchor. Divs and custom elements can have an undetectable closed shadow tree,
+ * including content promoted into the top layer, so they are not eligible.
+ */
+function nonpaintingAnchor(
+  target: Element,
+  source: HTMLElement,
+  animations: readonly Animation[],
+  readStyle: typeof getComputedStyle
+): boolean {
+  if (
+    !(target instanceof HTMLElement) ||
+    target.tagName !== 'I' ||
+    target === source ||
+    !target.isConnected ||
+    !target.hasAttribute('data-liquid-glass-nonpainting-anchor') ||
+    target.getAttribute('aria-hidden') !== 'true' ||
+    target.hasAttribute('is') ||
+    target.hasAttribute('popover') ||
+    target.hasAttribute('tabindex') ||
+    target.hasAttribute('contenteditable') ||
+    target.hasChildNodes() ||
+    target.closest('[data-liquid-glass-ignore]') ||
+    (document.fullscreenElement && target.contains(document.fullscreenElement))
+  )
+    return false
+
+  const style = readStyle(target)
+  if (
+    !style.opacity?.trim() ||
+    Number(style.opacity) !== 0 ||
+    !['block', 'flow-root', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid'].includes(
+      style.display
+    ) ||
+    style.pointerEvents !== 'none' ||
+    (style.filter && style.filter !== 'none') ||
+    (style.backdropFilter && style.backdropFilter !== 'none') ||
+    (style.getPropertyValue('-webkit-backdrop-filter') &&
+      style.getPropertyValue('-webkit-backdrop-filter') !== 'none') ||
+    (style.mixBlendMode && style.mixBlendMode !== 'normal')
+  )
+    return false
+  for (const pseudo of ['::before', '::after']) {
+    const content = readStyle(target, pseudo).content
+    if (typeof content !== 'string' || (content !== 'none' && content !== 'normal')) return false
+  }
+
+  // Recheck both the supplied animation list and the platform's own list on
+  // the anchor and every ancestor. A pending/active opacity effect can make
+  // the anchor (or an ancestor) visible without a DOM mutation.
+  const nodes = new Set<Element>()
+  for (let node: Element | null = target; node; node = node.parentElement) nodes.add(node)
+  const activeOpacityOrUnknown = (animation: Animation): boolean => {
+    if (typeof animation.pending !== 'boolean') return true
+    if ((animation.playState === 'idle' || animation.playState === 'finished') && !animation.pending)
+      return false
+    const effect = animation.effect
+    if (!keyframeEffect(effect) || !effect.target || !(effect.target instanceof Element)) return true
+    if (!nodes.has(effect.target)) return false
+    if (effect.pseudoElement) return true
+    const frames = effect.getKeyframes()
+    if (!frames.length) return true
+    if (effect.target === target && !anchorKeyframes(effect)) return true
+    // Animated custom properties can feed `opacity: var(--...)` on an
+    // ancestor; their effect cannot be inferred without evaluating CSS.
+    return frames.some((frame) =>
+      Object.keys(frame).some((key) => key === 'opacity' || key.startsWith('--'))
+    )
+  }
+  if (animations.some(activeOpacityOrUnknown)) return false
+  for (const node of nodes) {
+    if (typeof node.getAnimations !== 'function') return false
+    if (node.getAnimations().some(activeOpacityOrUnknown)) return false
+  }
+  return true
 }
 
 /**
@@ -97,7 +244,14 @@ export function hasRelevantAnimations({
     const targets: Element[] = []
     for (const animation of running) {
       const effect = animation.effect
-      if (!keyframeEffect(effect) || !effect.target || !safeKeyframes(effect)) return true
+      if (
+        !keyframeEffect(effect) ||
+        !effect.target ||
+        (!safeKeyframes(effect) &&
+          !(effect.target instanceof Element &&
+            effect.target.hasAttribute('data-liquid-glass-nonpainting-anchor') &&
+            anchorKeyframes(effect)))
+      ) return true
       const target = effect.target
       if (!(target instanceof Element) || !source.contains(target)) return true
       targets.push(target)
@@ -144,6 +298,16 @@ export function hasRelevantAnimations({
     }
     for (const target of targets) {
       if (glass.some((pane) => pane.contains(target) || target.contains(pane))) return true
+      if (target.hasAttribute('data-liquid-glass-nonpainting-anchor')) {
+        if (
+          nonpaintingAnchor(target, source, animations, readStyle) &&
+          running
+            .filter((animation) => keyframeEffect(animation.effect) && animation.effect.target === target)
+            .every((animation) => keyframeEffect(animation.effect) && anchorKeyframes(animation.effect))
+        )
+          continue
+        return true
+      }
       if (allowMovingClip) {
         const bounds = getBoundedRelativePaintRect(target, source, readStyle)
         if (bounds && samplingRelationToRegions(bounds, regions) === 'outside') continue

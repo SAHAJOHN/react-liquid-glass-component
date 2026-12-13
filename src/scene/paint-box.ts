@@ -63,7 +63,8 @@ export function roundedPath(
   width: number,
   height: number,
   radii: readonly Radius[],
-  exact = false
+  exact = false,
+  append = false
 ) {
   const [tl = [0, 0], tr = [0, 0], br = [0, 0], bl = [0, 0]] = radii
   const factor = Math.min(
@@ -83,7 +84,7 @@ export function roundedPath(
     cy = c[1] ?? 0,
     dx = d[0] ?? 0,
     dy = d[1] ?? 0
-  context.beginPath()
+  if (!append) context.beginPath()
   context.moveTo(ax, 0)
   context.lineTo(width - bx, 0)
   if (!exact) context.quadraticCurveTo(width, 0, width, by)
@@ -351,12 +352,37 @@ export function paintBox(
   const context = canvas.getContext('2d')
   if (!context) throw new Error('Box canvas unavailable')
   const radii = boxRadii(style, width, height)
-  const exact = part !== 'all'
+  const radiusValues = [
+    style.borderTopLeftRadius,
+    style.borderTopRightRadius,
+    style.borderBottomRightRadius,
+    style.borderBottomLeftRadius,
+  ]
+  const radius = Number.parseFloat(radiusValues[0] ?? '')
+  const cornerShape = style.getPropertyValue('corner-shape').trim()
+  const topBorderOnly =
+    style.borderTopWidth === '1px' &&
+    style.borderTopStyle === 'solid' &&
+    style.borderRightWidth === '0px' &&
+    style.borderBottomWidth === '0px' &&
+    style.borderLeftWidth === '0px' &&
+    style.backgroundClip === 'border-box' &&
+    style.backgroundImage === 'none' &&
+    (!style.borderImageSource || style.borderImageSource === 'none') &&
+    (!cornerShape || cornerShape === 'round' || cornerShape === 'superellipse(1)') &&
+    radiusValues.every(
+      (value) => /^\d+(?:\.\d+)?px$/.test(value) && Number.parseFloat(value) === radius
+    ) &&
+    Number.isFinite(radius) &&
+    radius >= 1 &&
+    radius * 2 <= Math.min(width, height)
+  const exact = part !== 'all' || topBorderOnly
   if (exact && radii.some(([x, y]) => x > 0 && y > 0) && typeof context.ellipse !== 'function') {
     issues.add('Split rounded box layers require Canvas ellipse')
     return canvas
   }
   context.scale(ratio, ratio)
+  if (topBorderOnly) context.save()
   roundedPath(context, width, height, radii, exact)
   context.clip()
   if (part !== 'border') {
@@ -374,7 +400,26 @@ export function paintBox(
         issues.add(`Unsupported background image: ${layer.slice(0, 80)}`)
     }
   }
+  if (topBorderOnly) context.restore()
   if (part === 'background') return canvas
+  if (topBorderOnly) {
+    context.beginPath()
+    roundedPath(context, width, height, radii, true, true)
+    context.save()
+    context.translate(0, 1)
+    roundedPath(
+      context,
+      width,
+      height - 1,
+      radii.map(([x, y], index) => [x, index < 2 ? y - 1 : y]),
+      true,
+      true
+    )
+    context.restore()
+    context.fillStyle = style.borderTopColor
+    context.fill('evenodd')
+    return canvas
+  }
   const borders = [
     {
       size: Number.parseFloat(style.borderTopWidth) || 0,

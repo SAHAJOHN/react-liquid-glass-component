@@ -63,6 +63,11 @@ the demo.
 device DPR on high-density displays, but it also increases WebGL memory and render cost. Treat it
 as an explicit device-tested setting rather than a universal quality switch.
 
+Protected native controls use `data-liquid-glass-ignore` directly on an input or textarea with
+`contain: paint`; the marker must exist from the first render. `allowViewportClip` is opt-in and
+uses edge-clamped samples at the viewport edge. Both features are conservative and can report
+native fallback when their bounds cannot be proven.
+
 ---
 
 ## Scripts

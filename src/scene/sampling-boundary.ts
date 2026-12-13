@@ -51,11 +51,34 @@ export function samplingBoundaryChanged(
 ): boolean {
   if (!watches.length) return false
   try {
-    for (const { element, relation } of watches) {
+    for (const { element, relation, outsets } of watches) {
       if (!element.isConnected || !host.contains(element)) return true
       const bounds = element.getBoundingClientRect()
+      if (
+        ![bounds.left, bounds.top, bounds.width, bounds.height].every(Number.isFinite) ||
+        bounds.width <= 0 ||
+        bounds.height <= 0
+      )
+        return true
+      if (
+        outsets !== undefined &&
+        (!outsets ||
+          ![outsets.top, outsets.right, outsets.bottom, outsets.left].every(
+            (value) => Number.isFinite(value) && value >= 0
+          ))
+      )
+        return true
+      const left = outsets?.left ?? 0
+      const top = outsets?.top ?? 0
+      const right = outsets?.right ?? 0
+      const bottom = outsets?.bottom ?? 0
       const next = samplingRelationToRegions(
-        { x: bounds.left, y: bounds.top, width: bounds.width, height: bounds.height },
+        {
+          x: bounds.left - left,
+          y: bounds.top - top,
+          width: bounds.width + left + right,
+          height: bounds.height + top + bottom,
+        },
         regions ?? (region ? [region] : undefined)
       )
       if (next === 'invalid' || next !== relation) return true

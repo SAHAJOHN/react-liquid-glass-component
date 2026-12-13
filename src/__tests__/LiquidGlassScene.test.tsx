@@ -239,6 +239,26 @@ describe('LiquidGlassScene', () => {
     expect([...registrations.values()].every((entry) => !entry.nativeLayer)).toBe(true)
   })
 
+  it('stops reading a tracked field immediately when its subtree becomes ignored', () => {
+    render(
+      <LiquidGlassScene>
+        <div data-testid="sensitive"><input aria-label="Sensitive input" /></div>
+        <LiquidGlass>Pane</LiquidGlass>
+      </LiquidGlassScene>
+    )
+    const input = screen.getByLabelText('Sensitive input')
+    if (!(input instanceof HTMLInputElement)) throw new Error('Expected an input')
+    result.targets = [{ element: input, rect: { x: 0, y: 0, width: 100, height: 20 }, space: 'document' }]
+    tick()
+
+    const readValue = vi.fn(() => { throw new Error('Ignored field was read') })
+    Object.defineProperty(input, 'value', { configurable: true, get: readValue })
+    screen.getByTestId('sensitive').setAttribute('data-liquid-glass-ignore', '')
+    act(() => window.dispatchEvent(new Event('scroll')))
+    expect(() => tick()).not.toThrow()
+    expect(readValue).not.toHaveBeenCalled()
+  })
+
   it('shows native layers only after every pane is rendered, and clears them on fallback', () => {
     const { container, rerender } = render(
       <LiquidGlassScene foreground="layered">

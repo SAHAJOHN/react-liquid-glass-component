@@ -6,6 +6,59 @@ type Sprite = Extract<SceneItem, { kind: 'sprite' }>
 type Paint = SceneOpacityGroupPaint
 type DynamicGroup = Extract<SceneItem, { kind: 'opacity-group' }>
 
+const MAX_OPACITY_BITMAP_PIXELS = 2_000_000
+const MAX_OPACITY_BITMAP_SIDE = 4096
+const MAX_NESTED_STATIC_BITMAP_PIXELS = 500_000
+
+type AxisScale = { x: number; y: number }
+
+function axisScale(transform: string | undefined): AxisScale | null {
+  if (!transform || transform === 'none') return { x: 1, y: 1 }
+  const match = transform.match(/^matrix\(([^)]+)\)$/)
+  if (!match?.[1]) return null
+  const values = match[1].split(',').map((value) => Number(value.trim()))
+  if (values.length !== 6 || values.some((value) => !Number.isFinite(value))) return null
+  const [a = 0, b = 0, c = 0, d = 0] = values
+  if (Math.abs(b) > 0.00001 || Math.abs(c) > 0.00001 || a <= 0 || d <= 0) return null
+  return { x: a, y: d }
+}
+
+function ancestorAxisScale(element: Element): AxisScale | null {
+  let x = 1
+  let y = 1
+  for (let current: Element | null = element; current; current = current.parentElement) {
+    const style = getComputedStyle(current)
+    const zoom = (
+      style.getPropertyValue('zoom') ||
+      (current instanceof HTMLElement ? current.style.getPropertyValue('zoom') : '')
+    )
+      .trim()
+      .toLowerCase()
+    if (
+      (zoom && zoom !== 'normal' && zoom !== '1' && zoom !== '100%') ||
+      (style.rotate && style.rotate !== 'none') ||
+      (style.scale && style.scale !== 'none') ||
+      (style.perspective && style.perspective !== 'none')
+    )
+      return null
+    const scale = axisScale(style.transform)
+    if (!scale) return null
+    x *= scale.x
+    y *= scale.y
+    if (![x, y].every(Number.isFinite) || x <= 0 || y <= 0) return null
+  }
+  return { x, y }
+}
+
+function zeroRadius(value: string): boolean {
+  const components = value.trim().split(/\s+/)
+  return (
+    components.length > 0 &&
+    components.length <= 2 &&
+    components.every((component) => /^[+-]?0(?:\.0+)?(?:px|%)?$/i.test(component))
+  )
+}
+
 /** A rectangular overflow clip on a contained group's real DOM ancestor. */
 function isProvenAncestorClip(owner: Element, clip: SceneClip, frame: SceneFrame): boolean {
   if (clip.radius !== 0 || (clip.roundness ?? 2) !== 2) return false
@@ -75,7 +128,7 @@ function isProvenAncestorClip(owner: Element, clip: SceneClip, frame: SceneFrame
         style.borderRightWidth,
         style.borderBottomWidth,
         style.borderLeftWidth,
-      ]
+      ].map(Number.parseFloat)
       const radii = [
         style.borderTopLeftRadius,
         style.borderTopRightRadius,
@@ -84,20 +137,27 @@ function isProvenAncestorClip(owner: Element, clip: SceneClip, frame: SceneFrame
       ]
       const margin = style.getPropertyValue('overflow-clip-margin').trim()
       if (
-        !borders.every((value) => Number.parseFloat(value) === 0) ||
-        !radii.every((value) => Number.parseFloat(value) === 0) ||
+        !borders.every((value) => Number.isFinite(value) && value >= 0) ||
+        !radii.every(zeroRadius) ||
         (margin && !/^(?:0|0px)$/.test(margin))
       )
         continue
+      const scale = ancestorAxisScale(ancestor)
+      if (!scale) continue
       const rect = ancestor.getBoundingClientRect()
-      const x = rect.left + (clip.space === 'document' ? frame.scrollX : 0)
-      const y = rect.top + (clip.space === 'document' ? frame.scrollY : 0)
+      const [top = 0, right = 0, bottom = 0, left = 0] = borders
+      const x = rect.left + left * scale.x + (clip.space === 'document' ? frame.scrollX : 0)
+      const y = rect.top + top * scale.y + (clip.space === 'document' ? frame.scrollY : 0)
+      const width = rect.width - (left + right) * scale.x
+      const height = rect.height - (top + bottom) * scale.y
       if (
-        [x, y, rect.width, rect.height].every(Number.isFinite) &&
+        [x, y, width, height].every(Number.isFinite) &&
+        width > 0 &&
+        height > 0 &&
         Math.abs(x - clip.rect.x) < 0.001 &&
         Math.abs(y - clip.rect.y) < 0.001 &&
-        Math.abs(rect.width - clip.rect.width) < 0.001 &&
-        Math.abs(rect.height - clip.rect.height) < 0.001
+        Math.abs(width - clip.rect.width) < 0.001 &&
+        Math.abs(height - clip.rect.height) < 0.001
       )
         return true
     }
@@ -128,6 +188,14 @@ export interface OpacityGroupInput {
   preserveFlatOpacities?: boolean
 }
 
+export interface NestedStaticOpacityGroupInput extends Omit<
+  OpacityGroupInput,
+  'preferGpu' | 'preserveFlatOpacities'
+> {
+  /** A visible native focus indicator cannot be represented in the snapshot. */
+  focused: boolean
+}
+
 /**
  * Compose a bounded opacity group in an isolated, transparent bitmap. The
  * compiler must reject nested opacity groups and unsupported paint ordering
@@ -140,6 +208,10 @@ export interface OpacityGroupInput {
  */
 export function createOpacityGroupPainter() {
   let cache = new WeakMap<Element, { key: string; bitmap: HTMLCanvasElement }>()
+  let nestedCache = new WeakMap<
+    Element,
+    { source: HTMLCanvasElement; opacity: number; bitmap: HTMLCanvasElement }
+  >()
   let bitmapIds = new WeakMap<HTMLCanvasElement, number>()
   let nextBitmapId = 1
 
@@ -200,6 +272,8 @@ export function createOpacityGroupPainter() {
     let maxY = -Infinity
     const paints: Paint[] = []
     for (const [index, item] of items.entries()) {
+      if (item.kind === 'sprite' && item.blur)
+        return unsupported('Opacity group contains an uncomposited blurred sprite')
       if (
         item.kind !== 'sprite' &&
         item.kind !== 'solid' &&
@@ -259,14 +333,45 @@ export function createOpacityGroupPainter() {
       maxY = Math.max(maxY, y + height)
       paints.push(item)
     }
-    const scaleX = Math.max(1, Math.round(frame.width * frame.pixelRatio)) / frame.width
-    const scaleY = Math.max(1, Math.round(frame.height * frame.pixelRatio)) / frame.height
-    const left = Math.floor(minX * scaleX) - 1
-    const top = Math.floor(minY * scaleY) - 1
-    const right = Math.ceil(maxX * scaleX) + 1
-    const bottom = Math.ceil(maxY * scaleY) + 1
-    const pixelWidth = right - left
-    const pixelHeight = bottom - top
+    let scaleX = Math.max(1, Math.round(frame.width * frame.pixelRatio)) / frame.width
+    let scaleY = Math.max(1, Math.round(frame.height * frame.pixelRatio)) / frame.height
+    const measureBounds = () => {
+      const left = Math.floor(minX * scaleX) - 1
+      const top = Math.floor(minY * scaleY) - 1
+      const right = Math.ceil(maxX * scaleX) + 1
+      const bottom = Math.ceil(maxY * scaleY) + 1
+      return { left, top, right, bottom, pixelWidth: right - left, pixelHeight: bottom - top }
+    }
+    let bitmapBounds = measureBounds()
+    const oversized = (width: number, height: number) =>
+      width > MAX_OPACITY_BITMAP_SIDE ||
+      height > MAX_OPACITY_BITMAP_SIDE ||
+      width * height > MAX_OPACITY_BITMAP_PIXELS
+    // Full-viewport groups can exceed the bitmap budget by a few edge pixels
+    // even when the scene DPR was chosen to exactly fill its canvas budget.
+    // Rasterize only this static group a little smaller; WebGL scales it back
+    // into the original bounds and keeps the glass scene active.
+    if (
+      !preferGpu &&
+      bitmapBounds.pixelWidth <= MAX_OPACITY_BITMAP_SIDE &&
+      bitmapBounds.pixelHeight <= MAX_OPACITY_BITMAP_SIDE &&
+      bitmapBounds.pixelWidth * bitmapBounds.pixelHeight > MAX_OPACITY_BITMAP_PIXELS
+    ) {
+      const fitScale = Math.min(
+        (MAX_OPACITY_BITMAP_SIDE - 2) / bitmapBounds.pixelWidth,
+        (MAX_OPACITY_BITMAP_SIDE - 2) / bitmapBounds.pixelHeight,
+        Math.sqrt(
+          (MAX_OPACITY_BITMAP_PIXELS - 10_000) /
+            (bitmapBounds.pixelWidth * bitmapBounds.pixelHeight)
+        )
+      )
+      if (Number.isFinite(fitScale) && fitScale > 0 && fitScale < 1) {
+        scaleX *= fitScale
+        scaleY *= fitScale
+        bitmapBounds = measureBounds()
+      }
+    }
+    const { left, top, right, bottom, pixelWidth, pixelHeight } = bitmapBounds
     if (
       ![scaleX, scaleY].every(Number.isFinite) ||
       ![left, top, right, bottom].every(Number.isSafeInteger) ||
@@ -275,16 +380,16 @@ export function createOpacityGroupPainter() {
       pixelHeight <= 0
     )
       return unsupported('Opacity group bitmap exceeds safe size')
-    const bitmapTooLarge =
-      pixelWidth > 4096 || pixelHeight > 4096 || pixelWidth * pixelHeight > 2_000_000
+    const bitmapTooLarge = oversized(pixelWidth, pixelHeight)
     const viewportWidth = Math.max(1, Math.round(frame.width * frame.pixelRatio))
     const viewportHeight = Math.max(1, Math.round(frame.height * frame.pixelRatio))
     const viewportTooLarge =
       !Number.isSafeInteger(viewportWidth) ||
       !Number.isSafeInteger(viewportHeight) ||
-      viewportWidth > 4096 ||
-      viewportHeight > 4096 ||
-      frame.width * frame.height * frame.pixelRatio * frame.pixelRatio > 2_000_000 + 0.01
+      viewportWidth > MAX_OPACITY_BITMAP_SIDE ||
+      viewportHeight > MAX_OPACITY_BITMAP_SIDE ||
+      frame.width * frame.height * frame.pixelRatio * frame.pixelRatio >
+        MAX_OPACITY_BITMAP_PIXELS + 0.01
     if ((!preferGpu && bitmapTooLarge) || (preferGpu && viewportTooLarge))
       return unsupported('Opacity group bitmap exceeds safe size')
     const bounds: SceneRect = {
@@ -458,7 +563,7 @@ export function createOpacityGroupPainter() {
       item.rect.width * scaleX,
       item.rect.height * scaleY,
       ...(item.kind === 'sprite'
-        ? [bitmapId(item.bitmap)]
+        ? [bitmapId(item.bitmap), item.revision ?? null]
         : item.kind === 'solid'
           ? [...item.color]
           : []),
@@ -503,10 +608,89 @@ export function createOpacityGroupPainter() {
     }
   }
 
+  function composeNestedStatic(input: NestedStaticOpacityGroupInput): OpacityGroupResult {
+    if (input.focused) return { status: 'unsupported', reason: 'visible focus' }
+    if (
+      !Number.isFinite(input.inheritedOpacity) ||
+      input.inheritedOpacity <= 0 ||
+      input.inheritedOpacity >= 1 ||
+      !Number.isFinite(input.groupOpacity) ||
+      input.groupOpacity <= 0 ||
+      input.groupOpacity >= 1 ||
+      input.items.some((item) => item.kind !== 'sprite' && item.kind !== 'solid')
+    )
+      return { status: 'unsupported', reason: 'Nested opacity requires static bounded paint' }
+
+    if (input.items.length) {
+      let left = Infinity
+      let top = Infinity
+      let right = -Infinity
+      let bottom = -Infinity
+      for (const item of input.items) {
+        left = Math.min(left, item.rect.x)
+        top = Math.min(top, item.rect.y)
+        right = Math.max(right, item.rect.x + item.rect.width)
+        bottom = Math.max(bottom, item.rect.y + item.rect.height)
+      }
+      const scaleX =
+        Math.max(1, Math.round(input.frame.width * input.frame.pixelRatio)) / input.frame.width
+      const scaleY =
+        Math.max(1, Math.round(input.frame.height * input.frame.pixelRatio)) / input.frame.height
+      const width = Math.ceil((right - left) * scaleX) + 2
+      const height = Math.ceil((bottom - top) * scaleY) + 2
+      if (
+        ![width, height].every(Number.isFinite) ||
+        width <= 0 ||
+        height <= 0 ||
+        width * height > MAX_NESTED_STATIC_BITMAP_PIXELS
+      )
+        return { status: 'unsupported', reason: 'Nested opacity bitmap exceeds safe size' }
+    }
+
+    const composed = compose({ ...input, preferGpu: false, preserveFlatOpacities: false })
+    if (composed.status !== 'ready') return composed
+    if (composed.item.kind !== 'sprite')
+      return { status: 'unsupported', reason: 'Nested opacity requires an isolated static bitmap' }
+
+    const source = composed.item.bitmap
+    if (
+      source.width <= 0 ||
+      source.height <= 0 ||
+      source.width > MAX_OPACITY_BITMAP_SIDE ||
+      source.height > MAX_OPACITY_BITMAP_SIDE ||
+      source.width * source.height > MAX_NESTED_STATIC_BITMAP_PIXELS
+    )
+      return { status: 'unsupported', reason: 'Nested opacity bitmap exceeds safe size' }
+    const cached = nestedCache.get(input.owner)
+    let bitmap =
+      cached?.source === source && cached.opacity === input.groupOpacity ? cached.bitmap : undefined
+    if (!bitmap) {
+      try {
+        bitmap = document.createElement('canvas')
+        bitmap.width = source.width
+        bitmap.height = source.height
+        const context = bitmap.getContext('2d')
+        if (!context)
+          return { status: 'unsupported', reason: 'Nested opacity canvas is unavailable' }
+        context.globalAlpha = input.groupOpacity
+        context.drawImage(source, 0, 0)
+        nestedCache.set(input.owner, { source, opacity: input.groupOpacity, bitmap })
+      } catch {
+        return { status: 'unsupported', reason: 'Nested opacity paint could not be composed' }
+      }
+    }
+    return {
+      status: 'ready',
+      item: { ...composed.item, bitmap, opacity: input.inheritedOpacity },
+    }
+  }
+
   return {
     compose,
+    composeNestedStatic,
     dispose() {
       cache = new WeakMap()
+      nestedCache = new WeakMap()
       bitmapIds = new WeakMap()
     },
   }

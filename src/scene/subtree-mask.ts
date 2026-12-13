@@ -95,42 +95,79 @@ function parseGradient(image: string, width: number, height: number): MaskGradie
   if (!match?.[1]) return null
   const parts = splitCss(match[1])
   const first = parts[0] ?? ''
-  const direction = first === 'to bottom' || first === 'to right' ? parts.shift() : 'to bottom'
+  const explicitDirection = ['to bottom', 'to right', '180deg', '90deg'].includes(first)
+    ? parts.shift()
+    : undefined
+  const direction =
+    explicitDirection === '90deg'
+      ? 'to right'
+      : explicitDirection === '180deg'
+        ? 'to bottom'
+        : (explicitDirection ?? 'to bottom')
   if (direction !== 'to bottom' && direction !== 'to right') return null
   const extent = direction === 'to bottom' ? height : width
   if (parts.length < 2) return null
-  const stops: MaskGradient['stops'] = []
+  const pending: Array<{ offset: number | null; alpha: number }> = []
   const token =
-    /^(black|transparent|rgb\(\s*0\s*,\s*0\s*,\s*0\s*\)|rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*[01](?:\.0+)?\s*\))\s+(0|(?:\d+(?:\.\d+)?)(?:px|%)|calc\(100%\s*-\s*(?:\d+(?:\.\d+)?)px\))$/
+    /^(black|transparent|rgb\(\s*0\s*,\s*0\s*,\s*0\s*\)|rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*(?:0(?:\.\d+)?|1(?:\.0+)?)\s*\))(?:\s+(0|(?:\d+(?:\.\d+)?)(?:px|%)|calc\(100%\s*-\s*(?:\d+(?:\.\d+)?)px\)))?$/
+  let previous = 0
   for (const part of parts) {
     const stop = token.exec(part)
-    if (!stop?.[1] || !stop[2]) return null
-    const offset = stop[2].startsWith('calc(')
-      ? 1 - Number.parseFloat(stop[2].slice(stop[2].indexOf('-') + 1)) / extent
-      : stop[2].endsWith('%')
-        ? Number.parseFloat(stop[2]) / 100
-        : Number.parseFloat(stop[2]) / extent
-    if (
-      !Number.isFinite(offset) ||
-      offset < 0 ||
-      offset > 1 ||
-      offset < (stops[stops.length - 1]?.offset ?? 0)
-    )
-      return null
-    const alpha =
-      stop[1] === 'transparent' || /^rgba\(.*?,\s*0(?:\.0+)?\s*\)$/.test(stop[1]) ? 0 : 1
-    stops.push({ offset, alpha })
+    if (!stop?.[1]) return null
+    const position = stop[2]
+    const offset = position
+      ? position.startsWith('calc(')
+        ? 1 - Number.parseFloat(position.slice(position.indexOf('-') + 1)) / extent
+        : position.endsWith('%')
+          ? Number.parseFloat(position) / 100
+          : Number.parseFloat(position) / extent
+      : null
+    if (offset !== null) {
+      if (!Number.isFinite(offset) || offset < 0 || offset > 1 || offset < previous) return null
+      previous = offset
+    }
+    const alphaMatch = /^rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*([^\s)]+)\s*\)$/.exec(stop[1])
+    const alpha = stop[1] === 'transparent' ? 0 : alphaMatch?.[1] ? Number(alphaMatch[1]) : 1
+    pending.push({ offset, alpha })
+  }
+  const firstStop = pending[0]
+  const lastStop = pending[pending.length - 1]
+  if (!firstStop || !lastStop) return null
+  firstStop.offset ??= 0
+  lastStop.offset ??= 1
+  for (let start = 0; start < pending.length - 1; ) {
+    const left = pending[start]?.offset
+    if (left === null || left === undefined) return null
+    let end = start + 1
+    while (end < pending.length && pending[end]?.offset === null) end += 1
+    const right = pending[end]?.offset
+    if (right === null || right === undefined || right < left) return null
+    for (let index = start + 1; index < end; index += 1) {
+      const stop = pending[index]
+      if (!stop) return null
+      stop.offset = left + ((right - left) * (index - start)) / (end - start)
+    }
+    start = end
+  }
+  const stops: MaskGradient['stops'] = []
+  for (const stop of pending) {
+    if (stop.offset === null) return null
+    stops.push({ offset: stop.offset, alpha: stop.alpha })
   }
   return { direction, stops }
 }
 
-/** Alpha-only linear gradients that can be applied after group compositing. */
-export function paintSubtreeMask(
+function resolveSubtreeMask(
   style: CSSStyleDeclaration,
   width: number,
   height: number,
   ratio: number
-): HTMLCanvasElement | null {
+): {
+  first: MaskGradient
+  second?: MaskGradient
+  canvasWidth: number
+  canvasHeight: number
+} | null {
   if (![width, height, ratio].every(Number.isFinite) || width <= 0 || height <= 0 || ratio <= 0)
     return null
   const images = maskImages(style)
@@ -162,6 +199,29 @@ export function paintSubtreeMask(
     (second && canvasWidth * canvasHeight > MAX_COMBINED_MASK_PIXELS)
   )
     return null
+  return { first, ...(second ? { second } : {}), canvasWidth, canvasHeight }
+}
+
+/** Test whether a mask can be painted without allocating a canvas. */
+export function canPaintSubtreeMask(
+  style: CSSStyleDeclaration,
+  width: number,
+  height: number,
+  ratio: number
+): boolean {
+  return resolveSubtreeMask(style, width, height, ratio) !== null
+}
+
+/** Alpha-only linear gradients that can be applied after group compositing. */
+export function paintSubtreeMask(
+  style: CSSStyleDeclaration,
+  width: number,
+  height: number,
+  ratio: number
+): HTMLCanvasElement | null {
+  const resolved = resolveSubtreeMask(style, width, height, ratio)
+  if (!resolved) return null
+  const { first, second, canvasWidth, canvasHeight } = resolved
   const canvas = document.createElement('canvas')
   canvas.width = canvasWidth
   canvas.height = canvasHeight

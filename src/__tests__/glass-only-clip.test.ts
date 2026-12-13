@@ -65,4 +65,63 @@ describe('glass-only presentation clip', () => {
       getGlassOnlyClip([{ ...pane(20, 700, 360, 70, 35), shadowFactor: 15 }], viewport, host)
     ).toEqual({ status: 'fallback', reason: 'Glass-only presentation requires shadowFactor={0}.' })
   })
+
+  it('optionally clips partially visible panes on each viewport edge without changing the curve', () => {
+    const largerHost = { x: -200, y: -200, width: 800, height: 1200 }
+    const cases = [
+      { value: pane(20, -20, 100, 70, 35), expected: 'inset(-20px 280px 750px 20px round 35px)' },
+      { value: pane(20, 770, 100, 70, 35), expected: 'inset(770px 280px -40px 20px round 35px)' },
+      { value: pane(-20, 100, 100, 70, 35), expected: 'inset(100px 320px 630px -20px round 35px)' },
+      { value: pane(380, 100, 100, 70, 35), expected: 'inset(100px -80px 630px 380px round 35px)' },
+    ]
+    for (const { value, expected } of cases) {
+      expect(getGlassOnlyClip([value], viewport, largerHost).status).toBe('fallback')
+      expect(getGlassOnlyClip([value], viewport, largerHost, true)).toEqual({
+        status: 'ready',
+        clipPath: expected,
+      })
+    }
+  })
+
+  it('keeps host containment, nonempty viewport intersection, and material checks when clipping is enabled', () => {
+    const largerHost = { x: -200, y: -200, width: 800, height: 1200 }
+    expect(getGlassOnlyClip([], viewport, largerHost, true).status).toBe('fallback')
+    expect(getGlassOnlyClip([pane(20, -70, 100, 70, 35)], viewport, largerHost, true).status).toBe(
+      'fallback'
+    )
+    expect(
+      getGlassOnlyClip([pane(-201, 100, 100, 70, 35)], viewport, largerHost, true).status
+    ).toBe('fallback')
+    expect(
+      getGlassOnlyClip(
+        [{ ...pane(20, -20, 100, 70, 35), roundness: 3 }],
+        viewport,
+        largerHost,
+        true
+      ).status
+    ).toBe('fallback')
+    expect(
+      getGlassOnlyClip(
+        [{ ...pane(20, -20, 100, 70, 35), shadowFactor: 1 }],
+        viewport,
+        largerHost,
+        true
+      ).status
+    ).toBe('fallback')
+    expect(getGlassOnlyClip([pane(NaN, 100, 100, 70, 35)], viewport, largerHost, true).status).toBe(
+      'fallback'
+    )
+  })
+
+  it('supports multiple partially visible panes with the original union paths', () => {
+    const largerHost = { x: -200, y: -200, width: 800, height: 1200 }
+    const result = getGlassOnlyClip(
+      [pane(-20, 100, 70, 70, 35), pane(360, 600, 70, 70, 35)],
+      viewport,
+      largerHost,
+      true
+    )
+    expect(result.status).toBe('ready')
+    if (result.status === 'ready') expect(result.clipPath.match(/M /g)).toHaveLength(2)
+  })
 })

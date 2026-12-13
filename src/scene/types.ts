@@ -47,7 +47,19 @@ interface SceneBase {
 }
 
 export type SceneOpacityPaint =
-  | (SceneBase & { kind: 'sprite'; bitmap: HTMLCanvasElement })
+  | (SceneBase & {
+      kind: 'sprite'
+      bitmap: HTMLCanvasElement
+      /** Increment whenever a detached canvas's pixels change in place. */
+      revision?: number
+      /** Source geometry before a Gaussian blur. The item rect includes the blur halo. */
+      blur?: {
+        kind: 'gaussian'
+        sigma: number
+        sourceRect: SceneRect
+        rasterScale: number
+      }
+    })
   | (SceneBase & {
       kind: 'media'
       source: HTMLVideoElement | HTMLCanvasElement
@@ -79,7 +91,30 @@ export type SceneBackdrop = SceneBase & {
   filterBrightness?: number
 }
 export type SceneOpacityGroupPaint = SceneOpacityPaint | SceneGlass | SceneBackdrop
+export type SceneFilteredPaint =
+  | Extract<SceneOpacityPaint, { kind: 'sprite' | 'solid' }>
+  | SceneBackdrop
+  | SceneFilteredGroup
+  | SceneClipGroup
+export type SceneFilteredGroup = SceneBase & {
+  kind: 'filtered-group'
+  /** Source bounds before this filter, in the group's coordinate space. */
+  sourceRect: SceneRect
+  sigma: number
+  rasterScale: number
+  /** Fully captured, ordered paints; media and glass are not supported here. */
+  items: readonly SceneFilteredPaint[]
+}
+/** A proven overflow clip which does not establish a new backdrop root. */
+export type SceneClipGroup = SceneBase & {
+  kind: 'clip-group'
+  sourceRect: SceneRect
+  rasterScale: number
+  items: readonly SceneFilteredPaint[]
+}
 export type SceneItem =
+  | SceneFilteredGroup
+  | SceneClipGroup
   | SceneOpacityPaint
   | (SceneBase & {
       kind: 'opacity-group'
@@ -122,6 +157,13 @@ export interface SceneTarget {
 export interface SamplingWatch {
   element: Element
   relation: 'inside' | 'outside' | 'invalid'
+  /** Extra paint around the element's border box, in viewport CSS pixels. */
+  outsets?: {
+    readonly top: number
+    readonly right: number
+    readonly bottom: number
+    readonly left: number
+  }
 }
 export interface CompiledScene {
   scene: GlassScene

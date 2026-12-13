@@ -219,6 +219,30 @@ describe('opacity group compositor', () => {
     expect(context.fillRect).not.toHaveBeenCalled()
   })
 
+  it('downsamples an oversized static opacity group to stay within the bitmap budget', () => {
+    const { painter, input, sprite } = setup()
+    const frame = {
+      width: 1200,
+      height: 707,
+      pixelRatio: Math.sqrt(2_000_000 / (1200 * 707)),
+      scrollX: 0,
+      scrollY: 0,
+    }
+    const result = painter.compose({
+      ...input,
+      frame,
+      items: [{ ...sprite, rect: { x: 0, y: 0, width: frame.width, height: frame.height } }],
+    })
+
+    if (result.status !== 'ready' || result.item.kind !== 'sprite')
+      throw new Error('Expected static opacity group to be rasterized')
+    expect(result.item.bitmap.width * result.item.bitmap.height).toBeLessThanOrEqual(2_000_000)
+    expect(result.item.rect.width).toBeGreaterThan(1200)
+    expect(result.item.rect.width).toBeLessThan(1205)
+    expect(result.item.rect.height).toBeGreaterThan(707)
+    expect(result.item.rect.height).toBeLessThan(712)
+  })
+
   it('preserves viewport allocation and nested opacity safety for GPU groups', () => {
     const { painter, input, sprite } = setup()
     const large = { ...sprite, rect: { x: 0, y: 0, width: 700, height: 5000 } }
@@ -314,6 +338,27 @@ describe('opacity group compositor', () => {
       expect(second.item.opacity).toBeCloseTo(0.1)
     }
     expect(context.drawImage).toHaveBeenCalledTimes(1)
+  })
+
+  it('invalidates an opacity group when a reused sprite advances its revision', () => {
+    const { painter, input } = setup()
+    const items = (revision: number) =>
+      input.items.map((item) => (item.kind === 'sprite' ? { ...item, revision } : item))
+    const first = painter.compose({ ...input, items: items(1) })
+    const same = painter.compose({ ...input, items: items(1) })
+    const changed = painter.compose({ ...input, items: items(2) })
+    if (
+      first.status !== 'ready' ||
+      same.status !== 'ready' ||
+      changed.status !== 'ready' ||
+      first.item.kind !== 'sprite' ||
+      same.item.kind !== 'sprite' ||
+      changed.item.kind !== 'sprite'
+    )
+      throw new Error('Expected sprites')
+    expect(same.item.bitmap).toBe(first.item.bitmap)
+    expect(changed.item.bitmap).not.toBe(first.item.bitmap)
+    painter.dispose()
   })
 
   it('rerasterizes when pixels or relative geometry change', () => {
@@ -597,7 +642,23 @@ describe('opacity group compositor', () => {
     owner.style.position = 'relative'
     parent.appendChild(owner)
     document.body.appendChild(parent)
-    vi.spyOn(parent, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 40, 40))
+    const nativeGetComputedStyle = globalThis.getComputedStyle.bind(globalThis)
+    let computedZoom = 'normal'
+    vi.spyOn(globalThis, 'getComputedStyle').mockImplementation((element, pseudoElement) => {
+      const style = nativeGetComputedStyle(element, pseudoElement)
+      if (element !== parent) return style
+      return new Proxy(style, {
+        get(target, property) {
+          if (property === 'getPropertyValue')
+            return (name: string) =>
+              name === 'zoom' ? computedZoom : target.getPropertyValue(name)
+          return Reflect.get(target, property, target)
+        },
+      })
+    })
+    const parentRect = vi
+      .spyOn(parent, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(0, 0, 40, 40))
     const outer: SceneClip = {
       space: 'document',
       rect: { x: 0, y: 0, width: 40, height: 40 },
@@ -683,7 +744,106 @@ describe('opacity group compositor', () => {
     })
     owner.style.position = 'static'
     parent.style.borderTopWidth = '1px'
+    const borderedOuter: SceneClip = {
+      ...outer,
+      rect: { x: 0, y: 1, width: 40, height: 39 },
+    }
+    const borderedItems: SceneItem[] = [
+      { ...sprite, clips: [borderedOuter] },
+      { ...solid, clips: [borderedOuter] },
+      { ...solid, clips: [inner] },
+    ]
+    const bordered = painter.compose({ ...input, items: borderedItems })
+    expect(bordered.status).toBe('ready')
+    if (bordered.status === 'ready' && bordered.item.kind === 'opacity-group')
+      expect(bordered.item.clips).toEqual([borderedOuter])
+    else throw new Error('Expected border-adjusted ancestor clip')
     expect(painter.compose({ ...input, items })).toMatchObject({
+      status: 'unsupported',
+      reason: 'Opacity group has an ambiguous nested clip',
+    })
+    owner.style.position = 'relative'
+    owner.style.transform = 'none'
+    owner.appendChild(fixed)
+    expect(painter.compose({ ...input, items: borderedItems })).toMatchObject({
+      status: 'unsupported',
+      reason: 'Opacity group has an ambiguous nested clip',
+    })
+    fixed.remove()
+    owner.style.position = 'static'
+    owner.style.transform = 'matrix(1, 0, 0, 1, 0, 0)'
+    parent.style.transform = 'matrix(2, 0, 0, 2, 0, 0)'
+    parentRect.mockReturnValue(new DOMRect(0, 0, 80, 80))
+    const scaledOuter: SceneClip = {
+      ...outer,
+      rect: { x: 0, y: 2, width: 80, height: 78 },
+    }
+    const scaledItems: SceneItem[] = [
+      { ...sprite, clips: [scaledOuter] },
+      { ...solid, clips: [scaledOuter] },
+      { ...solid, clips: [inner] },
+    ]
+    expect(painter.compose({ ...input, items: scaledItems }).status).toBe('ready')
+    parent.style.transform = 'matrix(2, 0, 0, 3, 0, 0)'
+    parentRect.mockReturnValue(new DOMRect(0, 0, 80, 120))
+    const nonuniformOuter: SceneClip = {
+      ...outer,
+      rect: { x: 0, y: 3, width: 80, height: 117 },
+    }
+    const nonuniformItems: SceneItem[] = [
+      { ...sprite, clips: [nonuniformOuter] },
+      { ...solid, clips: [nonuniformOuter] },
+      { ...solid, clips: [inner] },
+    ]
+    expect(painter.compose({ ...input, items: nonuniformItems }).status).toBe('ready')
+    const unscaledInset: SceneClip = {
+      ...outer,
+      rect: { x: 0, y: 1, width: 80, height: 119 },
+    }
+    expect(
+      painter.compose({
+        ...input,
+        items: [
+          { ...sprite, clips: [unscaledInset] },
+          { ...solid, clips: [unscaledInset] },
+          { ...solid, clips: [inner] },
+        ],
+      })
+    ).toMatchObject({
+      status: 'unsupported',
+      reason: 'Opacity group has an ambiguous nested clip',
+    })
+    parent.style.transform = 'matrix(0, 1, -1, 0, 0, 0)'
+    parentRect.mockReturnValue(new DOMRect(0, 0, 40, 40))
+    expect(painter.compose({ ...input, items: borderedItems })).toMatchObject({
+      status: 'unsupported',
+      reason: 'Opacity group has an ambiguous nested clip',
+    })
+    parent.style.transform = 'none'
+    computedZoom = '2'
+    parentRect.mockReturnValue(new DOMRect(0, 0, 80, 80))
+    const zoomedOuter: SceneClip = {
+      ...outer,
+      rect: { x: 0, y: 1, width: 80, height: 79 },
+    }
+    expect(
+      painter.compose({
+        ...input,
+        items: [
+          { ...sprite, clips: [zoomedOuter] },
+          { ...solid, clips: [zoomedOuter] },
+          { ...solid, clips: [inner] },
+        ],
+      })
+    ).toMatchObject({
+      status: 'unsupported',
+      reason: 'Opacity group has an ambiguous nested clip',
+    })
+    computedZoom = '100%'
+    parentRect.mockReturnValue(new DOMRect(0, 0, 40, 40))
+    expect(painter.compose({ ...input, items: borderedItems }).status).toBe('ready')
+    parent.style.borderTopLeftRadius = '0px 20px'
+    expect(painter.compose({ ...input, items: borderedItems })).toMatchObject({
       status: 'unsupported',
       reason: 'Opacity group has an ambiguous nested clip',
     })

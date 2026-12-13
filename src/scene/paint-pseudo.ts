@@ -555,7 +555,8 @@ export function paintPseudoBox(
               property === 'borderBottomLeftRadius'
             )
               return '0px'
-            return Reflect.get(target, property, target)
+            const value = Reflect.get(target, property, target)
+            return typeof value === 'function' ? value.bind(target) : value
           },
         })
       : measured.style

@@ -3,7 +3,7 @@ title: 'API Reference'
 project: 'react-liquid-glass-component'
 type: 'reference'
 status: '✅ Active'
-last_updated: '2026-11-08'
+last_updated: '2026-11-09'
 ai_context: 'Complete API reference for LiquidGlass, LiquidGlassScene, Studio material props, and ScrollEdge.'
 related:
   - 'architecture'
@@ -166,6 +166,7 @@ and canvas content from its children. Consumers do not create a canvas or add ma
 | `maxPixelRatio`               | `number`          |                     `2` | Maximum canvas backing pixel ratio. |
 | `maxCanvasPixels`             | `number`          |               `2000000` | Pixel budget; finite values of at least 1 are capped at 4096². |
 | `presentation`                | `'scene' \| 'glass-only'` |              `'scene'` | Canvas coverage; `glass-only` retains native content outside the pane. |
+| `allowViewportClip`            | `boolean`          |                 `false` | Allow partly viewport-clipped panes in glass-only mode; edge samples are approximate. |
 | `onStatusChange`              | `(state) => void` |                       — | Receives `ready`, `pending`, or `fallback` with reasons. |
 | `canvasContainer`             | `HTMLElement \| null` | — | In `glass-only`, mounts the canvas inside a fixed container that contains every managed pane. |
 | `foreground`                  | `'canvas' \| 'native' \| 'layered'` | `'canvas'` | `'native'` retains marked controls in glass-only mode; experimental `'layered'` supports native pane content in a regular scene. |
@@ -198,12 +199,28 @@ outside the glass sampling regions. Focused `text`, `search`, `email`, `url`, an
 textareas remain native and do not force a scene fallback when their bounds, focus effects, and
 ancestors are proven outside every expanded sampling region. If the control or focus effect
 intersects a glass region, or the proof is incomplete, the scene keeps native fallback so the
-browser owns caret, selection, and IME rendering. Password and number inputs remain fallback paths.
+browser owns caret, selection, and IME rendering. Unmarked password inputs and number inputs remain
+fallback paths.
+In a glass-only scene, mark a sensitive native input or textarea directly when it must never be
+captured:
+
+```tsx
+<input data-liquid-glass-ignore="" style={{ contain: 'paint' }} type="password" />
+```
+
+The marker must exist on the initial render and requires paint containment. The compiler never reads
+the control value, placeholder, text, or pseudo-element content. It admits the control only when its
+complete paint and focus bounds are proven outside every expanded glass sampling region; otherwise
+the scene falls back to native HTML. Password fields that switch to `type="text"` remain protected.
+Keyboard, autofill, password-manager, selection, and IME UI stay native and are not refracted. Any
+protected marker disables scroll-capture certification conservatively because selectors such as
+`:has()` can style other content from control state.
+
 A single `brightness()` filter
 is supported when its value darkens from `0` through `1`; `blur(0px)` is treated as an identity
 while preserving containing-block semantics. Pure 2D translations are supported on eligible
-positioned elements and pseudo-elements, while rotation, individual scaling and 3D transforms remain
-unsupported.
+positioned elements and pseudo-elements. General rotation, individual scaling, 3D transforms, and
+nested text trees remain unsupported unless they match one of the dedicated proven paths below.
 
 The scene can also defer a bounded unsupported subtree while it is outside every glass sampling
 region. This keeps the native page visible and avoids compiling pixels that cannot affect the pane.
@@ -219,10 +236,84 @@ The following narrow effects have dedicated raster paths when their structure is
 - An isolated image using exactly `brightness(0) invert(1)`.
 - An isolated element with one image child and `filter: blur(...)`, a translation-only geometry,
   and a bounded overflow/radius clip. The image must pass the normal same-origin or CORS checks.
+- A small SVG that contains only directly painted `path` and `circle` leaves with supported solid
+  sRGB fill/stroke values. The SVG must be protected-safe (it or an ancestor has `aria-hidden="true"`,
+  with no ignore/foreground/contenteditable markers), use a supported view box, and avoid masks, markers,
+  external resources, filters, text, or unsupported animation. Animated dash and stroke values can
+  update the cached bitmap in place; unchanged frames reuse the previous bitmap.
+- A leaf image with a strict unit-scale quarter-turn (`transform: rotate(90deg)` or
+  `rotate(-90deg)`), `object-fit: fill`, and no border, padding, filter, mask, pseudo paint, or
+  ancestors transformed beyond pure translation. This is the dedicated quarter-turn path. A
+  separate affine image-wrapper path can support other proven 2D rotations or positive uniform
+  scales when the wrapper, image bounds, overflow, and paint effects are all safe; `cover`/`contain`
+  and unproven geometry remain native fallback paths.
+- A uniformly rounded solid badge containing one `aria-hidden` Lucide SVG. The icon may use a
+  proven 2D rotation or positive uniform scale, including a positive uniform scale on an ancestor.
+  Protected SVG descendants, masks, shadows, non-uniform or 3D transforms, and uncertain SVG
+  geometry remain native fallback.
+- A leaf image with one opaque, solid, uniformly rounded outline. The supported form uses a pixel
+  outline width, a negative offset equal to half that width, equal corner radii, and no transform,
+  filter, mask, shadow, padding, or interactive state on the image. A supported border is painted
+  separately before the image and outline. The outline is emitted as a cached alpha sprite and its
+  extra paint area is included in the sampling boundary, so the scene can notice when the outline
+  halo enters or leaves a glass region. Other outline colors/styles, non-uniform radii, and
+  unsupported geometry remain native fallback.
+- A single-line text node with an explicit solid underline. The implementation requires integer-pixel
+  `text-underline-offset`, integer-pixel `text-decoration-thickness`, `text-decoration-style: solid`,
+  `text-decoration-skip-ink: none`, `text-underline-position: auto`, and an opaque underline color
+  equal to the text color. Wrapped or multi-line underlines remain native fallback because browser
+  line breaking and skip-ink metrics differ across engines.
 
 These paths use bounded canvases and caches. Complex text trees, multiple effects, unsupported
-filter chains, arbitrary font overhang, scaled or rotated geometry, tainted images, and failed
-asset loads remain native HTML and report their reason through `onStatusChange`.
+filter chains, arbitrary font overhang, unproven scaled or rotated geometry, tainted images, and
+failed asset loads remain native HTML and report their reason through `onStatusChange`. Proven affine
+image wrappers and Lucide badges are the narrow exceptions described above.
+
+#### Grouped GPU blur
+
+When a filtered element contains a paintable subtree, the compiler can isolate the subtree, preserve
+its paint order, and send it through a bounded GPU blur target. Nested groups are limited to three
+levels. Each group includes its blur halo in the source bounds and restores ancestor clips after the
+filter. Supported group children are static sprites, solid paints, nested filtered groups, and
+proven backdrop layers. Group opacity is applied once after the source is composited. The renderer
+reuses same-sized targets and counts nested framebuffers, blur targets, backdrop scratch targets,
+the active source bitmap, and kernel storage against a shared 2-million-pixel budget. When a group
+exceeds its capacity, eligible groups retry at a lower raster scale while retaining their CSS blur
+radius. This can soften fine detail; groups that cannot fit safely still fall back.
+
+Backdrop layers inside a filtered group sample the group's own framebuffer after earlier siblings have
+been painted. They never sample the outer scene by accident. A proven rounded overflow clip keeps
+the parent prefix and clipped child prefix in the backdrop source, then applies the clip once after
+the foreground is composited. This preserves the curved edge when a backdrop is inside the clip.
+Flat grouped paints can use a proven inner overflow clip before blur. A recursive nested group can
+also isolate a cutting inner overflow clip as an ordered zero-blur subgroup when the clip owner and
+paint order are proven, the subgroup contains no backdrop layer, and the depth and pixel budgets
+remain available. A group with media,
+a glass pane, unsupported nested opacity, a protected or active native control, an ambiguous stacking
+order, or an allocation beyond the budget remains native fallback. This preserves the authored DOM
+when the GPU path cannot reproduce the browser's ordering.
+
+The grouped path is verified with Chromium pixel fixtures. The installed headless WebKit builds in
+the development environment do not render the native `backdrop-filter` fixture reliably, so they are
+not an oracle for iPhone backdrop parity. Validate backdrop-heavy designs in Safari on the target
+iPhone before treating them as production-equivalent. No physical iPhone verification is implied by
+the library test suite.
+
+#### Privacy-safe native controls
+
+A disabled `input`, `textarea`, `select`, or `button` is eligible for pruning from a grouped snapshot
+when its own computed opacity is zero and it is not focused, hovered with a title, protected,
+custom-element-backed, or nested with another native control. The actual opacity-zero control stays
+in the DOM and accessibility tree. A `display: none` control follows normal browser semantics and
+is not accessible while hidden. The proof does not read `value`, `placeholder`, option state, text
+content, or pseudo-element content. If the control becomes visible, enabled, focused, or otherwise
+uncertain, the group returns to native fallback.
+
+The renderer has an internal `data-liquid-glass-nonpainting-anchor` marker for an empty, invisible,
+noninteractive `<i aria-hidden="true">` used only to track position. The renderer ignores eligible
+2D translation and positive-scale animations only when it can prove the element and its effects
+cannot paint. Otherwise it processes the animation normally. The marker neither positions nor
+schedules a glass pane and must not be used to exclude visible content from capture.
 
 Managed panes use native backdrop blur during fallback. The fallback approximates Studio `tint`
 and `blurRadius` when the browser supports them; it does not refract the background.
@@ -232,8 +323,8 @@ mask with pixel, percentage or `calc(100% - …px)` stops. They can also use exa
 alpha-only linear gradients, intersected with `mask-composite: intersect` and
 `-webkit-mask-composite: source-in`. Chromium may serialize the prefixed value as `intersect`; the
 standard and prefixed lists must still match. The combined mask is limited to 4096 pixels per side
-and 2 million pixels total. Unsupported nested opacity, live media, additional mask layers or clipping
-within the subtree still reports fallback.
+and 2 million pixels total. Unsupported nested opacity, live media, additional mask layers, or
+unproven clipping within the subtree still reports fallback.
 
 Some solid, pixel-aligned boxes with a single rounded bottom border use a verified, self-contained
 SVG image for their background and border. If data images or SVG `foreignObject` are unavailable,
@@ -245,7 +336,9 @@ element has safe geometry and no unsupported backdrop-root ancestor. Backdrop bl
 by `saturate(...)` and then `brightness(...)`, each between `0` and `4`. Supported sprite and video
 groups are composited before group opacity is applied. A 2D canvas inside such a group must declare
 `data-liquid-glass-canvas="2d"`; do not use this attribute on a WebGL canvas. A group can also fade
-one shadowless Studio pane or one supported backdrop when it is the group's first paint and the scene background is opaque.
+one shadowless Studio pane or one supported backdrop when it is the group's first paint and the scene
+background is opaque. Static opacity groups within the 4096-pixel side limit are rasterized at a
+reduced scale when needed to stay within the 2-million-pixel budget.
 
 For a default sRGB 8-bit 2D canvas, its owner may set `data-liquid-glass-canvas-format="srgb8"`
 after the context is initialized, in addition to `data-liquid-glass-canvas="2d"`. This allows the
@@ -254,12 +347,14 @@ attribute is an assertion about the existing context, not a request to create or
 
 Nested opacity, unmarked canvases, other backdrop layers inside an opacity group, unsupported inset-shadow geometry,
 unsupported mask modes or layers beyond the supported one- or two-gradient forms,
-SVG `url(...)` filters, and complex clipping remain native HTML paths. In glass-only mode, a blur
+SVG `url(...)` filters, and unproven complex clipping remain native HTML paths. In glass-only mode, a blur
 layer crossing the viewport edge mirrors the visible snapshot. Its edge may differ from native blur
 that samples pixels outside the viewport. Text selection is not mirrored into the canvas; cross-origin media needs CORS.
 
 `presentation="glass-only"` shows the canvas only inside the visible managed panes. Each pane
-must fit inside the scene and viewport. This mode requires `shapeRoundness={2}`, `shadowFactor={0}`
+must fit inside the scene and viewport unless `allowViewportClip` is enabled. That opt-in keeps a
+partly visible pane in the scene with approximate, edge-clamped samples. This mode requires
+`shapeRoundness={2}`, `shadowFactor={0}`
 and CSS `clip-path` support; separate panes also require `clip-path: path(...)`. Content outside the panes
 remains native and interactive. Unsupported content or geometry reports `fallback`.
 During a short pending image or SVG load, this mode can retain the last rendered frame and report

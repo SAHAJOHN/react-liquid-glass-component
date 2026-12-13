@@ -73,6 +73,128 @@ describe('glass-only scene presentation', () => {
     vi.useRealTimers()
   })
 
+  it('opts into partial viewport clipping and recovers after the pane returns', () => {
+    vi.stubGlobal('scrollY', 0)
+    for (const [key, value] of Object.entries({
+      scrollHeight: 1200,
+      clientHeight: 800,
+      scrollWidth: 400,
+      clientWidth: 400,
+    }))
+      Object.defineProperty(document.documentElement, key, { configurable: true, value })
+    const onStatusChange = vi.fn()
+    function Fixture() {
+      const [nav, setNav] = useState<HTMLElement | null>(null)
+      return (
+        <LiquidGlassScene
+          presentation="glass-only"
+          allowViewportClip
+          canvasContainer={nav}
+          onStatusChange={onStatusChange}
+        >
+          <nav ref={setNav} style={{ position: 'fixed' }}>
+            <LiquidGlass shapeRadius={100} shapeRoundness={2} shadowFactor={0} />
+          </nav>
+        </LiquidGlassScene>
+      )
+    }
+    const { container } = render(<Fixture />)
+    const host = container.querySelector('[data-liquid-glass-scene]')
+    const pane = container.querySelector('.liquid-glass')
+    const nav = container.querySelector('nav')
+    const canvas = nav?.querySelector('canvas')
+    if (!host || !pane || !nav || !canvas) throw new Error('Missing scene elements')
+    mockRect(host, { x: 0, y: -100, width: 400, height: 1200 })
+    mockRect(nav, { x: 20, y: 20, width: 360, height: 70 })
+    mockRect(pane, { x: 20, y: 20, width: 360, height: 70 })
+    tick()
+    expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
+    expect(host).not.toHaveAttribute('allowViewportClip')
+
+    vi.stubGlobal('scrollY', 10)
+    mockRect(nav, { x: 20, y: -20, width: 360, height: 70 })
+    mockRect(pane, { x: 20, y: -20, width: 360, height: 70 })
+    act(() => window.dispatchEvent(new Event('scroll')))
+    tick()
+    expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
+    expect(canvas.style.opacity).toBe('1')
+    expect(canvas.style.clipPath).toBe('inset(-20px 20px 750px 20px round 35px)')
+
+    vi.stubGlobal('scrollY', 20)
+    mockRect(nav, { x: 20, y: -70, width: 360, height: 70 })
+    mockRect(pane, { x: 20, y: -70, width: 360, height: 70 })
+    act(() => window.dispatchEvent(new Event('scroll')))
+    tick()
+    expect(onStatusChange).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'fallback' }))
+    expect(canvas.style.opacity).toBe('0')
+
+    vi.stubGlobal('scrollY', 10)
+    mockRect(nav, { x: 20, y: -20, width: 360, height: 70 })
+    mockRect(pane, { x: 20, y: -20, width: 360, height: 70 })
+    act(() => window.dispatchEvent(new Event('scroll')))
+    tick()
+    expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
+    expect(canvas.style.opacity).toBe('1')
+  })
+
+  it('keeps the existing fallback while the visual viewport is reduced or offset', () => {
+    vi.stubGlobal('scrollY', 0)
+    const visualViewport = Object.assign(new EventTarget(), {
+      width: 400,
+      height: 600,
+      offsetLeft: 0,
+      offsetTop: 0,
+      scale: 1,
+    })
+    vi.stubGlobal('visualViewport', visualViewport)
+    const onStatusChange = vi.fn()
+    function Fixture() {
+      const [nav, setNav] = useState<HTMLElement | null>(null)
+      return (
+        <LiquidGlassScene
+          presentation="glass-only"
+          allowViewportClip
+          canvasContainer={nav}
+          onStatusChange={onStatusChange}
+        >
+          <nav ref={setNav} style={{ position: 'fixed' }}>
+            <LiquidGlass shapeRadius={100} shapeRoundness={2} shadowFactor={0} />
+          </nav>
+        </LiquidGlassScene>
+      )
+    }
+    const { container } = render(<Fixture />)
+    const host = container.querySelector('[data-liquid-glass-scene]')
+    const pane = container.querySelector('.liquid-glass')
+    const nav = container.querySelector('nav')
+    const canvas = nav?.querySelector('canvas')
+    if (!host || !pane || !nav || !canvas) throw new Error('Missing scene elements')
+    mockRect(host, { x: 0, y: -100, width: 400, height: 1200 })
+    mockRect(nav, { x: 20, y: -20, width: 360, height: 70 })
+    mockRect(pane, { x: 20, y: -20, width: 360, height: 70 })
+    tick()
+    expect(onStatusChange).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'fallback' }))
+    expect(canvas.style.opacity).toBe('0')
+
+    visualViewport.height = 800
+    visualViewport.offsetTop = 10
+    act(() => visualViewport.dispatchEvent(new Event('resize')))
+    tick()
+    expect(onStatusChange).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'fallback' }))
+
+    visualViewport.offsetTop = 0
+    visualViewport.scale = 1.5
+    act(() => visualViewport.dispatchEvent(new Event('resize')))
+    tick()
+    expect(onStatusChange).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'fallback' }))
+
+    visualViewport.scale = 1
+    act(() => visualViewport.dispatchEvent(new Event('resize')))
+    tick()
+    expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
+    expect(canvas.style.opacity).toBe('1')
+  })
+
   it('presents only the enclosing pane and keeps native clicks in their original targets', () => {
     const onNative = vi.fn()
     const onOther = vi.fn()
@@ -340,11 +462,13 @@ describe('glass-only scene presentation', () => {
   })
 
   it.each([
-    { initialScroll: 0, bouncedScroll: -80, initialTop: 700, bouncedTop: 801 },
-    { initialScroll: 400, bouncedScroll: 480, initialTop: 10, bouncedTop: -71 },
+    { initialScroll: 0, bouncedScroll: -80, initialTop: 700, bouncedTop: 801, allow: false },
+    { initialScroll: 400, bouncedScroll: 480, initialTop: 10, bouncedTop: -71, allow: false },
+    { initialScroll: 0, bouncedScroll: -80, initialTop: 700, bouncedTop: 801, allow: true },
+    { initialScroll: 400, bouncedScroll: 480, initialTop: 10, bouncedTop: -71, allow: true },
   ])(
     'rejects anchored pane movement beyond the measured elastic excursion',
-    ({ initialScroll, bouncedScroll, initialTop, bouncedTop }) => {
+    ({ initialScroll, bouncedScroll, initialTop, bouncedTop, allow }) => {
       vi.spyOn(continuityModule, 'externalSiblingsAvoidRegion').mockReturnValue(true)
       document.body.style.backgroundColor = 'rgb(255, 255, 255)'
       for (const [key, value] of Object.entries({
@@ -361,6 +485,7 @@ describe('glass-only scene presentation', () => {
         return (
           <LiquidGlassScene
             presentation="glass-only"
+            allowViewportClip={allow}
             canvasContainer={nav}
             onStatusChange={onStatusChange}
           >

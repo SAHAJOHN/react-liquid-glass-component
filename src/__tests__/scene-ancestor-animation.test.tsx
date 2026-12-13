@@ -166,6 +166,28 @@ describe('scene ancestor motion', () => {
     other.remove()
   })
 
+  it('recompiles when effective aria-hidden changes on an ancestor outside the host', async () => {
+    const { outer } = fixture()
+    tick()
+    const initial = compile.mock.calls.length
+    await act(async () => {
+      outer.setAttribute('aria-hidden', 'true')
+      await Promise.resolve()
+    })
+    expect(callbacks.size).toBeGreaterThan(0)
+    tick()
+    expect(compile.mock.calls.length).toBeGreaterThan(initial)
+
+    const hidden = compile.mock.calls.length
+    await act(async () => {
+      outer.setAttribute('aria-hidden', 'false')
+      await Promise.resolve()
+    })
+    expect(callbacks.size).toBeGreaterThan(0)
+    tick()
+    expect(compile.mock.calls.length).toBeGreaterThan(hidden)
+  })
+
   it('tracks and stops ancestor transitions when getAnimations is unavailable', () => {
     const { outer, status } = fixture()
     Reflect.deleteProperty(Element.prototype, 'getAnimations')
