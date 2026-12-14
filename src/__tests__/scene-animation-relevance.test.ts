@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { hasRelevantAnimations } from '../scene/animation-relevance'
+import { createAnimationMeasurements, hasRelevantAnimations } from '../scene/animation-relevance'
 import type { SceneRect } from '../scene/types'
 
 const originalGetAnimations = Object.getOwnPropertyDescriptor(Element.prototype, 'getAnimations')
@@ -347,5 +347,45 @@ describe('off-region animation relevance', () => {
     expect(check(both)).toBe(false)
     expect(normalReads()).toBe(2)
     expect(rect).toHaveBeenCalledTimes(2)
+  })
+
+  it('shares explicit measurements, rechecks keyframes, and does not carry bounds to a new evaluation', () => {
+    const { source, target, rect, read } = fixture()
+    const animations = [animation(target, marquee)]
+    const measurements = createAnimationMeasurements(source)
+    const input = { source, animations, regions, panes: [], measurements }
+
+    expect(hasRelevantAnimations(input)).toBe(false)
+    const reads = read.mock.calls.length
+    expect(hasRelevantAnimations(input)).toBe(false)
+    expect(read.mock.calls.length).toBe(reads)
+    expect(rect).toHaveBeenCalledTimes(1)
+
+    const foreignSource = document.createElement('main')
+    const beforeForeign = read.mock.calls.length
+    expect(
+      hasRelevantAnimations({
+        source,
+        animations: [animation(target, marquee)],
+        regions,
+        panes: [],
+        measurements: createAnimationMeasurements(foreignSource),
+      })
+    ).toBe(false)
+    expect(read.mock.calls.length).toBeGreaterThan(beforeForeign)
+
+    animations[0] = animation(target, [{ width: '10px' }, { width: '20px' }])
+    expect(hasRelevantAnimations(input)).toBe(true)
+
+    rect.mockReturnValue(new DOMRect(10, 650, 200, 100))
+    expect(
+      hasRelevantAnimations({
+        source,
+        animations: [animation(target, marquee)],
+        regions,
+        panes: [],
+        measurements: createAnimationMeasurements(source),
+      })
+    ).toBe(true)
   })
 })

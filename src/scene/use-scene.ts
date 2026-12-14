@@ -25,7 +25,7 @@ import { accelerateScene } from './accelerated-scene'
 import { createFrameCadence } from './frame-cadence'
 import { samplingBoundaryChanged, validSamplingRegion } from './sampling-boundary'
 import { isSupportedIndividualTranslate } from './translate'
-import { hasRelevantAnimations } from './animation-relevance'
+import { createAnimationMeasurements, hasRelevantAnimations } from './animation-relevance'
 import { createPerformanceDiagnostics } from './performance-diagnostics'
 import {
   enclosingRegion,
@@ -37,6 +37,7 @@ import {
   scrollCaptureMargin,
   scrollCaptureRegions,
   shiftedCaptureRegions,
+  viewportRect,
   type ScrollCapture,
 } from './scroll-reuse'
 import type { CompiledScene, GlassOptions, SceneFrame, SceneRect } from './types'
@@ -58,47 +59,22 @@ interface Options {
   onStatusChange: ((state: LiquidGlassSceneStatus) => void) | undefined
 }
 
-/** Read every visible pane so elastic movement can be validated as a group. */
-function visibleElasticPanes(
-  host: HTMLElement,
-  glasses: ReadonlyMap<HTMLElement, GlassOptions>
-): Array<{ element: HTMLElement; rect: SceneRect }> {
-  const panes: Array<{ element: HTMLElement; rect: SceneRect }> = []
-  for (const element of glasses.keys()) {
-    if (!element.isConnected || !host.contains(element)) continue
-    let visible = true
-    for (let ancestor: HTMLElement | null = element; ancestor; ancestor = ancestor.parentElement) {
-      const style = getComputedStyle(ancestor)
-      if (
-        style.display === 'none' ||
-        style.visibility === 'hidden' ||
-        style.visibility === 'collapse' ||
-        (style.opacity !== '' && Number.parseFloat(style.opacity) <= 0)
-      ) {
-        visible = false
-        break
-      }
-      if (ancestor === host) break
+type GlassOnlyGeometry =
+  | {
+      status: 'ready'
+      panes: GlassOnlyPane[]
+      visiblePanes: Array<{ element: HTMLElement; rect: SceneRect }>
+      host: SceneRect
     }
-    if (!visible) continue
-    const rect = element.getBoundingClientRect()
-    if (rect.width <= 0 || rect.height <= 0) continue
-    panes.push({
-      element,
-      rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
-    })
-  }
-  return panes
-}
+  | { status: 'fallback'; reason: string }
 
-function measureGlassOnlyClip(
+function measureGlassOnlyGeometry(
   host: HTMLElement,
   glasses: ReadonlyMap<HTMLElement, GlassOptions>,
-  viewport: { width: number; height: number },
-  overscroll?: Overscroll,
-  allowViewportClip = false
-): GlassOnlyClip {
+  readRect: typeof viewportRect
+): GlassOnlyGeometry {
   const panes: GlassOnlyPane[] = []
+  const visiblePanes: Array<{ element: HTMLElement; rect: SceneRect }> = []
   for (const [element, options] of glasses) {
     if (!element.isConnected) continue
     if (!host.contains(element)) {
@@ -146,27 +122,32 @@ function measureGlassOnlyClip(
       if (ancestor === host) break
     }
     if (!visible) continue
-    const rect = element.getBoundingClientRect()
+    const rect = readRect(element)
     const half = Math.min(rect.width, rect.height) / 2
-    const radius = options.studio
-      ? options.legacyRadius
-        ? Math.max(0, Math.min(half, options.radius))
-        : (half * options.studio.shapeRadius) / 100
-      : Math.max(0, Math.min(half, options.radius))
-    panes.push({
-      rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
-      radius,
+    const pane = {
+      rect,
+      radius: options.studio
+        ? options.legacyRadius
+          ? Math.max(0, Math.min(half, options.radius))
+          : (half * options.studio.shapeRadius) / 100
+        : Math.max(0, Math.min(half, options.radius)),
       roundness: options.studio?.shapeRoundness ?? 2,
       shadowFactor: options.studio?.shadowFactor ?? 0,
-    })
+    }
+    panes.push(pane)
+    if (rect.width > 0 && rect.height > 0) visiblePanes.push({ element, rect })
   }
-  const bounds = host.getBoundingClientRect()
-  const hostRect = {
-    x: bounds.left,
-    y: bounds.top,
-    width: bounds.width,
-    height: bounds.height,
-  }
+  return { status: 'ready', panes, visiblePanes, host: readRect(host) }
+}
+
+function measureGlassOnlyClip(
+  geometry: GlassOnlyGeometry,
+  viewport: { width: number; height: number },
+  overscroll?: Overscroll,
+  allowViewportClip = false
+): GlassOnlyClip {
+  if (geometry.status === 'fallback') return { status: 'fallback', reason: geometry.reason }
+  const { panes, host: hostRect } = geometry
   if (!overscroll || !(overscroll.left || overscroll.right || overscroll.top || overscroll.bottom))
     return getGlassOnlyClip(panes, viewport, hostRect, allowViewportClip)
 
@@ -269,6 +250,7 @@ export function useScene(options: Options): void {
     let elasticBaseline: ElasticGeometry | undefined
     let pendingSince: number | undefined
     let pendingTimer: ReturnType<typeof setTimeout> | undefined
+    let protectedDocumentContent = false
     const ancestorMotionCounts = new Map<Element, number>()
     const nativeForegroundRoot =
       foreground === 'native' && presentation === 'glass-only' ? canvasContainer : null
@@ -431,6 +413,39 @@ export function useScene(options: Options): void {
         scrollX: window.scrollX,
         scrollY: window.scrollY,
       }
+      const currentProtectedDocumentContent =
+        presentation === 'glass-only' && canvasContainer
+          ? document.querySelector('[data-liquid-glass-ignore]') !== null
+          : false
+      if (currentProtectedDocumentContent !== protectedDocumentContent) {
+        protectedDocumentContent = currentProtectedDocumentContent
+        dirty = true
+        scrollCapture = undefined
+        capturedEffects = null
+        blockedCapture = undefined
+        deniedCertificate = undefined
+      }
+      // Share reads until a compiler may change layout. Geometry and animation
+      // bounds never survive the current synchronous scheduler invocation.
+      const rects = new Map<HTMLElement, SceneRect>()
+      let glassOnlyGeometry: GlassOnlyGeometry | undefined
+      let animationMeasurements: ReturnType<typeof createAnimationMeasurements> | undefined
+      const readFrameRect = (element: HTMLElement) => {
+        const cached = rects.get(element)
+        if (cached) return cached
+        const value = viewportRect(element)
+        rects.set(element, value)
+        return value
+      }
+      const resetFrameGeometry = () => {
+        rects.clear()
+        glassOnlyGeometry = undefined
+        animationMeasurements = undefined
+      }
+      const currentGlassOnlyGeometry = () => {
+        glassOnlyGeometry ??= measureGlassOnlyGeometry(host, glasses.current, readFrameRect)
+        return glassOnlyGeometry
+      }
       const scrolling = document.scrollingElement ?? document.documentElement
       const scrollX = getComputedStyle(scrolling).direction === 'rtl' ? 0 : current.scrollX
       const overscroll = getOverscroll(
@@ -446,20 +461,21 @@ export function useScene(options: Options): void {
         overscroll.bottom
       )
       const elasticGeometry = (): ElasticGeometry | undefined => {
-        const panes = visibleElasticPanes(host, glasses.current)
+        const measured = currentGlassOnlyGeometry()
+        if (measured.status !== 'ready') return undefined
+        const panes = measured.visiblePanes
         if (!panes.length) return undefined
         const pane = panes.reduce((largest, current) =>
           current.rect.width * current.rect.height > largest.rect.width * largest.rect.height
             ? current
             : largest
         ).rect
-        const rect = host.getBoundingClientRect()
         return {
           host: {
-            x: rect.left + current.scrollX,
-            y: rect.top + current.scrollY,
-            width: rect.width,
-            height: rect.height,
+            x: measured.host.x + current.scrollX,
+            y: measured.host.y + current.scrollY,
+            width: measured.host.width,
+            height: measured.host.height,
           },
           pane,
           panes,
@@ -474,11 +490,11 @@ export function useScene(options: Options): void {
         const panes: SamplingPane[] = []
         for (const [element, options] of glasses.current) {
           if (!element.isConnected || !host.contains(element)) continue
-          const rect = element.getBoundingClientRect()
+          const rect = readFrameRect(element)
           if (rect.width <= 0 || rect.height <= 0) continue
           if (!options.studio) return { region: undefined, regions: undefined }
           panes.push({
-            rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+            rect,
             studio: options.studio,
           })
         }
@@ -554,6 +570,7 @@ export function useScene(options: Options): void {
           : []
       const sourceRunning = animations.some((animation) => animation.playState === 'running')
       const anyRunning = ancestorAnimating || sourceRunning
+      if (sourceRunning) animationMeasurements = createAnimationMeasurements(source)
       const animating =
         ancestorAnimating ||
         (sourceRunning &&
@@ -561,6 +578,7 @@ export function useScene(options: Options): void {
             source,
             animations,
             regions: compiled?.scene.renderRegions,
+            measurements: animationMeasurements,
             panes: glasses.current.keys(),
           }))
       let sampledRegion: SceneRect | undefined
@@ -599,6 +617,7 @@ export function useScene(options: Options): void {
           hasRelevantAnimations({
             source,
             animations: documentAnimations,
+            measurements: animationMeasurements,
             regions,
             panes: glasses.current.keys(),
             allowMovingClip: true,
@@ -609,8 +628,10 @@ export function useScene(options: Options): void {
       const styleEpoch = () => {
         if (styleEpochValue === undefined) {
           styleEpochValue = diagnostics
-            ? diagnostics.measure('styleEpochMs', readScrollStyleEpoch)
-            : readScrollStyleEpoch()
+            ? diagnostics.measure('styleEpochMs', () =>
+                readScrollStyleEpoch(protectedDocumentContent)
+              )
+            : readScrollStyleEpoch(protectedDocumentContent)
         }
         return styleEpochValue
       }
@@ -627,6 +648,7 @@ export function useScene(options: Options): void {
           : null
       if (
         scrollCapture &&
+        !protectedDocumentContent &&
         !dirty &&
         !resized &&
         !bouncing &&
@@ -637,7 +659,13 @@ export function useScene(options: Options): void {
         !reuseAnimations(shiftedCaptureRegions(scrollCapture, current))
       ) {
         const regions = currentSamplingRegions()
-        const geometry = readScrollGeometry(host, canvasContainer, glasses.current.keys(), current)
+        const geometry = readScrollGeometry(
+          host,
+          canvasContainer,
+          glasses.current.keys(),
+          current,
+          readFrameRect
+        )
         viewportChanged =
           viewportAnimations.some((animation) => animation.playState === 'running') ||
           geometry.panes.some((pane, index) => {
@@ -660,11 +688,13 @@ export function useScene(options: Options): void {
               currentSamplingRegion(),
               regions
             )
-          const viewport = viewportChanged
-            ? diagnostics
+          let viewport: CompiledScene | undefined
+          if (viewportChanged) {
+            resetFrameGeometry()
+            viewport = diagnostics
               ? diagnostics.measure('viewportCompileMs', compileViewport)
               : compileViewport()
-            : undefined
+          }
           projected = projectScrollCapture(
             scrollCapture,
             current,
@@ -725,6 +755,7 @@ export function useScene(options: Options): void {
       const mayCapture =
         presentation === 'glass-only' &&
         !!canvasContainer &&
+        !protectedDocumentContent &&
         !bouncing &&
         unscaledViewport &&
         !ancestorHasEffects &&
@@ -792,12 +823,12 @@ export function useScene(options: Options): void {
             else setScene()
           }
           if (remeasure) {
-            const rect = host.getBoundingClientRect()
+            const rect = readFrameRect(host)
             const style = getComputedStyle(host)
             hostFixed = style.position === 'fixed'
             bounds = {
-              x: rect.left + (hostFixed ? 0 : current.scrollX),
-              y: rect.top + (hostFixed ? 0 : current.scrollY),
+              x: rect.x + (hostFixed ? 0 : current.scrollX),
+              y: rect.y + (hostFixed ? 0 : current.scrollY),
               width: rect.width,
               height: rect.height,
             }
@@ -818,6 +849,7 @@ export function useScene(options: Options): void {
                     padded,
                     canvasContainer
                   )
+                resetFrameGeometry()
                 const candidate = diagnostics
                   ? diagnostics.measure('compileMs', compileCandidate)
                   : compileCandidate()
@@ -830,7 +862,8 @@ export function useScene(options: Options): void {
                     host,
                     canvasContainer,
                     glasses.current.keys(),
-                    current
+                    current,
+                    readFrameRect
                   )
                   const capture: ScrollCapture = {
                     compiled: candidate,
@@ -855,6 +888,7 @@ export function useScene(options: Options): void {
                 !deferCapture &&
                 presentation === 'glass-only' &&
                 canvasContainer &&
+                !protectedDocumentContent &&
                 !bouncing &&
                 unscaledViewport &&
                 stationaryEffects !== null &&
@@ -873,6 +907,7 @@ export function useScene(options: Options): void {
                   regions,
                   certify ? canvasContainer : undefined
                 )
+              resetFrameGeometry()
               compiled = diagnostics
                 ? diagnostics.measure('compileMs', compileScene)
                 : compileScene()
@@ -1000,8 +1035,7 @@ export function useScene(options: Options): void {
           const glassOnly =
             presentation === 'glass-only'
               ? measureGlassOnlyClip(
-                  host,
-                  glasses.current,
+                  currentGlassOnlyGeometry(),
                   { width, height },
                   canExpand ? overscroll : undefined,
                   allowViewportClip &&

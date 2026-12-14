@@ -212,12 +212,19 @@ describe('retained scroll capture scheduling', () => {
     const nav = required(container.querySelector<HTMLElement>('nav'))
     const scrollable = required(container.querySelector<HTMLElement>('[data-testid="scrollable"]'))
     const canvas = required(container.querySelector<HTMLCanvasElement>('[data-testid="media"]'))
+    const geometryReads = { host: 0, pane: 0 }
     let paneTop = 20
     let paneWidth = 360
-    rect(host, () => new DOMRect(0, -window.scrollY, window.innerWidth, 5000))
+    rect(host, () => {
+      geometryReads.host += 1
+      return new DOMRect(0, -window.scrollY, window.innerWidth, 5000)
+    })
     rect(source, () => new DOMRect(0, -window.scrollY, window.innerWidth, 5000))
     rect(nav, () => new DOMRect(20, 20, 360, 70))
-    rect(pane, () => new DOMRect(20, paneTop, paneWidth, 70))
+    rect(pane, () => {
+      geometryReads.pane += 1
+      return new DOMRect(20, paneTop, paneWidth, 70)
+    })
     if (liveCanvas) media = canvas
     configure?.(source, pane)
     await act(async () => {})
@@ -240,6 +247,7 @@ describe('retained scroll capture scheduling', () => {
         paneTop = y
         paneWidth = width
       },
+      geometryReads,
     }
   }
 
@@ -289,6 +297,17 @@ describe('retained scroll capture scheduling', () => {
     expect(setScene.mock.lastCall?.[0]?.samplingRegion).toEqual(first)
     expect(setScene.mock.lastCall?.[0]?.samplingRegions).toEqual(compile.mock.calls[0]?.[5])
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
+  })
+
+  it('reads pane and host geometry once in a stable projected frame', async () => {
+    const { geometryReads, scroll } = await fixture()
+    geometryReads.host = 0
+    geometryReads.pane = 0
+
+    scroll(250)
+
+    expect(geometryReads.pane).toBe(1)
+    expect(geometryReads.host).toBe(1)
   })
 
   it('stops warming when wrapper validation rejects an otherwise certified compile', async () => {
@@ -398,6 +417,23 @@ describe('retained scroll capture scheduling', () => {
     scroll(460)
     expect(epoch).toHaveBeenCalledTimes(3)
     expect(compile.mock.lastCall?.[2].scrollY).toBe(460)
+  })
+
+  it('does not certify or pad while an outside protected marker exists, then recovers after removal', async () => {
+    const { host, nav, scroll } = await fixture()
+    const marker = document.createElement('input')
+    marker.setAttribute('data-liquid-glass-ignore', '')
+    document.body.append(marker)
+
+    scroll(220)
+    expect(compile.mock.lastCall?.[6]).toBeUndefined()
+    expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
+
+    compile.mockClear()
+    marker.remove()
+    scroll(240)
+    expect(compile.mock.calls.some((call) => call[6] === nav)).toBe(true)
+    expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
   })
 
   it.each([

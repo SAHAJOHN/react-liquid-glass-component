@@ -356,6 +356,7 @@ export function createSceneRenderer(
     HTMLCanvasElement,
     { texture: WebGLTexture; width: number; height: number; revision: number | undefined }
   >()
+  const unseen = new Map<HTMLCanvasElement, Extract<SceneItem, { kind: 'sprite' }>>()
   // Only unused, immutable compiler bitmaps count toward these limits. The
   // current scene remains pinned even when it exceeds the cache budget.
   const retainedBitmaps = new Map<HTMLCanvasElement, number>()
@@ -420,6 +421,7 @@ export function createSceneRenderer(
     for (const texture of textures) context.deleteTexture(texture)
     textures.clear()
     bitmaps.clear()
+    unseen.clear()
     retainedBitmaps.clear()
     retainedBytes = 0
     for (const entry of media.values()) entry.stop()
@@ -736,7 +738,7 @@ export function createSceneRenderer(
       bitmaps.delete(bitmap)
     }
 
-    const upload = (bitmap: HTMLCanvasElement, revision: number | undefined) => {
+    const checkBitmapSize = (bitmap: HTMLCanvasElement) => {
       if (
         bitmap.width <= 0 ||
         bitmap.height <= 0 ||
@@ -745,6 +747,10 @@ export function createSceneRenderer(
       ) {
         throw new Error('Scene bitmap exceeds texture limits')
       }
+    }
+
+    const upload = (bitmap: HTMLCanvasElement, revision: number | undefined) => {
+      checkBitmapSize(bitmap)
       const existing = bitmaps.get(bitmap)
       if (bitmap.isConnected) mutableCanvases.add(bitmap)
       const reusable = existing && !mutableCanvases.has(bitmap)
@@ -1060,6 +1066,7 @@ export function createSceneRenderer(
           spriteBlurPass ??= createSpriteBlurPass(context, position)
           blurred = spriteBlurPass.render({
             texture: entry.texture,
+            upload: mutableCanvases.has(item.bitmap) ? undefined : entry,
             textureWidth: entry.width,
             textureHeight: entry.height,
             width: sourceRect.width,
@@ -1817,12 +1824,33 @@ export function createSceneRenderer(
         }
         scene = null
         try {
+          unseen.clear()
+          const regional =
+            validSamplingRegion(nextScene.samplingRegion) && nextScene.renderRegions?.length
           const nextBitmaps = new Map<HTMLCanvasElement, number | undefined>()
-          const addBitmap = (bitmap: HTMLCanvasElement, revision?: number) => {
+          const addBitmap = (
+            bitmap: HTMLCanvasElement,
+            revision?: number,
+            sprite?: Extract<SceneItem, { kind: 'sprite' }>
+          ) => {
             if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 0))
               throw new Error('Invalid scene bitmap revision')
             if (nextBitmaps.has(bitmap) && nextBitmaps.get(bitmap) !== revision)
               throw new Error('Conflicting scene bitmap revisions')
+            // Only new, unversioned, single-placement snapshots can wait.
+            // Masks, revisions and shared canvases retain eager validation.
+            if (
+              regional &&
+              sprite &&
+              revision === undefined &&
+              !bitmaps.has(bitmap) &&
+              !nextBitmaps.has(bitmap) &&
+              !bitmap.isConnected &&
+              !mutableCanvases.has(bitmap)
+            ) {
+              checkBitmapSize(bitmap)
+              unseen.set(bitmap, sprite)
+            } else unseen.delete(bitmap)
             nextBitmaps.set(bitmap, revision)
           }
           const nextMedia = new Set<HTMLVideoElement | HTMLCanvasElement>()
@@ -1843,7 +1871,8 @@ export function createSceneRenderer(
               item.items.forEach((child) => collect(child, true))
               return
             }
-            if (item.kind === 'sprite') addBitmap(item.bitmap, item.revision)
+            if (item.kind === 'sprite')
+              addBitmap(item.bitmap, item.revision, nested || item.blur ? undefined : item)
             else if (item.kind === 'backdrop') addBitmap(item.bitmap)
             if (item.kind === 'media') {
               nextMedia.add(item.source)
@@ -1884,6 +1913,7 @@ export function createSceneRenderer(
           for (const source of nextMedia) {
             if (source instanceof HTMLCanvasElement) {
               mutableCanvases.add(source)
+              unseen.delete(source)
               deleteBitmap(source)
             }
           }
@@ -1917,6 +1947,7 @@ export function createSceneRenderer(
           let allocatedBitmaps = false
           let updatedBitmaps = false
           for (const [bitmap, revision] of nextBitmaps) {
+            if (unseen.has(bitmap)) continue
             const result = upload(bitmap, revision)
             if (result === 'allocated') allocatedBitmaps = true
             else if (result === 'updated') updatedBitmaps = true
@@ -2076,6 +2107,27 @@ export function createSceneRenderer(
           // A Studio pane's antialiased boundary can extend slightly beyond
           // its rectangle. The extra margin also covers backing-buffer rounding.
           const regionMargin = Math.max(1, frame.height * 0.001 + 1 / frame.pixelRatio)
+          const outside = (rect: SceneRect) =>
+            cullOutsideRegions &&
+            samplingRelationToRegions(
+              {
+                x: rect.x - regionMargin,
+                y: rect.y - regionMargin,
+                width: rect.width + regionMargin * 2,
+                height: rect.height + regionMargin * 2,
+              },
+              renderRegions
+            ) === 'outside'
+          if (unseen.size) {
+            const count = unseen.size
+            for (const [bitmap, sprite] of unseen) {
+              if (outside(viewportRect(sprite.rect, sprite.space, frame))) continue
+              upload(bitmap, undefined)
+              unseen.delete(bitmap)
+            }
+            if (unseen.size < count && context.getError() !== context.NO_ERROR)
+              throw new Error('Cannot upload visible scene bitmaps')
+          }
 
           for (const item of scene.items) {
             // A glass surface inside an opacity group must be composited with
@@ -2114,20 +2166,7 @@ export function createSceneRenderer(
                   inner.y + inner.height <= outer.y + outer.height
                 )
               })
-            if (
-              cullOutsideRegions &&
-              groupBoundsSafe &&
-              samplingRelationToRegions(
-                {
-                  x: rect.x - regionMargin,
-                  y: rect.y - regionMargin,
-                  width: rect.width + regionMargin * 2,
-                  height: rect.height + regionMargin * 2,
-                },
-                renderRegions
-              ) === 'outside'
-            )
-              continue
+            if (groupBoundsSafe && outside(rect)) continue
             if (
               item.kind === 'glass' &&
               item.studio &&

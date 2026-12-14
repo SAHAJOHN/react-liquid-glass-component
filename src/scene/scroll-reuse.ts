@@ -10,6 +10,11 @@ export interface ScrollGeometry {
   documentHeight: number
 }
 
+export function viewportRect(element: HTMLElement): SceneRect {
+  const value = element.getBoundingClientRect()
+  return { x: value.left, y: value.top, width: value.width, height: value.height }
+}
+
 export interface ScrollCapture {
   compiled: CompiledScene
   frame: SceneFrame
@@ -122,12 +127,9 @@ export function readScrollGeometry(
   host: HTMLElement,
   container: HTMLElement,
   panes: Iterable<HTMLElement>,
-  frame: SceneFrame
+  frame: SceneFrame,
+  rect = viewportRect
 ): ScrollGeometry {
-  const rect = (element: Element): SceneRect => {
-    const value = element.getBoundingClientRect()
-    return { x: value.left, y: value.top, width: value.width, height: value.height }
-  }
   const hostRect = rect(host)
   const scrolling = document.scrollingElement ?? document.documentElement
   return {
@@ -140,13 +142,14 @@ export function readScrollGeometry(
 }
 
 /** CSSOM edits need not produce DOM mutations. Unreadable sheets disable reuse. */
-export function readScrollStyleEpoch(): string | null {
+export function readScrollStyleEpoch(protectedContent?: boolean): string | null {
   try {
     // Protected native controls can affect selectors outside their subtree
     // through :has(), :invalid, :placeholder-shown and similar state. Reading
     // that state would violate the protected-content contract, while omitting
     // it could make an old scroll certificate unsafe. Disable reuse instead.
-    if (document.querySelector('[data-liquid-glass-ignore]')) return null
+    if (protectedContent ?? document.querySelector('[data-liquid-glass-ignore]') !== null)
+      return null
     const parts: string[] = []
     let count = 0
     let size = 0

@@ -130,6 +130,43 @@ afterEach(() => {
 })
 
 describe('off-region masked subtree', () => {
+  it.each([
+    ['protected', 'data-liquid-glass-ignore'],
+    ['native foreground', 'data-liquid-glass-foreground'],
+  ] as const)('does not inspect a %s image while warming a deferred mask', (_name, marker) => {
+    const { root, masked, child, compiler: defaultCompiler } = fixture()
+    const image = document.createElement('img')
+    const complete = vi.fn(() => {
+      throw new Error('excluded complete was read')
+    })
+    const currentSrc = vi.fn(() => {
+      throw new Error('excluded currentSrc was read')
+    })
+    const naturalWidth = vi.fn(() => {
+      throw new Error('excluded naturalWidth was read')
+    })
+    image.setAttribute(marker, '')
+    Object.defineProperties(image, {
+      complete: { get: complete },
+      currentSrc: { get: currentSrc },
+      naturalWidth: { get: naturalWidth },
+    })
+    child.append(image)
+    defaultCompiler.dispose()
+    const compiler = createSceneCompiler(
+      () => {},
+      marker === 'data-liquid-glass-foreground' ? masked : null
+    )
+
+    const result = compiler.compile(root, new Map(), frame, 'white', pane)
+    expect(result.issues).not.toContain(maskError)
+    expect(result.samplingWatches).toContainEqual({ element: masked, relation: 'outside' })
+    expect(complete).not.toHaveBeenCalled()
+    expect(currentSrc).not.toHaveBeenCalled()
+    expect(naturalWidth).not.toHaveBeenCalled()
+    compiler.dispose()
+  })
+
   it('warms only selected, dimensioned images near a deferred mask and rechecks the URL', () => {
     const { root, child, maskStyle, bounds, compiler, styles, childStyle } = fixture()
     const image = document.createElement('img')

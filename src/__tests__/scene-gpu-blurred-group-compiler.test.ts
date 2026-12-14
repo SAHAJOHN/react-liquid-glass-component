@@ -1,6 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSceneCompiler } from '../scene/dom-scene'
+import type * as BlurredGroupModule from '../scene/blurred-group'
 import type * as BoxModule from '../scene/paint-box'
+
+const composeBlurredGroupInputs = vi.hoisted(() => vi.fn())
+
+vi.mock('../scene/blurred-group', async (original) => {
+  const actual = await original<typeof BlurredGroupModule>()
+  return {
+    ...actual,
+    composeBlurredGroup: (input: BlurredGroupModule.BlurredGroupInput) => {
+      composeBlurredGroupInputs(input)
+      return actual.composeBlurredGroup(input)
+    },
+  }
+})
 
 vi.mock('../scene/paint-box', async (original) => ({
   ...(await original<typeof BoxModule>()),
@@ -122,6 +136,7 @@ function fixture() {
 
 afterEach(() => {
   document.body.replaceChildren()
+  composeBlurredGroupInputs.mockClear()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -275,7 +290,7 @@ describe('GPU blurred group compiler', () => {
   })
 
   it('plans nested Gaussian filters without flattening their halos', () => {
-    const { root, child, childStyle, styles, makeStyle, compiler } = fixture()
+    const { root, owner, child, childStyle, styles, makeStyle, compiler } = fixture()
     const grandchild = document.createElement('div')
     child.append(grandchild)
     styles.set(grandchild, makeStyle({ backgroundColor: 'white' }))
@@ -288,8 +303,64 @@ describe('GPU blurred group compiler', () => {
     if (group?.kind !== 'filtered-group') throw new Error('Expected a nested filtered group')
     expect(group.items.some((item) => item.kind === 'sprite' && item.blur?.sigma === 2)).toBe(true)
     expect(group.opacity).toBe(0.5)
+    expect(
+      composeBlurredGroupInputs.mock.calls.filter(([input]) => input.owner === owner)
+    ).toHaveLength(0)
     compiler.dispose()
   })
+
+  it('rejects an excluded image in a blurred wrapper before reading its style or source', () => {
+    const { root, owner, compiler } = fixture()
+    const image = document.createElement('img')
+    const currentSrc = vi.fn(() => {
+      throw new Error('excluded currentSrc was read')
+    })
+    const src = vi.fn(() => {
+      throw new Error('excluded src was read')
+    })
+    image.setAttribute('data-liquid-glass-ignore', '')
+    Object.defineProperties(image, {
+      currentSrc: { get: currentSrc },
+      src: { get: src },
+    })
+    owner.replaceChildren(image)
+
+    const result = compiler.compile(root, new Map(), frame, 'transparent')
+    expect(result.issues).toContain(filterError)
+    expect(result.scene.items.some((item) => item.kind === 'sprite' && item.blur)).toBe(false)
+    expect(getComputedStyle).not.toHaveBeenCalledWith(image)
+    expect(currentSrc).not.toHaveBeenCalled()
+    expect(src).not.toHaveBeenCalled()
+    compiler.dispose()
+  })
+
+  it.each([false, true])(
+    'keeps a fixed filter root anchored while scrolling (nested %s)',
+    (nested) => {
+      const { root, ownerStyle, child, childStyle, styles, makeStyle, compiler } = fixture()
+      ownerStyle.position = 'fixed'
+      if (nested) {
+        const grandchild = document.createElement('div')
+        child.append(grandchild)
+        styles.set(grandchild, makeStyle({ backgroundColor: 'white' }))
+        vi.spyOn(grandchild, 'getBoundingClientRect').mockReturnValue(new DOMRect(50, 55, 20, 10))
+        childStyle.filter = 'blur(2px)'
+      }
+      const capture = (scrollY: number) => {
+        const result = compiler.compile(root, new Map(), { ...frame, scrollY }, 'transparent')
+        expect(result.issues).toEqual([])
+        const group = result.scene.items.find((item) =>
+          nested ? item.kind === 'filtered-group' : item.kind === 'sprite' && item.blur
+        )
+        expect(group?.space).toBe('viewport')
+        if (group?.kind === 'filtered-group')
+          expect(group.items.every((item) => item.space === 'viewport')).toBe(true)
+        return group?.rect
+      }
+      expect(capture(600)).toEqual(capture(0))
+      compiler.dispose()
+    }
+  )
 
   it('propagates ancestor scale and viewport space into nested filtered captures', () => {
     vi.stubGlobal(
@@ -484,6 +555,16 @@ describe('GPU blurred group compiler', () => {
     const result = compiler.compile(root, new Map(), frame, 'transparent')
     const group = result.scene.items.find((item) => item.kind === 'sprite' && item.blur)
     expect(group?.clips?.[0]?.owner).toBe(root)
+    compiler.dispose()
+  })
+
+  it('keeps a fixed filter with an external overflow clip on the conservative path', () => {
+    const { root, rootStyle, ownerStyle, compiler } = fixture()
+    rootStyle.overflowX = rootStyle.overflowY = 'hidden'
+    ownerStyle.position = 'fixed'
+    const result = compiler.compile(root, new Map(), { ...frame, scrollY: 112 }, 'transparent')
+    expect(result.issues).toContain(filterError)
+    expect(result.scene.items.some((item) => item.kind === 'sprite' && item.blur)).toBe(false)
     compiler.dispose()
   })
 

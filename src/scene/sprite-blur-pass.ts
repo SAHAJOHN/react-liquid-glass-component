@@ -1,6 +1,8 @@
 /** A premultiplied texture and its actual backing dimensions. */
 export interface SpriteBlurInput {
   texture: WebGLTexture
+  /** Identity of a completed immutable upload. Omit for live and intermediate targets. */
+  upload?: object | undefined
   textureWidth: number
   textureHeight: number
   /** Logical size in CSS pixels before the filter is applied. */
@@ -12,7 +14,7 @@ export interface SpriteBlurInput {
   rasterScale: number
 }
 
-export interface SpriteBlurPlanInput extends Omit<SpriteBlurInput, 'texture'> {
+export interface SpriteBlurPlanInput extends Omit<SpriteBlurInput, 'texture' | 'upload'> {
   maxTextureSize: number
 }
 
@@ -304,6 +306,21 @@ function kernel(sigma: number) {
   return { data, center, count, normalization: 1 / quantizedTotal }
 }
 
+/** Decode the same quantized taps used by WebGL for a floating-point shader. */
+export function spriteBlurTaps(sigma: number) {
+  const value = kernel(sigma)
+  if (!value) throw new Error('Invalid sprite blur kernel')
+  const { count, data, normalization } = value
+  const pairs = new Float32Array(count * 2)
+  for (let i = 0; i < count; ++i) {
+    const offset = data[4 * i]! * 256 + data[4 * i + 1]!
+    const weight = data[4 * i + 2]! * 256 + data[4 * i + 3]!
+    pairs[2 * i] = (offset * MAX_RADIUS) / 65535
+    pairs[2 * i + 1] = (weight * normalization) / 65535
+  }
+  return { center: value.center * normalization, count, pairs }
+}
+
 /**
  * Blur a premultiplied RGBA source texture without reading the scene backdrop.
  *
@@ -336,9 +353,12 @@ export function createSpriteBlurPass(
   let failed = false
   let width = 0
   let height = 0
+  // The vertical target still contains this result until another blur writes to it.
+  let last: { input: SpriteBlurInput; result: SpriteBlurResult } | undefined
   const dispose = () => {
     if (disposed) return
     disposed = true
+    last = undefined
     for (const program of programs) gl.deleteProgram(program)
     for (const texture of textures) gl.deleteTexture(texture)
     for (const framebuffer of framebuffers) gl.deleteFramebuffer(framebuffer)
@@ -517,12 +537,26 @@ export function createSpriteBlurPass(
         const { contentWidth, contentHeight, insetPixelsX, insetPixelsY } = plan
         const targetWidth = plan.textureWidth
         const targetHeight = plan.textureHeight
-        const horizontalKernel = kernel(plan.sigmaX)
-        const verticalKernel = kernel(plan.sigmaY)
-        if (!horizontalKernel || !verticalKernel)
-          return unsupported('Sprite blur kernel exceeds safe capacity')
         try {
           if (gl.getError() !== gl.NO_ERROR) throw new Error('Prior WebGL error')
+          if (
+            input.upload &&
+            last &&
+            last.input.upload === input.upload &&
+            last.input.texture === source &&
+            last.input.textureWidth === input.textureWidth &&
+            last.input.textureHeight === input.textureHeight &&
+            last.input.width === input.width &&
+            last.input.height === input.height &&
+            last.input.sigma === input.sigma &&
+            last.input.rasterScale === input.rasterScale
+          )
+            return last.result
+          last = undefined
+          const horizontalKernel = kernel(plan.sigmaX)
+          const verticalKernel = kernel(plan.sigmaY)
+          if (!horizontalKernel || !verticalKernel)
+            return unsupported('Sprite blur kernel exceeds safe capacity')
           resize(targetWidth, targetHeight)
           gl.viewport(0, 0, targetWidth, targetHeight)
           gl.disable(gl.BLEND)
@@ -553,7 +587,7 @@ export function createSpriteBlurPass(
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
           if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR)
             throw new Error('Sprite blur rendering failed')
-          return {
+          const result: SpriteBlurResult = {
             status: 'ready',
             texture: vertical.texture,
             ownership: 'pass',
@@ -564,6 +598,8 @@ export function createSpriteBlurPass(
             insetX: plan.insetX,
             insetY: plan.insetY,
           }
+          if (input.upload) last = { input: { ...input }, result }
+          return result
         } catch {
           failed = true
           dispose()

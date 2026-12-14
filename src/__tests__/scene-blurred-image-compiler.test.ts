@@ -204,8 +204,34 @@ describe('single image blur compiler integration', () => {
     compiler.dispose()
   })
 
-  it('fails closed when the child does not cover its filtered parent', () => {
+  it('uses the clipped group path when the child covers only part of the filtered parent', () => {
     const { root, imageRect, compiler } = fixture()
+    imageRect.mockReturnValue(new DOMRect(110, 30, 80, 80))
+    const context = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      roundRect: vi.fn(),
+      clip: vi.fn(),
+      drawImage: vi.fn(),
+      setTransform: vi.fn(),
+    }
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+      context as unknown as CanvasRenderingContext2D
+    )
+    const result = compiler.compile(root, new Map(), frame, 'white', region)
+    expect(result.issues).toEqual([])
+    expect(result.scene.items).toMatchObject([
+      { kind: 'sprite', blur: { kind: 'gaussian', sigma: 12 } },
+    ])
+    expect(context.drawImage).toHaveBeenCalled()
+    expect(HTMLCanvasElement.prototype.toDataURL).not.toHaveBeenCalled()
+    compiler.dispose()
+  })
+
+  it('fails closed for a partial child when the group has no drawing context', () => {
+    const { root, imageRect, compiler } = fixture()
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
     imageRect.mockReturnValue(new DOMRect(110, 30, 80, 80))
     expect(compiler.compile(root, new Map(), frame, 'white', region).issues).toContain(filterError)
     expect(HTMLCanvasElement.prototype.toDataURL).not.toHaveBeenCalled()

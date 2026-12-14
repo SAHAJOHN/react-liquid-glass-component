@@ -12,6 +12,35 @@ const MAX_NESTED_STATIC_BITMAP_PIXELS = 500_000
 
 type AxisScale = { x: number; y: number }
 
+/** Prove that the overlap scan cannot affect promotion or antialiasing. */
+function mayShareClipEdge(
+  stacks: readonly (readonly SceneClip[])[],
+  owner: Element,
+  space: SceneClip['space'],
+  padded: SceneRect
+) {
+  const seen = new Map<string, Set<Element | undefined>>()
+  for (const stack of stacks) {
+    for (const clip of stack) {
+      const { rect, radius, roundness = 2 } = clip
+      // A real ancestor may still need promotion. Other clips cannot affect
+      // any pair when they contain the entire group plus the AA margin.
+      if (
+        clip.space === space &&
+        (!clip.owner || clip.owner === owner || !clip.owner.contains(owner)) &&
+        roundedClipContainsRect(rect, radius, roundness, padded)
+      )
+        continue
+      const key = [clip.space, rect.x, rect.y, rect.width, rect.height, radius, roundness].join('|')
+      const owners = seen.get(key)
+      if (!owners) seen.set(key, new Set([clip.owner]))
+      else if (!clip.owner || owners.has(undefined) || owners.has(clip.owner)) return true
+      else owners.add(clip.owner)
+    }
+  }
+  return false
+}
+
 function axisScale(transform: string | undefined): AxisScale | null {
   if (!transform || transform === 'none') return { x: 1, y: 1 }
   const match = transform.match(/^matrix\(([^)]+)\)$/)
@@ -61,7 +90,7 @@ function zeroRadius(value: string): boolean {
 
 /** A rectangular overflow clip on a contained group's real DOM ancestor. */
 function isProvenAncestorClip(owner: Element, clip: SceneClip, frame: SceneFrame): boolean {
-  if (clip.radius !== 0 || (clip.roundness ?? 2) !== 2) return false
+  if (clip.owner === owner || clip.radius !== 0 || (clip.roundness ?? 2) !== 2) return false
   try {
     const ownerStyle = getComputedStyle(owner)
     const establishesContainingBlock =
@@ -89,6 +118,7 @@ function isProvenAncestorClip(owner: Element, clip: SceneClip, frame: SceneFrame
       for (const current of elements) {
         if (
           current.shadowRoot ||
+          current.hasAttribute('data-liquid-glass-ignore') ||
           current.hasAttribute('popover') ||
           (current.tagName === 'DIALOG' && current.hasAttribute('open'))
         )
@@ -453,18 +483,18 @@ export function createOpacityGroupPainter() {
     }
     const common = firstStack.slice(0, prefixLength)
     const shared = stacks.every((stack) => stack.length === prefixLength)
+    const remainingStacks =
+      prefixLength && !shared ? stacks.map((stack) => stack.slice(prefixLength)) : stacks
     // Differing clips may only be discarded if they cannot clip any pixel of
     // the group. Do not mix document and viewport bounds for this proof.
     const cutsGroup =
       !shared &&
-      stacks.some((stack) =>
-        stack
-          .slice(prefixLength)
-          .some(
-            (clip) =>
-              clip.space !== space ||
-              !roundedClipContainsRect(clip.rect, clip.radius, clip.roundness ?? 2, bounds)
-          )
+      remainingStacks.some((stack) =>
+        stack.some(
+          (clip) =>
+            clip.space !== space ||
+            !roundedClipContainsRect(clip.rect, clip.radius, clip.roundness ?? 2, bounds)
+        )
       )
     if (preferGpu || dynamic || cutsGroup) {
       if (bakeOpacity) return unsupported('Nested opacity requires an isolated bitmap')
@@ -473,58 +503,66 @@ export function createOpacityGroupPainter() {
       // apply antialiasing before compositing and can change edge opacity.
       const margin = 2 / Math.min(scaleX, scaleY)
       const promoted: SceneClip[] = []
-      for (let i = 0; i < paints.length; i += 1) {
-        const a = paints[i]
-        if (!a) return unsupported('Opacity group has invalid paint')
-        for (let j = i + 1; j < paints.length; j += 1) {
-          const b = paints[j]
-          if (!b) return unsupported('Opacity group has invalid paint')
-          const overlaps =
-            a.rect.x < b.rect.x + b.rect.width + margin &&
-            a.rect.x + a.rect.width + margin > b.rect.x &&
-            a.rect.y < b.rect.y + b.rect.height + margin &&
-            a.rect.y + a.rect.height + margin > b.rect.y
-          if (overlaps) {
-            for (const clip of stacks[i]?.slice(prefixLength) ?? []) {
-              const matching = stacks[j]
-                ?.slice(prefixLength)
-                .find(
+      if (
+        !shared &&
+        mayShareClipEdge(remainingStacks, owner, space, {
+          x: bounds.x - margin,
+          y: bounds.y - margin,
+          width: bounds.width + margin * 2,
+          height: bounds.height + margin * 2,
+        })
+      ) {
+        for (let i = 0; i < paints.length; i += 1) {
+          const a = paints[i]
+          if (!a) return unsupported('Opacity group has invalid paint')
+          for (let j = i + 1; j < paints.length; j += 1) {
+            const b = paints[j]
+            if (!b) return unsupported('Opacity group has invalid paint')
+            const overlaps =
+              a.rect.x < b.rect.x + b.rect.width + margin &&
+              a.rect.x + a.rect.width + margin > b.rect.x &&
+              a.rect.y < b.rect.y + b.rect.height + margin &&
+              a.rect.y + a.rect.height + margin > b.rect.y
+            if (overlaps) {
+              for (const clip of remainingStacks[i] ?? []) {
+                const matching = remainingStacks[j]?.find(
                   (other) =>
                     sameGeometry(clip, other) &&
                     (!clip.owner || !other.owner || clip.owner === other.owner)
                 )
-              if (!matching) continue
-              // If the shared clip cannot touch the overlap, applying it to
-              // each paint cannot compound antialiasing at that boundary.
-              const overlap = {
-                x: Math.max(a.rect.x, b.rect.x) - margin,
-                y: Math.max(a.rect.y, b.rect.y) - margin,
-                width:
-                  Math.min(a.rect.x + a.rect.width, b.rect.x + b.rect.width) -
-                  Math.max(a.rect.x, b.rect.x) +
-                  margin * 2,
-                height:
-                  Math.min(a.rect.y + a.rect.height, b.rect.y + b.rect.height) -
-                  Math.max(a.rect.y, b.rect.y) +
-                  margin * 2,
+                if (!matching) continue
+                // If the shared clip cannot touch the overlap, applying it to
+                // each paint cannot compound antialiasing at that boundary.
+                const overlap = {
+                  x: Math.max(a.rect.x, b.rect.x) - margin,
+                  y: Math.max(a.rect.y, b.rect.y) - margin,
+                  width:
+                    Math.min(a.rect.x + a.rect.width, b.rect.x + b.rect.width) -
+                    Math.max(a.rect.x, b.rect.x) +
+                    margin * 2,
+                  height:
+                    Math.min(a.rect.y + a.rect.height, b.rect.y + b.rect.height) -
+                    Math.max(a.rect.y, b.rect.y) +
+                    margin * 2,
+                }
+                const sharedAncestor = sameClip(clip, matching)
+                if (sharedAncestor && promoted.some((other) => sameClip(clip, other))) continue
+                if (
+                  sharedAncestor &&
+                  common.length + promoted.length < MAX_SCENE_CLIPS &&
+                  isProvenAncestorClip(owner, clip, frame)
+                ) {
+                  promoted.push(clip)
+                  continue
+                }
+                if (
+                  (!sharedAncestor || clip.owner === owner) &&
+                  clip.space === space &&
+                  roundedClipContainsRect(clip.rect, clip.radius, clip.roundness ?? 2, overlap)
+                )
+                  continue
+                return unsupported('Opacity group has an ambiguous nested clip')
               }
-              const sharedAncestor = sameClip(clip, matching)
-              if (sharedAncestor && promoted.some((other) => sameClip(clip, other))) continue
-              if (
-                sharedAncestor &&
-                common.length + promoted.length < MAX_SCENE_CLIPS &&
-                isProvenAncestorClip(owner, clip, frame)
-              ) {
-                promoted.push(clip)
-                continue
-              }
-              if (
-                (!sharedAncestor || clip.owner === owner) &&
-                clip.space === space &&
-                roundedClipContainsRect(clip.rect, clip.radius, clip.roundness ?? 2, overlap)
-              )
-                continue
-              return unsupported('Opacity group has an ambiguous nested clip')
             }
           }
         }
@@ -536,9 +574,11 @@ export function createOpacityGroupPainter() {
         const unclipped = { ...item, opacity: preservePaintAlpha ? item.opacity : 1 }
         delete unclipped.clip
         delete unclipped.clips
-        const remaining = (stacks[index]?.slice(prefixLength) ?? []).filter(
-          (clip) => !promoted.some((outer) => sameClip(outer, clip))
-        )
+        const remaining = shared
+          ? []
+          : (remainingStacks[index] ?? []).filter(
+              (clip) => !promoted.some((outer) => sameClip(outer, clip))
+            )
         if (remaining.length) unclipped.clips = remaining
         return unclipped
       })

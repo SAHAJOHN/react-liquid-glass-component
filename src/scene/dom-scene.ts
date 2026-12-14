@@ -290,7 +290,8 @@ function translationOnlyTransform(style: CSSStyleDeclaration): boolean {
 function boundedMaskedSubtree(
   element: HTMLElement,
   style: CSSStyleDeclaration,
-  readStyle: StyleReader
+  readStyle: StyleReader,
+  shouldSkip: (element: Element) => boolean
 ): boolean {
   const maxProofNodes = 128
   const initial = (value: string | undefined, expected: string) => !value || value === expected
@@ -341,7 +342,9 @@ function boundedMaskedSubtree(
     let count = 0
     while (pending.length) {
       const current = pending.pop()
-      if (!current || ++count > maxProofNodes || current.shadowRoot) return false
+      if (!current || ++count > maxProofNodes) return false
+      if (current !== element && shouldSkip(current)) continue
+      if (current.shadowRoot) return false
       if (
         (current.tagName === 'DIALOG' && current.hasAttribute('open')) ||
         current.hasAttribute('popover')
@@ -787,6 +790,35 @@ export function createSceneCompiler(
       type Edges = { left: number; top: number; right: number; bottom: number }
       const descendantBounds = new WeakMap<Element, { bounds?: Edges; uncertain: boolean }>()
       const hasOverlappingDescendant = (element: Element, target: Edges): boolean => {
+        const disjoint = (r: Edges) =>
+          r.left >= target.right ||
+          r.top >= target.bottom ||
+          r.right <= target.left ||
+          r.bottom <= target.top
+        // Step through single-child wrappers only while their own paint is
+        // disjoint. Skipping the subtree still requires a complete clip proof.
+        while (element.childElementCount) {
+          const clip = readBoundedPaintRect(element)
+          if (clip) {
+            if (
+              !disjoint({
+                left: clip.x,
+                top: clip.y,
+                right: clip.x + clip.width,
+                bottom: clip.y + clip.height,
+              })
+            )
+              break
+            liveGeometry = true
+            return false
+          }
+          const child = element.firstElementChild
+          if (!child || child.nextElementSibling) break
+          if (shouldSkipCapture(child)) return false
+          if (!disjoint(readRect(child))) break
+          element = child
+        }
+        if (!element.childElementCount) return false
         let cached = descendantBounds.get(element)
         const descendants = readDescendants(element)
         if (!cached) {
@@ -1197,6 +1229,7 @@ export function createSceneCompiler(
         )
         if (children.length !== 1 || !(children[0] instanceof HTMLImageElement)) return undefined
         const image = children[0]
+        if (shouldSkipCapture(image)) return undefined
         const imageStyle = readStyle(image)
         const imageBounds = readRect(image)
         if (
@@ -1517,26 +1550,33 @@ export function createSceneCompiler(
           }
           return
         }
-        const key = textKey(
-          node,
-          parent,
-          bounds,
-          style,
-          ratio,
-          `${geometry.scaleX}|${geometry.scaleY}`
-        )
-        const bitmap = paintCached(
-          textCache,
-          node,
-          key,
-          () => paintText(node, bounds, style, ratio, geometry.scaleX, geometry.scaleY),
-          issues
-        )
-        items.push({
-          kind: 'sprite',
-          ...base(toRect(bounds, geometry.space, frame), geometry),
-          bitmap,
-        })
+        const rect = toRect(bounds, geometry.space, frame)
+        const paint = () =>
+          paintCached(
+            textCache,
+            node,
+            textKey(node, parent, bounds, style, ratio, `${geometry.scaleX}|${geometry.scaleY}`),
+            () => paintText(node, bounds, style, ratio, geometry.scaleX, geometry.scaleY),
+            issues
+          )
+        if (
+          geometry.opacity < 1 &&
+          !geometry.masked &&
+          !fixedContainer &&
+          sceneSamplingRelation(rect, geometry.space, frame, sourceRegions) === 'outside'
+        ) {
+          // The enclosing opacity group decides visibility from every paint's
+          // bounds, including shadows. Only a retained group needs the glyphs.
+          // Both group compositors consume the bitmap synchronously.
+          let bitmap: HTMLCanvasElement | undefined
+          items.push({
+            kind: 'sprite',
+            ...base(rect, geometry),
+            get bitmap() {
+              return (bitmap ??= paint())
+            },
+          })
+        } else items.push({ kind: 'sprite', ...base(rect, geometry), bitmap: paint() })
       }
 
       const walk = (element: Element, inherited: Geometry) => {
@@ -1726,7 +1766,9 @@ export function createSceneCompiler(
           Math.abs(inherited.scaleX - inherited.scaleY) < 0.00001 &&
           inherited.brightness === 1 &&
           !inherited.filtered &&
-          style.position !== 'fixed' &&
+          // The isolated root resolves its own fixed position. It cannot
+          // reconstruct a containing block or a clip outside that capture.
+          (style.position !== 'fixed' || (!inherited.transformed && !inherited.clips?.length)) &&
           geometry.scaleX > 0 &&
           Math.abs(geometry.scaleX - geometry.scaleY) < 0.00001 &&
           !deferredTransformIssue
@@ -1819,31 +1861,8 @@ export function createSceneCompiler(
                   (target) => target.element instanceof HTMLAnchorElement
                 )
                 if (!captured.issues.length && !captured.media.length && safeTargets) {
-                  const group = composeBlurredGroup({
-                    owner: element,
-                    items: captured.scene.items.map((item) => ({
-                      ...item,
-                      opacity: geometry.opacity * item.opacity,
-                    })),
-                    inheritedOpacity: inherited.opacity,
-                    groupOpacity: ownOpacity,
-                    sigma: radius * geometry.scaleX,
-                    rasterScale: frame.pixelRatio,
-                    maxTextureSize: 2048,
-                    validatedInnerClipOwners: clips,
-                    immutableRevision: compiler,
-                  })
-                  if (group.status === 'ready') {
-                    items.push({
-                      ...group.item,
-                      ...(inherited.clips?.length ? { clips: inherited.clips } : {}),
-                    })
-                    targets.push(...captured.targets)
-                    incompleteCapture = true
-                    liveGeometry = true
-                    return
-                  }
-                  const hasNestedFilter = captured.scene.items.some(
+                  const capturedItems = captured.scene.items
+                  const hasNestedFilter = capturedItems.some(
                     (item) =>
                       item.kind === 'filtered-group' ||
                       item.kind === 'backdrop' ||
@@ -1853,7 +1872,7 @@ export function createSceneCompiler(
                     const nested = planFilteredGroup({
                       owner: element,
                       validatedInnerClipOwners: clips,
-                      items: captured.scene.items,
+                      items: capturedItems,
                       sigma: radius * geometry.scaleX,
                       rasterScale: frame.pixelRatio,
                       opacity: geometry.opacity,
@@ -1863,6 +1882,34 @@ export function createSceneCompiler(
                     })
                     if (nested.status === 'ready') {
                       items.push(nested.item)
+                      targets.push(...captured.targets)
+                      incompleteCapture = true
+                      liveGeometry = true
+                      return
+                    }
+                  } else {
+                    const group = composeBlurredGroup({
+                      owner: element,
+                      items:
+                        geometry.opacity === 1
+                          ? capturedItems
+                          : capturedItems.map((item) => ({
+                              ...item,
+                              opacity: geometry.opacity * item.opacity,
+                            })),
+                      inheritedOpacity: inherited.opacity,
+                      groupOpacity: ownOpacity,
+                      sigma: radius * geometry.scaleX,
+                      rasterScale: frame.pixelRatio,
+                      maxTextureSize: 2048,
+                      validatedInnerClipOwners: clips,
+                      immutableRevision: compiler,
+                    })
+                    if (group.status === 'ready') {
+                      items.push({
+                        ...group.item,
+                        ...(inherited.clips?.length ? { clips: inherited.clips } : {}),
+                      })
                       targets.push(...captured.targets)
                       incompleteCapture = true
                       liveGeometry = true
@@ -2349,12 +2396,13 @@ export function createSceneCompiler(
               onlyBoundedEffects &&
               element instanceof HTMLElement &&
               (boundedLeafEffects(element, style) ||
-                boundedMaskedSubtree(element, style, readStyle))
+                boundedMaskedSubtree(element, style, readStyle, shouldSkipCapture))
             ) {
               // A masked carousel can reach the lens before its lazy images finish.
               // Use only the URL already selected by the browser, never the srcset fallback.
               if (samplingRelationToRegions(bounds, warmSourceRegions) === 'inside') {
                 for (const image of element.getElementsByTagName('img')) {
+                  if (shouldSkipCapture(image)) continue
                   if (image.complete || !image.currentSrc || !image.naturalWidth) continue
                   if (samplingRelationToRegions(readRect(image), warmSourceRegions) === 'inside')
                     assets.prime(image.currentSrc, image.naturalWidth, image.naturalHeight)
@@ -2371,7 +2419,7 @@ export function createSceneCompiler(
               inherited.opacity === 1 &&
               geometry.scaleX === 1 &&
               geometry.scaleY === 1 &&
-              boundedMaskedSubtree(element, style, readStyle)
+              boundedMaskedSubtree(element, style, readStyle, shouldSkipCapture)
             ) {
               const properties = [
                 'mask-image',
@@ -2426,6 +2474,7 @@ export function createSceneCompiler(
               readStyle,
               hasOverlappingDescendant,
               readOrderedChildren,
+              readBoundedPaintRect,
               () => outsideClippedStacking(element),
               () => {
                 liveGeometry = true
@@ -3583,8 +3632,10 @@ export function createSceneCompiler(
                 z: 0,
               })
             } else {
-              for (const node of element.childNodes)
+              for (const node of element.childNodes) {
+                if (node instanceof Element && shouldSkipCapture(node)) continue
                 children.push({ kind: 'node', node, z: z(node) })
+              }
             }
             const after = pseudo('::after')
             if (after) children.push(after)
@@ -3990,6 +4041,7 @@ function inspectStackingOrder(
     target: { left: number; top: number; right: number; bottom: number }
   ) => boolean,
   readOrderedChildren: (element: Element) => { children: Element[]; levels: Map<Element, number> },
+  readBoundedPaintRect: (element: Element) => SceneRect | null,
   outsideClippedStacking: () => boolean,
   markLiveGeometry: () => void
 ) {
@@ -4013,7 +4065,8 @@ function inspectStackingOrder(
     issues.add('Escaping negative stacking order requires native HTML rendering')
     return
   }
-  const clipped = getBoundedRelativePaintRect(element, root, readStyle)
+  if (outsideClippedStacking()) return
+  const clipped = readBoundedPaintRect(element)
   if (clipped) markLiveGeometry()
   const raw = readRect(element)
   const bounds = clipped
@@ -4047,7 +4100,6 @@ function inspectStackingOrder(
       if (!sibling || level(sibling) >= zIndex || readStyle(sibling).visibility !== 'visible')
         continue
       if (overlaps(sibling) || hasOverlappingDescendant(sibling, bounds)) {
-        if (outsideClippedStacking()) return
         issues.add('Escaping descendant stacking order requires native HTML rendering')
         return
       }

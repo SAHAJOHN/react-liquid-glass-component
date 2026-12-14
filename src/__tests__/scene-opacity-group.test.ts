@@ -38,9 +38,114 @@ function setup() {
   return { bitmap, owner, sprite, solid, painter, input, context, calls }
 }
 
+function countRectReads(item: SceneItem, reads: { value: number }): SceneItem {
+  const rect = item.rect
+  Object.defineProperty(item, 'rect', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      reads.value += 1
+      return rect
+    },
+  })
+  return item
+}
+
 afterEach(() => vi.restoreAllMocks())
 
 describe('opacity group compositor', () => {
+  it('keeps shared and empty clip stacks linear in paint-bound reads', () => {
+    const { painter, input, owner, sprite, solid } = setup()
+    const sharedClip: SceneClip = {
+      space: 'document',
+      rect: { x: 0, y: 0, width: 300, height: 600 },
+      radius: 0,
+      owner,
+    }
+    const paintCount = 32
+    const ancestor = document.createElement('section')
+    ancestor.append(owner)
+    const proof = vi.spyOn(owner, 'querySelectorAll')
+    for (const clips of [[], [sharedClip], [{ ...sharedClip, owner: ancestor }]]) {
+      const reads = { value: 0 }
+      const items = Array.from({ length: paintCount }, (_, index) =>
+        countRectReads({ ...(index % 2 ? solid : sprite), clips }, reads)
+      )
+      const result = painter.compose({ ...input, items, preferGpu: true })
+      expect(result.status).toBe('ready')
+      expect(reads.value).toBeLessThan(paintCount * 4)
+    }
+    expect(proof).not.toHaveBeenCalled()
+  })
+
+  it('retains suffix matching for compatible owners and rejects unknown provenance', () => {
+    const { painter, input, owner, sprite, solid } = setup()
+    const childOwner = document.createElement('div')
+    const compatible: SceneClip = {
+      space: 'document',
+      rect: { x: 12, y: 21, width: 10, height: 5 },
+      radius: 1,
+      owner: childOwner,
+    }
+    const incompatible: SceneClip = { ...compatible, owner }
+    const unknownOwner: SceneClip = {
+      space: compatible.space,
+      rect: compatible.rect,
+      radius: compatible.radius,
+    }
+    const separate = painter.compose({
+      ...input,
+      preferGpu: true,
+      items: [
+        { ...sprite, clips: [compatible] },
+        { ...solid, clips: [{ ...compatible, owner: document.createElement('div') }] },
+      ],
+    })
+    expect(separate.status).toBe('ready')
+    const matching = painter.compose({
+      ...input,
+      preferGpu: true,
+      items: [
+        { ...sprite, clips: [incompatible] },
+        { ...solid, clips: [incompatible] },
+        { ...solid, clips: [unknownOwner] },
+      ],
+    })
+    expect(matching).toMatchObject({
+      status: 'unsupported',
+      reason: 'Opacity group has an ambiguous nested clip',
+    })
+  })
+
+  it('skips pair comparisons when the owner clip surrounds all antialiased paints', () => {
+    const { owner, painter, input, sprite } = setup()
+    const clip: SceneClip = {
+      space: 'document',
+      owner,
+      rect: { x: 0, y: 0, width: 300, height: 300 },
+      radius: 0,
+    }
+    const extra: SceneClip = {
+      space: 'document',
+      rect: { x: 0, y: 0, width: 14, height: 25 },
+      radius: 0,
+    }
+    const reads = { value: 0 }
+    const items = Array.from({ length: 32 }, (_, i) =>
+      countRectReads({ ...sprite, clips: i ? [{ ...clip }] : [extra, clip] }, reads)
+    )
+    const query = vi.spyOn(owner, 'querySelectorAll')
+    const result = painter.compose({ ...input, items, preferGpu: true })
+    expect(result.status).toBe('ready')
+    expect(reads.value).toBeLessThan(128)
+    expect(query).not.toHaveBeenCalled()
+    expect(
+      result.status === 'ready' &&
+        result.item.kind === 'opacity-group' &&
+        result.item.items[0]?.clips
+    ).toEqual([extra, clip])
+  })
+
   it('accepts an owner clip when overlapping paint is entirely inside its coverage', () => {
     const { painter, input, owner, sprite, solid } = setup()
     const clip: SceneClip = {

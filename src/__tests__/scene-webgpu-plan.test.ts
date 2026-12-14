@@ -96,7 +96,55 @@ describe('WebGPU paint plan', () => {
     expect(plan(image, { ...lens, nativeLayer: canvas })).toBeNull()
     expect(plan(...Array.from({ length: 257 }, () => sprite), lens)).toBeNull()
   })
-  it('leaves Gaussian sprites and nested effects to the full compositor', () => {
+  it('admits detached sprites with exact Gaussian bounds and preserves paint order', () => {
+    const bitmap = Object.assign(document.createElement('canvas'), { width: 370, height: 64 })
+    const blurred = {
+      ...sprite,
+      bitmap,
+      revision: 1,
+      rect: { x: -4, y: 10, width: 398, height: 92 },
+      blur: { kind: 'gaussian', sigma: 4, sourceRect: rect, rasterScale: 1 },
+    } satisfies SceneItem
+    const result = plan(image, blurred, sprite, lens)
+    expect(result?.paints).toEqual([image, blurred, sprite])
+    expect(result?.blurs?.get(bitmap)?.plan).toMatchObject({
+      textureWidth: 398,
+      textureHeight: 92,
+      insetPixelsX: 14,
+      insetPixelsY: 14,
+    })
+    const other = { ...blurred, bitmap: bitmap.cloneNode() as HTMLCanvasElement }
+    expect(plan(image, blurred, other, lens)?.blurs?.size).toBe(2)
+    expect(plan(image, blurred, blurred, lens)).toBeNull()
+    expect(plan(image, { ...blurred, revision: -1 }, lens)).toBeNull()
+    expect(plan(image, { ...blurred, rect: { ...blurred.rect, width: 397 } }, lens)).toBeNull()
+    expect(plan(image, { ...sprite, bitmap }, blurred, lens)).toBeNull()
+    expect(plan({ ...image, source: bitmap }, blurred, lens)).toBeNull()
+    expect(plan(image, { ...sprite, kind: 'opacity-group', items: [blurred] }, lens)).toBeNull()
+    document.body.append(bitmap)
+    expect(plan(image, blurred, lens)).toBeNull()
+    bitmap.remove()
+  })
+
+  it('limits the combined padded sprite storage and includes all filter passes', () => {
+    const paint = () =>
+      ({
+        ...sprite,
+        bitmap: Object.assign(document.createElement('canvas'), { width: 700, height: 580 }),
+        rect: { x: -14, y: -14, width: 728, height: 608 },
+        blur: {
+          kind: 'gaussian',
+          sigma: 4,
+          sourceRect: { x: 0, y: 0, width: 700, height: 580 },
+          rasterScale: 1,
+        },
+      }) satisfies SceneItem
+    expect(plan(image, paint(), lens)?.blurs?.size).toBe(1)
+    expect(plan(image, paint(), paint(), paint(), lens)).toBeNull()
+    expect(plan(image, paint(), ...Array.from({ length: 253 }, () => sprite), lens)).toBeNull()
+  })
+
+  it('leaves inconsistent Gaussian geometry and nested effects to the full compositor', () => {
     const blurred = {
       ...sprite,
       blur: { kind: 'gaussian', sigma: 4, sourceRect: rect, rasterScale: 1 },
@@ -106,6 +154,27 @@ describe('WebGPU paint plan', () => {
     const group = { ...sprite, sourceRect: rect, rasterScale: 1, items: [sprite] }
     expect(plan(image, { ...group, kind: 'clip-group' }, lens)).toBeNull()
     expect(plan(image, { ...group, kind: 'filtered-group', sigma: 2 }, lens)).toBeNull()
+  })
+  it('keeps live canvas acceleration until the expanded filter edge reaches the lens', () => {
+    const sourceRect = { x: 50, y: 760, width: 90, height: 50 }
+    const group = {
+      kind: 'filtered-group',
+      space: 'document',
+      opacity: 1,
+      sigma: 4,
+      rasterScale: 1,
+      sourceRect,
+      rect: { x: 36, y: 746, width: 118, height: 78 },
+      items: [{ ...sprite, space: 'document', rect: sourceRect }],
+    } satisfies SceneItem
+    const live = { ...image, rect: { x: 0, y: 0, width: 390, height: 1800 } }
+    const current = (scrollY: number) =>
+      planWebGpuScene(scene([live, group, lens]), { ...frame, scrollY }, frame.width, frame.height)
+    expect(current(603)?.paints).toEqual([live])
+    expect(current(604)).toBeNull()
+    expect(current(610)).toBeNull()
+    expect(current(603)?.sources.has(canvas)).toBe(true)
+    expect(plan(live, { ...group, rect: sourceRect }, lens)).toBeNull()
   })
   it('rejects invalid revisions and conflicting uses of a mutable canvas', () => {
     const updated = { ...sprite, revision: 1 }

@@ -381,6 +381,31 @@ describe('compiler stacking hoist integration', () => {
     compiler.dispose()
   })
 
+  it('avoids enumerating a disjoint clipped sibling until a child can escape', () => {
+    const { nav, content, overlay, styles, compile, compiler } = fixture()
+    styles.get(nav)!.zIndex = 'auto'
+    styles.get(content)!.position = 'relative'
+    styles.get(content)!.zIndex = '1'
+    styles.get(overlay)!.position = 'relative'
+    styles.get(overlay)!.zIndex = 'auto'
+    styles.get(overlay)!.overflowX = styles.get(overlay)!.overflowY = 'hidden'
+    vi.mocked(content.getBoundingClientRect).mockReturnValue(new DOMRect(10, 100, 100, 20))
+    vi.mocked(overlay.getBoundingClientRect).mockReturnValue(new DOMRect(10, 300, 100, 80))
+    const child = document.createElement('div')
+    overlay.append(child)
+    styles.set(child, style('child'))
+    vi.spyOn(child, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 100, 100, 20))
+    const queries = vi.spyOn(overlay, 'querySelectorAll')
+    const result = compile()
+    expect(result.issues).not.toContain(stackingError)
+    expect(queries).not.toHaveBeenCalledWith('*')
+    expect(result.liveGeometry).toBe(true)
+    styles.get(child)!.position = 'fixed'
+    expect(compile().issues).toContain(stackingError)
+    expect(queries).toHaveBeenCalledWith('*')
+    compiler.dispose()
+  })
+
   it('defers an off-region stacking conflict only when an entire clipped ancestor is proven outside', () => {
     const { root, owner, nav, pane, content, overlay, styles, compiler } = fixture()
     styles.get(nav)!.position = 'static'
@@ -403,8 +428,10 @@ describe('compiler stacking hoist integration', () => {
       compiler.compile(root, new Map([[pane, glass]]), frame, 'white', samplingRegion)
 
     expect(compile().issues).toContain(stackingError)
+    const queries = vi.spyOn(overlay, 'querySelectorAll')
     const outside = compile(region)
     expect(outside.issues).not.toContain(stackingError)
+    expect(queries).not.toHaveBeenCalledWith('*')
     expect(outside.liveGeometry).toBe(true)
     expect(compile({ ...region, width: Number.NaN }).issues).toContain(stackingError)
     const second = { x: 0, y: -400, width: 400, height: 100 }

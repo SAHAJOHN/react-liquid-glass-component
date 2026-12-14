@@ -11,6 +11,7 @@ interface AnimationRelevanceInput {
   panes: Iterable<HTMLElement>
   /** Captures validate this same world-space coverage both when built and reused. */
   allowMovingClip?: boolean
+  measurements?: ReturnType<typeof createAnimationMeasurements> | undefined
 }
 
 const metadata = new Set(['offset', 'computedOffset', 'easing', 'composite'])
@@ -142,6 +143,31 @@ function keyframeEffect(effect: AnimationEffect | null): effect is KeyframeEffec
   )
 }
 
+export function createAnimationMeasurements(source: HTMLElement) {
+  const styles = new WeakMap<Element, Map<string, CSSStyleDeclaration>>()
+  const bounds = new WeakMap<Element, SceneRect | null>()
+  const readStyle: typeof getComputedStyle = (element, pseudo) => {
+    let entry = styles.get(element)
+    if (!entry) {
+      entry = new Map()
+      styles.set(element, entry)
+    }
+    const key = pseudo ?? ''
+    const cached = entry.get(key)
+    if (cached) return cached
+    const value = getComputedStyle(element, pseudo)
+    entry.set(key, value)
+    return value
+  }
+  const readBounds = (element: Element): SceneRect | null => {
+    if (bounds.has(element)) return bounds.get(element) ?? null
+    const value = getBoundedRelativePaintRect(element, source, readStyle)
+    bounds.set(element, value)
+    return value
+  }
+  return { source, readStyle, readBounds }
+}
+
 /**
  * Only an explicit, empty native i element can be an animation-only geometry
  * anchor. Divs and custom elements can have an undetectable closed shadow tree,
@@ -236,6 +262,7 @@ export function hasRelevantAnimations({
   regions,
   panes,
   allowMovingClip = false,
+  measurements,
 }: AnimationRelevanceInput): boolean {
   const running = animations.filter((animation) => animation.playState === 'running')
   if (!running.length) return false
@@ -257,21 +284,8 @@ export function hasRelevantAnimations({
       targets.push(target)
     }
     const glass = Array.from(panes).filter((pane) => pane.isConnected && source.contains(pane))
-    const styleCache = new WeakMap<Element, Map<string, CSSStyleDeclaration>>()
-    const readStyle: typeof getComputedStyle = (element, pseudo) => {
-      let entry = styleCache.get(element)
-      if (!entry) {
-        entry = new Map()
-        styleCache.set(element, entry)
-      }
-      const key = pseudo ?? ''
-      const cached = entry.get(key)
-      if (cached) return cached
-      const style = getComputedStyle(element, pseudo)
-      entry.set(key, style)
-      return style
-    }
-    const boundsCache = new WeakMap<Element, SceneRect | null>()
+    const { readStyle, readBounds } =
+      measurements?.source === source ? measurements : createAnimationMeasurements(source)
     const stableCache = new WeakMap<Element, boolean>()
     const clipIsStable = (clip: Element) => {
       const cached = stableCache.get(clip)
@@ -309,7 +323,7 @@ export function hasRelevantAnimations({
         return true
       }
       if (allowMovingClip) {
-        const bounds = getBoundedRelativePaintRect(target, source, readStyle)
+        const bounds = readBounds(target)
         if (bounds && samplingRelationToRegions(bounds, regions) === 'outside') continue
       }
       let irrelevant = false
@@ -323,11 +337,7 @@ export function hasRelevantAnimations({
           !clipIsStable(clip)
         )
           continue
-        let bounds = boundsCache.get(clip)
-        if (bounds === undefined) {
-          bounds = getBoundedRelativePaintRect(clip, source, readStyle)
-          boundsCache.set(clip, bounds)
-        }
+        const bounds = readBounds(clip)
         if (bounds && samplingRelationToRegions(bounds, regions) === 'outside') {
           irrelevant = true
           break

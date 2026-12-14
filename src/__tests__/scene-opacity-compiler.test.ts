@@ -129,16 +129,35 @@ afterEach(() => vi.restoreAllMocks())
 
 describe('opacity group compiler integration', () => {
   it('skips rasterizing a fading group outside every source region, including its shadow', () => {
-    const { root, compiler, drawing } = fixture()
+    const { root, compiler, drawing, label } = fixture()
     const away = { x: 0, y: 400, width: 200, height: 60 }
     const shadow = { x: 30, y: 25, width: 90, height: 8 }
     const outside = compiler.compile(root, new Map(), frame, 'white', away)
     expect(outside.issues).toEqual([])
     expect(outside.liveGeometry).toBe(true)
     expect(drawing.drawImage).not.toHaveBeenCalled()
+    expect(paintContent.paintText).not.toHaveBeenCalled()
+    label.firstChild!.textContent = 'Second frame'
     const near = compiler.compile(root, new Map(), frame, 'white', away, [away, shadow])
     expect(near.issues).toEqual([])
-    expect(drawing.drawImage).toHaveBeenCalled()
+    expect(paintContent.paintText).toHaveBeenCalledOnce()
+    expect(vi.mocked(paintContent.paintText).mock.calls[0]?.[0].data).toBe('Second frame')
+    expect(drawing.drawImage).toHaveBeenCalledTimes(4)
+    expect(compiler.compile(root, new Map(), frame, 'white', shadow).issues).toEqual([])
+    expect(paintContent.paintText).toHaveBeenCalledOnce()
+    compiler.dispose()
+  })
+
+  it('keeps unmasked group text for reusable captures and invalid sampling regions', () => {
+    const { root, label, compiler } = fixture()
+    const away = { x: 0, y: 400, width: 200, height: 60 }
+    const captured = compiler.compile(root, new Map(), frame, 'white', away, [away], label)
+    expect(captured.issues).toEqual([])
+    expect(paintContent.paintText).toHaveBeenCalledOnce()
+    label.firstChild!.textContent = 'Changed'
+    const invalid = compiler.compile(root, new Map(), frame, 'white', { ...away, width: NaN })
+    expect(invalid.issues).toEqual([])
+    expect(paintContent.paintText).toHaveBeenCalledTimes(2)
     compiler.dispose()
   })
 

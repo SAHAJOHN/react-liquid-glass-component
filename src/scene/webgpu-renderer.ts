@@ -80,7 +80,7 @@ export async function createWebGpuRenderer(canvas: HTMLCanvasElement, onLost: ()
       return target.view
     }
 
-    const render = (scene: GlassScene, frame: SceneFrame) => {
+    const tryRender = (scene: GlassScene, frame: SceneFrame) => {
       // With several submissions still queued, hand this frame to WebGL.
       // A delayed GPU must not accumulate an unbounded queue of old scroll positions.
       if (lost || disposed || inFlight >= 3) return false
@@ -92,7 +92,11 @@ export async function createWebGpuRenderer(canvas: HTMLCanvasElement, onLost: ()
       // canvas scrolls past, but never switch for a static scene alone.
       if (!plan || (!plan.sources.size && !canvas.isConnected)) return false
       // Limit additional RGBA textures independently of the WebGL cache.
-      let pixels = 0
+      let pixels = plan.blurPixels
+      if (plan.blurs) {
+        for (const { plan: blur } of plan.blurs.values())
+          if (!allowed(blur.textureWidth, blur.textureHeight)) return false
+      }
       for (const bitmap of plan.bitmaps.keys()) {
         if (!allowed(bitmap.width, bitmap.height) || bitmap.isConnected || plan.sources.has(bitmap))
           return false
@@ -158,6 +162,7 @@ export async function createWebGpuRenderer(canvas: HTMLCanvasElement, onLost: ()
           }
         }
         const encoder = device.createCommandEncoder()
+        const blurred = studio.prepareSprites(encoder, plan.blurs)
         const begin = (target: Target, clear?: GPUColor) => {
           const pass = encoder.beginRenderPass({
             colorAttachments: [
@@ -176,6 +181,10 @@ export async function createWebGpuRenderer(canvas: HTMLCanvasElement, onLost: ()
           if (item.kind === 'media') {
             const media = live.get(item.source)!
             paint.draw(pass, item, media.texture, media.crop)
+          } else if (item.kind === 'sprite' && item.blur) {
+            const entry = blurred.get(item.bitmap)
+            if (!entry) throw new Error('Missing WebGPU sprite blur')
+            paint.draw(pass, item, entry.output)
           } else {
             const view =
               item.kind === 'sprite' ? upload(item.bitmap, undefined, item.revision) : null
@@ -219,7 +228,13 @@ export async function createWebGpuRenderer(canvas: HTMLCanvasElement, onLost: ()
       }
     }
     return {
-      render,
+      render(scene: GlassScene, frame: SceneFrame) {
+        const submitted = tryRender(scene, frame)
+        // A rejected scene can reconnect or edit a former detached source.
+        // Do not carry its filtered pixels across the WebGL handoff.
+        if (!submitted) studio.releaseSprites()
+        return submitted
+      },
       dispose() {
         if (disposed) return
         disposed = true

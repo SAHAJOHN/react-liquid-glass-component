@@ -176,6 +176,40 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 describe('scene renderer GPU sprite blur integration', () => {
+  it('keeps the blur key for a moved sprite and replaces it on a same-size pixel update', () => {
+    const { renderer, item } = fixture()
+    const paint = () => {
+      renderer.setScene({ background: [0, 0, 0, 1], items: [item] })
+      expect(renderer.render(frame)).toBe(true)
+      return mocked.render.mock.lastCall?.[0]
+    }
+    item.revision = 1
+    const first = paint()
+    expect(first.upload).toBeDefined()
+    if (!item.blur) throw new Error('Expected a blur')
+    item.rect = { ...item.rect, x: item.rect.x + 4 }
+    item.blur.sourceRect = { ...sourceRect, x: sourceRect.x + 4 }
+    expect(paint().upload).toBe(first.upload)
+    item.revision = 2
+    const changed = paint()
+    expect(changed.texture).toBe(first.texture)
+    expect(changed.upload).toBeDefined()
+    expect(changed.upload).not.toBe(first.upload)
+    renderer.dispose()
+  })
+
+  it('never reuses a blur for an application canvas after it detaches', () => {
+    const { renderer, item } = fixture()
+    document.body.append(item.bitmap)
+    for (let i = 0; i < 2; i++) {
+      renderer.setScene({ background: [0, 0, 0, 1], items: [item] })
+      expect(renderer.render(frame)).toBe(true)
+      expect(mocked.render.mock.lastCall?.[0].upload).toBeUndefined()
+      item.bitmap.remove()
+    }
+    renderer.dispose()
+  })
+
   it('leaves ordinary sprites on the original path without creating a blur pass', () => {
     const { renderer, item } = fixture()
     delete item.blur

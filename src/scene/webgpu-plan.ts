@@ -1,4 +1,4 @@
-import { proveBackdropSampling } from './backdrop-sampling'
+import { proveBackdropSampling, validatedBlurPlan } from './backdrop-sampling'
 import { sceneClips, viewportClip } from './clip-stack'
 import { samplingRelation, validSamplingRegion } from './sampling-boundary'
 import type { GlassScene, SceneFrame, SceneItem, SceneOpacityPaint, SceneRect } from './types'
@@ -11,6 +11,10 @@ export type WebGpuPaint =
   | (Extract<SceneOpacityPaint, { kind: 'media' }> & { source: HTMLCanvasElement })
 type Group = Omit<Extract<SceneItem, { kind: 'opacity-group' }>, 'items'> & {
   items: readonly WebGpuPaint[]
+}
+export interface WebGpuBlur {
+  revision: number | undefined
+  plan: NonNullable<ReturnType<typeof validatedBlurPlan>>
 }
 
 // The Studio normal and the body lens both point inward on each axis.
@@ -76,8 +80,12 @@ export function planWebGpuScene(
   const paints: (WebGpuPaint | Group)[] = []
   const sources = new Map<HTMLCanvasElement, SceneRect | null>()
   const bitmaps = new Map<HTMLCanvasElement, number | undefined>()
+  let blurs: Map<HTMLCanvasElement, WebGpuBlur> | undefined
+  let blurPixels = 0
+  const validRevision = (revision?: number) =>
+    revision === undefined || (Number.isSafeInteger(revision) && revision >= 0)
   function addBitmap(bitmap: HTMLCanvasElement, revision?: number) {
-    if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 0)) return false
+    if (!validRevision(revision)) return false
     if (bitmaps.has(bitmap)) return bitmaps.get(bitmap) === revision
     bitmaps.set(bitmap, revision)
     return true
@@ -90,7 +98,6 @@ export function planWebGpuScene(
       case 'solid':
         return true
       case 'sprite':
-        // The Studio blur is for the pane. A sprite's own blur needs a separate pass.
         return !item.blur && addBitmap(item.bitmap, item.revision)
       case 'media':
         if (item.fit !== 'fill' || !(item.source instanceof HTMLCanvasElement)) return false
@@ -120,9 +127,31 @@ export function planWebGpuScene(
       }
       paints.push({ ...item, items: children })
     } else if (!outside(item)) {
-      if (afterLens || !flat(item)) return null
+      if (afterLens) return null
+      // Count both filter passes and the final paint. Keep the same aggregate
+      // two-million-pixel filter limit as the isolated compositor.
+      if (item.kind === 'sprite' && item.blur) {
+        const { bitmap, revision } = item
+        count += 3
+        if (
+          blurs?.has(bitmap) ||
+          count > MAX_GPU_PAINTS ||
+          bitmap.isConnected ||
+          !validRevision(revision)
+        )
+          return null
+        const plan = validatedBlurPlan(item)
+        if (!plan) return null
+        blurPixels += 2 * plan.textureWidth * plan.textureHeight
+        if (blurPixels > 2_000_000) return null
+        blurs ??= new Map()
+        blurs.set(bitmap, { revision, plan })
+      } else if (!flat(item)) return null
       paints.push(item)
     }
   }
-  return { lens, paints, sources, bitmaps, region, bounds }
+  if (blurs) {
+    for (const bitmap of blurs.keys()) if (bitmaps.has(bitmap) || sources.has(bitmap)) return null
+  }
+  return { lens, paints, sources, bitmaps, region, bounds, blurs, blurPixels }
 }

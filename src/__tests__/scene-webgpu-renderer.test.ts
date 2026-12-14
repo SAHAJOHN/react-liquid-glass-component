@@ -4,6 +4,8 @@ import { createWebGpuRenderer } from '../scene/webgpu-renderer'
 import type * as Studio from '../scene/webgpu-studio'
 import type { GlassScene, SceneFrame, SceneItem } from '../scene/types'
 
+const releaseSprites = vi.hoisted(() => vi.fn())
+
 vi.mock('../scene/webgpu-paint', () => ({
   MAX_GPU_PAINTS: 256,
   createWebGpuPaint: async () => ({
@@ -16,7 +18,13 @@ vi.mock('../scene/webgpu-paint', () => ({
 }))
 vi.mock('../scene/webgpu-studio', async (importOriginal) => ({
   ...(await importOriginal<typeof Studio>()),
-  createWebGpuStudio: async () => ({ draw: vi.fn(), dispose: vi.fn() }),
+  createWebGpuStudio: async () => ({
+    prepareSprites: (encoder: GPUCommandEncoder, inputs?: Map<HTMLCanvasElement, unknown>) =>
+      new Map(Array.from(inputs?.keys() ?? [], (key) => [key, { output: {} }])),
+    releaseSprites,
+    draw: vi.fn(),
+    dispose: vi.fn(),
+  }),
 }))
 
 const frame: SceneFrame = { width: 800, height: 600, pixelRatio: 1, scrollX: 0, scrollY: 48 }
@@ -101,11 +109,33 @@ async function fixture() {
 }
 
 afterEach(() => {
+  releaseSprites.mockClear()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
 describe('WebGPU frame submission', () => {
+  it('expires filtered snapshots when a bitmap becomes live during a WebGL handoff', async () => {
+    const { scene, media, glass, renderer } = await fixture()
+    const bitmap = Object.assign(document.createElement('canvas'), { width: 600, height: 64 })
+    const label: SceneItem = {
+      kind: 'sprite',
+      bitmap,
+      rect: { x: 92, y: 42, width: 616, height: 80 },
+      space: 'viewport',
+      opacity: 0.5,
+      blur: { kind: 'gaussian', sourceRect: pane, sigma: 2, rasterScale: 1 },
+    }
+    const draw = () => renderer.render({ ...scene, items: [media, label, glass] }, frame)
+    expect(draw()).toBe(true)
+    expect(releaseSprites).not.toHaveBeenCalled()
+    document.body.append(bitmap)
+    expect(draw()).toBe(false)
+    bitmap.remove()
+    expect(releaseSprites).toHaveBeenCalledOnce()
+    expect(draw()).toBe(true)
+    renderer.dispose()
+  })
   it.each(['standalone', 'grouped'])(
     'refreshes a %s SVG canvas only when its pixel revision changes',
     async (mode) => {
@@ -140,6 +170,7 @@ describe('WebGPU frame submission', () => {
     const { scene, renderer, queue, completions } = await fixture()
     for (let i = 0; i < 3; i++) expect(renderer.render(scene, frame)).toBe(true)
     expect(renderer.render(scene, frame)).toBe(false)
+    expect(releaseSprites).toHaveBeenCalledOnce()
     expect(queue.submit).toHaveBeenCalledTimes(3)
     expect(queue.copyExternalImageToTexture).toHaveBeenCalledTimes(3)
     completions[0]!.resolve()

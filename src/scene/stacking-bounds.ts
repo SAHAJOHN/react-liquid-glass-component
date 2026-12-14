@@ -35,6 +35,8 @@ function clipMarginIsZero(style: CSSStyleDeclaration): boolean {
 
 function noPseudo(element: Element, readStyle: typeof getComputedStyle): boolean {
   try {
+    // Generated content can resolve attr(value) on a protected control.
+    if (element.closest('[data-liquid-glass-ignore]')) return false
     return (['::before', '::after'] as const).every((pseudo) => {
       const content = readStyle(element, pseudo).content
       return !content || content === 'none' || content === 'normal'
@@ -47,6 +49,7 @@ function noPseudo(element: Element, readStyle: typeof getComputedStyle): boolean
 function noEscapingDescendants(element: Element, readStyle: typeof getComputedStyle): boolean {
   for (const child of element.children) {
     if (omitted.has(child.tagName)) continue
+    if (child.hasAttribute('data-liquid-glass-ignore')) return false
     const style = readStyle(child)
     if (style.display === 'none' || child.hasAttribute('hidden')) continue
     // A fixed descendant can have a containing block outside this clip. Top

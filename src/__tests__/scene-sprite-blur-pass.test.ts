@@ -205,6 +205,54 @@ describe('sprite blur geometry plan', () => {
 })
 
 describe('transparent sprite blur pass', () => {
+  it('reuses only a matching upload until the pass writes another output', () => {
+    const { gl, pass, input } = fixture()
+    const stable = { ...input, upload: {} }
+    const first = pass.render(stable)
+    expect(first.status).toBe('ready')
+    expect(pass.render({ ...stable })).toEqual(first)
+    expect(gl.drawArrays).toHaveBeenCalledTimes(3)
+
+    // A filtered group's source is an FBO. Its texture object outlives its pixels.
+    expect(pass.render(input).status).toBe('ready')
+    expect(pass.render(input).status).toBe('ready')
+    expect(pass.render(stable).status).toBe('ready')
+    expect(gl.drawArrays).toHaveBeenCalledTimes(12)
+    expect(pass.render({ ...stable, upload: {} }).status).toBe('ready')
+    expect(gl.drawArrays).toHaveBeenCalledTimes(15)
+    pass.dispose()
+  })
+
+  it('invalidates the last blur for a new source, scale, radius or logical size', () => {
+    const { gl, pass, input } = fixture()
+    const stable = { ...input, upload: {} }
+    const next = [
+      stable,
+      { ...stable, texture: {} as WebGLTexture },
+      { ...stable, sigma: 1.9 },
+      { ...stable, width: 19.9, sigma: 1.9 },
+      { ...stable, width: 19.9, sigma: 1.9, rasterScale: 1.99 },
+      { ...stable, width: 21, textureWidth: 42 },
+    ]
+    for (const item of next) {
+      expect(pass.render(item).status).toBe('ready')
+      expect(pass.render(item).status).toBe('ready')
+    }
+    expect(gl.drawArrays).toHaveBeenCalledTimes(next.length * 3)
+    pass.dispose()
+  })
+
+  it('does not reuse a prior result after context loss or disposal', () => {
+    const { gl, pass, input } = fixture()
+    const stable = { ...input, upload: {} }
+    expect(pass.render(stable).status).toBe('ready')
+    gl.isContextLost.mockReturnValue(true)
+    expect(pass.render(stable).status).toBe('unsupported')
+    gl.isContextLost.mockReturnValue(false)
+    expect(pass.render(stable).status).toBe('unsupported')
+    expect(gl.deleteTexture).toHaveBeenCalledTimes(4)
+  })
+
   it('copies into transparent padding and performs two premultiplied blur draws', () => {
     const { gl, pass, input } = fixture()
     const output = pass.render(input)

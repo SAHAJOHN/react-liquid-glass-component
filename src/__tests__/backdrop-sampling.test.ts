@@ -54,6 +54,36 @@ function splitProof(items: SceneItem[], regions: readonly SceneRect[], f: SceneF
 }
 
 describe('glass-only backdrop sampling proof', () => {
+  it('keeps a nested backdrop in its own filter target and still includes scene dependencies', () => {
+    const sourceRect = { x: 36, y: 42, width: 30, height: 20 }
+    const local = backdrop(sourceRect, 8)
+    const shared = { sourceRect, rasterScale: 1, space: 'viewport' as const, opacity: 1 }
+    const clip = {
+      ...shared,
+      kind: 'clip-group',
+      rect: sourceRect,
+      items: [local],
+    } satisfies SceneItem
+    const filter = {
+      ...shared,
+      kind: 'filtered-group',
+      rect: { x: 28, y: 34, width: 46, height: 36 },
+      sigma: 2,
+      items: [clip],
+    } satisfies SceneItem
+    const base = backdrop({ x: 0, y: 0, width: 100, height: 100 }, 2)
+    const ordinary = proof([base, glass])
+    const result = proof([base, filter, glass])
+    expect(result?.needed).toEqual(new Set([base]))
+    expect(result?.sourceRegions).toEqual(ordinary?.sourceRegions)
+    expect(result?.outputRegions.has(local)).toBe(false)
+    expect(proof([clip, glass])).toBeNull()
+    expect(proof([{ ...filter, rect: sourceRect }, glass])).toBeNull()
+    expect(proof([{ ...filter, sigma: NaN }, glass])).toBeNull()
+    expect(proof([{ ...filter, rasterScale: 0 }, glass])).toBeNull()
+    expect(proof([{ ...filter, sourceRect: { ...sourceRect, x: Infinity } }, glass])).toBeNull()
+  })
+
   it('exposes the complete source footprint including every accumulated blur halo', () => {
     const earlier = backdrop({ x: 0, y: 0, width: 100, height: 100 }, 3)
     const later = backdrop({ x: 0, y: 0, width: 100, height: 100 }, 6)

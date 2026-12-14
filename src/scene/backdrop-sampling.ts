@@ -1,4 +1,5 @@
 import { glassSamplingRegion, glassSamplingRegions } from './continuity'
+import { planSpriteBlur } from './sprite-blur-pass'
 import type { SceneFrame, SceneItem, SceneRect } from './types'
 
 type Backdrop = Extract<SceneItem, { kind: 'backdrop' }>
@@ -27,6 +28,38 @@ const validRect = (r: SceneRect) =>
   [r.x, r.y, r.width, r.height, r.x + r.width, r.y + r.height].every(Number.isFinite) &&
   r.width > 0 &&
   r.height > 0
+
+// A CSS filter starts a transparent target. Even a backdrop inside the filter
+// reads only that target. Its contribution to the outer scene is the entire
+// padded output, never the smaller source box or an individual child.
+export function validatedBlurPlan(item: Extract<SceneItem, { kind: 'filtered-group' | 'sprite' }>) {
+  const filter = item.kind === 'sprite' ? item.blur : item
+  if (!filter) return null
+  const { sourceRect: source, rasterScale, sigma } = filter
+  const { rect } = item
+  if (!validRect(source) || !validRect(rect)) return null
+  const plan = planSpriteBlur({
+    width: source.width,
+    height: source.height,
+    textureWidth:
+      item.kind === 'sprite' ? item.bitmap.width : Math.ceil(source.width * rasterScale),
+    textureHeight:
+      item.kind === 'sprite' ? item.bitmap.height : Math.ceil(source.height * rasterScale),
+    sigma,
+    rasterScale,
+    maxTextureSize: 2048,
+  })
+  if (
+    plan.status !== 'ready' ||
+    plan.kind !== 'blur' ||
+    rect.x !== source.x - plan.insetX ||
+    rect.y !== source.y - plan.insetY ||
+    rect.width !== plan.width ||
+    rect.height !== plan.height
+  )
+    return null
+  return plan
+}
 
 function intersection(a: SceneRect, b: SceneRect): SceneRect | null {
   const x = Math.max(a.x, b.x)
@@ -109,14 +142,15 @@ export function proveBackdropSampling({
   )
     return null
 
-  // Groups preserve their children's paint order; a first backdrop or glass
-  // inside one can still sample earlier pixels from the main scene.
-  // Recursive filter groups are self-contained but require their own proof.
-  // Keep the conservative full-scene render until that proof exists.
-  if (items.some((item) => item.kind === 'filtered-group' || item.kind === 'clip-group'))
-    return null
   const paints: SceneItem[] = []
   for (const item of items) {
+    if (item.kind === 'filtered-group') {
+      if (!validatedBlurPlan(item)) return null
+      continue
+    }
+    // A clip alone does not isolate the backdrop. Opacity groups may
+    // sample earlier paints and must preserve their children's order.
+    if (item.kind === 'clip-group') return null
     if (item.kind === 'opacity-group') paints.push(...item.items)
     else paints.push(item)
   }

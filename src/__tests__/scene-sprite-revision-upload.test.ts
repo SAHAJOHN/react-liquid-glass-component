@@ -144,6 +144,65 @@ function fixture() {
 afterEach(() => vi.restoreAllMocks())
 
 describe('revisioned sprite uploads', () => {
+  it('uploads a new detached sprite only when its pixels enter the sampled region', () => {
+    const { gl, renderer, scene, frame, bitmap, sprite } = fixture()
+    const samplingRegion = { x: 0, y: 0, width: 90, height: 32 }
+    const card = { ...sprite, rect: { x: 12, y: 62, width: 20, height: 20 } }
+    const uploads = () => gl.texImage2D.mock.calls.filter((call) => call.includes(bitmap))
+    renderer.setScene({ ...scene, items: [card], samplingRegion, renderRegions: [samplingRegion] })
+    expect(renderer.render(frame)).toBe(true)
+    expect(uploads()).toHaveLength(0)
+    expect(renderer.render({ ...frame, scrollY: 50 })).toBe(true)
+    expect(uploads()).toHaveLength(1)
+    expect(renderer.render({ ...frame, scrollY: 52 })).toBe(true)
+    expect(uploads()).toHaveLength(1)
+    renderer.dispose()
+  })
+
+  it('does not present a frame after a deferred upload failed', () => {
+    const { gl, renderer, scene, frame, sprite } = fixture()
+    const samplingRegion = { x: 0, y: 0, width: 90, height: 32 }
+    renderer.setScene({ ...scene, items: [], samplingRegion })
+    expect(renderer.render(frame)).toBe(true)
+    renderer.setScene({
+      ...scene,
+      items: [sprite],
+      samplingRegion,
+      renderRegions: [samplingRegion],
+    })
+    gl.getError.mockReturnValue(1282)
+    expect(renderer.render(frame)).toBe(false)
+    renderer.dispose()
+  })
+
+  it('keeps eager validation for masks, revisioned snapshots and shared bitmaps', () => {
+    const { gl, renderer, scene, sprite, bitmap } = fixture()
+    if (sprite.kind !== 'sprite') throw new Error('Expected sprite')
+    const samplingRegion = { x: 0, y: 70, width: 90, height: 20 }
+    const group: SceneItem = {
+      kind: 'opacity-group',
+      opacity: 0.8,
+      rect: sprite.rect,
+      space: sprite.space,
+      items: [sprite],
+      mask: { bitmap, space: sprite.space, rect: sprite.rect },
+    }
+    const set = (items: SceneItem[]) => {
+      gl.texImage2D.mockClear()
+      renderer.setScene({ ...scene, items, samplingRegion, renderRegions: [samplingRegion] })
+    }
+    const uploads = () => gl.texImage2D.mock.calls.filter((call) => call.includes(bitmap))
+    set([sprite])
+    expect(uploads()).toHaveLength(0)
+    set([sprite, group])
+    expect(uploads()).toHaveLength(1)
+    set([{ ...sprite, revision: 1 }])
+    expect(gl.texSubImage2D.mock.calls.some((call) => call.includes(bitmap))).toBe(true)
+    bitmap.width = 0
+    expect(() => set([sprite])).toThrow('Scene bitmap exceeds texture limits')
+    renderer.dispose()
+  })
+
   it('reuses the GPU texture and updates only changed revisions', () => {
     const { gl, renderer, scene, bitmap, sprite } = fixture()
     if (sprite.kind !== 'sprite') throw new Error('Expected sprite')

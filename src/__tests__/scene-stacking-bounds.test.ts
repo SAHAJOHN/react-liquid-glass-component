@@ -54,6 +54,22 @@ function fixture() {
 afterEach(() => vi.restoreAllMocks())
 
 describe('bounded relative stacking paint', () => {
+  it.each(['clip', 'descendant'])(
+    'does not resolve generated content on an ignored %s',
+    (where) => {
+      const { root, target, child } = fixture()
+      const protectedElement = where === 'clip' ? target : child
+      protectedElement.setAttribute('data-liquid-glass-ignore', '')
+      const reads = vi.fn()
+      const inspect = (element: Element, pseudo?: string | null) => {
+        if (element === protectedElement && pseudo) reads(pseudo)
+        return getComputedStyle(element, pseudo)
+      }
+      expect(getBoundedRelativePaintRect(target, root, inspect)).toBeNull()
+      expect(reads).not.toHaveBeenCalled()
+    }
+  )
+
   it('uses the supplied reader for target, descendants, ancestors, and pseudo-elements', () => {
     const { root, inner, target, child, styles } = fixture()
     const previous = vi.mocked(globalThis.getComputedStyle).getMockImplementation()!

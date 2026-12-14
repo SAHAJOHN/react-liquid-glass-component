@@ -368,6 +368,12 @@ The canvas can mount after the first ready frame, for example when a chart scrol
 The WebGL context stays the same throughout. WebGPU supports a single final shadowless Studio pane.
 On supported devices it samples a fresh video frame from a verified canvas or copies
 the required pixels from a declared sRGB 2D canvas. No new props are required.
+WebGPU can also composite independently blurred text and images over live canvases.
+It uses the same padded bounds and Gaussian weights as WebGL. The two passes for
+each visible image share a total budget of two million texture pixels across the scene.
+Moving an image can reuse its filtered pixels. Changing the image, its dimensions or
+the blur kernel requires a new pass. Nested filters that reach the sampling region
+still use WebGL. Switching between the two GPU renderers keeps the scene ready.
 WebGL continues drawing while the device initializes. WebGL also draws frames that need
 other effects, fail the source checks or encounter device loss. Both renderers share
 the same asset readiness checks and scene status events.
