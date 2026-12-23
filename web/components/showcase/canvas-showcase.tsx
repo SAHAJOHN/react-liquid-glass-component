@@ -189,7 +189,7 @@ const CanvasShowcaseStyled = styled(LiquidGlassScene)`
 
   .canvas-showcase__switch-off-dot {
     position: absolute;
-    right: 9px;
+    right: 8.5px;
     top: 50%;
     width: 9px;
     height: 9px;
@@ -201,6 +201,23 @@ const CanvasShowcaseStyled = styled(LiquidGlassScene)`
 
   .canvas-showcase__switch-wrap--on .canvas-showcase__switch-off-dot {
     opacity: 0;
+  }
+
+  .canvas-showcase__switch-on-dash {
+    position: absolute;
+    left: 13px;
+    top: 50%;
+    width: 3px;
+    height: 13px;
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.9);
+    transform: translate(-50%, -50%);
+    opacity: 0;
+    transition: opacity 0.2s ease;
+  }
+
+  .canvas-showcase__switch-wrap--on .canvas-showcase__switch-on-dash {
+    opacity: 1;
   }
 
   .canvas-showcase__switch-knob-pane {
@@ -411,6 +428,10 @@ const CanvasShowcaseStyled = styled(LiquidGlassScene)`
       min-height: 44px;
       padding: 10px 20px;
     }
+
+    .canvas-showcase__switch-group {
+      flex: 1 1 100%;
+    }
   }
 `
 
@@ -434,6 +455,17 @@ function useSpring(targetValue: number, response: number, dampingRatio: number, 
       : initialValue
   )
   const springRef = useRef({ value: initialValue, velocity: 0, target: targetValue, response, dampingRatio })
+  const frameRef = useRef<number | null>(null)
+
+  useEffect(
+    () => () => {
+      if (frameRef.current !== null) {
+        cancelAnimationFrame(frameRef.current)
+        frameRef.current = null
+      }
+    },
+    []
+  )
 
   useEffect(() => {
     const spring = springRef.current
@@ -443,30 +475,35 @@ function useSpring(targetValue: number, response: number, dampingRatio: number, 
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       spring.value = targetValue
       spring.velocity = 0
-      const frame = requestAnimationFrame(() => setValue(targetValue))
-      return () => cancelAnimationFrame(frame)
+      if (frameRef.current === null) {
+        frameRef.current = requestAnimationFrame(() => {
+          frameRef.current = null
+          setValue(springRef.current.target)
+        })
+      }
+      return
     }
-    let frame = 0
+    if (frameRef.current !== null) return
     let last = performance.now()
     const tick = (now: number) => {
-      const spring = springRef.current
+      const current = springRef.current
       const dt = Math.min((now - last) / 1000, 0.032)
       last = now
-      const omega = (2 * Math.PI) / spring.response
-      const acceleration = -omega * omega * (spring.value - spring.target) - 2 * spring.dampingRatio * omega * spring.velocity
-      spring.velocity += acceleration * dt
-      spring.value += spring.velocity * dt
-      if (Math.abs(spring.value - spring.target) < 0.0005 && Math.abs(spring.velocity) < 0.0005) {
-        spring.value = spring.target
-        spring.velocity = 0
-        setValue(spring.target)
+      const omega = (2 * Math.PI) / current.response
+      const acceleration = -omega * omega * (current.value - current.target) - 2 * current.dampingRatio * omega * current.velocity
+      current.velocity += acceleration * dt
+      current.value += current.velocity * dt
+      if (Math.abs(current.value - current.target) < 0.0005 && Math.abs(current.velocity) < 0.0005) {
+        current.value = current.target
+        current.velocity = 0
+        frameRef.current = null
+        setValue(current.target)
         return
       }
-      setValue(spring.value)
-      frame = requestAnimationFrame(tick)
+      setValue(current.value)
+      frameRef.current = requestAnimationFrame(tick)
     }
-    frame = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(frame)
+    frameRef.current = requestAnimationFrame(tick)
   }, [targetValue, response, dampingRatio])
 
   return value
@@ -545,10 +582,15 @@ function CopyControl({
   )
 }
 
-export default function CanvasShowcase() {
-  const [glareFollowsMouse, setGlareFollowsMouse] = useState(true)
-  const [edge, setEdge] = useState<EdgeOption>('bold')
-  const [motionPaused, setMotionPaused] = useState(false)
+function SwitchControl({
+  checked,
+  glareAngleMode,
+  onCommit,
+}: {
+  checked: boolean
+  glareAngleMode: 'interactive' | 'manual'
+  onCommit: (next: boolean) => void
+}) {
   const [knobDragX, setKnobDragX] = useState<number | null>(null)
   const [lensOn, setLensOn] = useState(false)
   const [visualOn, setVisualOn] = useState(true)
@@ -561,12 +603,8 @@ export default function CanvasShowcase() {
   const switchDraggedRef = useRef(false)
   const liftStartRef = useRef(0)
   const liftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const glareAngleMode = glareFollowsMouse ? 'interactive' : 'manual'
-  const edgeIndex = edgeOptions.findIndex((option) => option.id === edge)
-  const [segPressed, setSegPressed] = useState(false)
-  const [iconPressed, setIconPressed] = useState(false)
-  const [scrubTargetX, setScrubTargetX] = useState<number | null>(null)
-  const [scrubbing, setScrubbing] = useState(false)
+  const pendingDragXRef = useRef<number | null>(null)
+  const dragFrameRef = useRef<number | null>(null)
   const knobX = useSpring(
     knobDragX ?? (visualOn ? 22 : 0),
     knobDragX !== null ? 0.36 : 0.3,
@@ -574,13 +612,11 @@ export default function CanvasShowcase() {
     22
   )
   const knobLift = useSpring(lensOn ? 1 : 0, lensOn ? 0.23 : 0.5, lensOn ? 0.55 : 0.7, 0)
-  const pillX = useSpring(scrubTargetX ?? edgeIndex * 100, scrubbing ? 0.15 : 0.4, scrubbing ? 0.86 : 0.85, 100)
-  const pillScale = useSpring(segPressed ? 1.42 : 1, 0.25, 1, 1)
-  const iconScale = useSpring(iconPressed ? 1.386 : 1, iconPressed ? 0.25 : 0.45, iconPressed ? 0.7 : 0.4, 1)
 
   useEffect(
     () => () => {
       if (liftTimerRef.current !== null) clearTimeout(liftTimerRef.current)
+      if (dragFrameRef.current !== null) cancelAnimationFrame(dragFrameRef.current)
     },
     []
   )
@@ -593,19 +629,28 @@ export default function CanvasShowcase() {
     return raw
   }
 
-  const onSwitchPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+  const cancelPendingDrag = () => {
+    if (dragFrameRef.current !== null) {
+      cancelAnimationFrame(dragFrameRef.current)
+      dragFrameRef.current = null
+    }
+    pendingDragXRef.current = null
+  }
+
+  const onSwitchPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return
     if (liftTimerRef.current !== null) clearTimeout(liftTimerRef.current)
     liftStartRef.current = performance.now()
     setLensOn(true)
-    setVisualOn(glareFollowsMouse)
+    setVisualOn(checked)
     switchDragRef.current = {
       startX: event.clientX,
-      startChecked: glareFollowsMouse,
+      startChecked: checked,
       armed: false,
       didFlip: false,
     }
-    setKnobDragX(glareFollowsMouse ? 22 : 0)
+    cancelPendingDrag()
+    setKnobDragX(checked ? 22 : 0)
     try {
       event.currentTarget.setPointerCapture(event.pointerId)
     } catch {
@@ -613,11 +658,17 @@ export default function CanvasShowcase() {
     }
   }
 
-  const onSwitchPointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
+  const onSwitchPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = switchDragRef.current
     if (!drag) return
     const dx = event.clientX - drag.startX
-    setKnobDragX(rubberBand((drag.startChecked ? 22 : 0) + dx))
+    pendingDragXRef.current = rubberBand((drag.startChecked ? 22 : 0) + dx)
+    if (dragFrameRef.current === null) {
+      dragFrameRef.current = requestAnimationFrame(() => {
+        dragFrameRef.current = null
+        if (pendingDragXRef.current !== null) setKnobDragX(pendingDragXRef.current)
+      })
+    }
     const toward = drag.startChecked ? -dx : dx
     if (toward < 0) {
       drag.armed = false
@@ -631,9 +682,10 @@ export default function CanvasShowcase() {
     }
   }
 
-  const endSwitchDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
+  const endSwitchDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = switchDragRef.current
     if (!drag) return
+    cancelPendingDrag()
     const dx = event.clientX - drag.startX
     const toward = drag.startChecked ? -dx : dx
     let visual = visualOn
@@ -646,7 +698,7 @@ export default function CanvasShowcase() {
     switchDraggedRef.current = true
     switchDragRef.current = null
     setVisualOn(committed)
-    setGlareFollowsMouse(committed)
+    onCommit(committed)
     setKnobDragX(null)
     if (liftTimerRef.current !== null) clearTimeout(liftTimerRef.current)
     const remaining = Math.max(0, liftStartRef.current + 235 - performance.now())
@@ -658,9 +710,83 @@ export default function CanvasShowcase() {
       switchDraggedRef.current = false
       return
     }
-    setVisualOn(!glareFollowsMouse)
-    setGlareFollowsMouse(!glareFollowsMouse)
+    const next = !checked
+    setVisualOn(next)
+    onCommit(next)
   }
+
+  return (
+    <div
+      className="canvas-showcase__control-group canvas-showcase__switch-group"
+      style={{ touchAction: 'none' }}
+      onPointerDown={onSwitchPointerDown}
+      onPointerMove={onSwitchPointerMove}
+      onPointerUp={endSwitchDrag}
+      onPointerCancel={endSwitchDrag}
+    >
+      <span className="canvas-showcase__control-label" id="glare-switch-label">
+        Glare follows mouse
+      </span>
+      <span
+        className={`canvas-showcase__switch-wrap ${visualOn ? 'canvas-showcase__switch-wrap--on' : ''}`}
+      >
+        <LiquidGlass
+          {...GLASS_STUDIO_DEFAULTS}
+          refThickness={6}
+          shapeRadius={100}
+          shapeRoundness={2}
+          glareAngleMode={glareAngleMode}
+          className="canvas-showcase__switch-pane"
+        >
+          <span className="canvas-showcase__switch-track" aria-hidden="true" />
+          <span className="canvas-showcase__switch-off-dot" aria-hidden="true" />
+          <span className="canvas-showcase__switch-on-dash" aria-hidden="true" />
+        </LiquidGlass>
+        <LiquidGlass
+          {...GLASS_STUDIO_DEFAULTS}
+          tint={{ r: 255, g: 255, b: 255, a: 0.92 - 0.74 * knobLift }}
+          refThickness={Math.max(8, 10 - 2 * knobLift)}
+          refFresnelRange={30 + 5 * knobLift}
+          refFresnelFactor={20 - 14 * knobLift}
+          glareFactor={90 - 75 * knobLift}
+          magnification={1 - 0.22 * knobLift}
+          shapeRadius={100}
+          shapeRoundness={2}
+          glareAngleMode={glareAngleMode}
+          className="canvas-showcase__switch-knob-pane"
+          style={{
+            transform: `translateX(${knobX}px) scale(${1 + 0.5 * knobLift}, ${1 + 0.64 * knobLift})`,
+            boxShadow: `0 ${1 + 6 * knobLift}px ${3 + 3 * knobLift}px rgba(0, 0, 0, ${0.25 - 0.13 * knobLift})`,
+          }}
+        >
+          <span aria-hidden="true" />
+        </LiquidGlass>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={checked}
+          aria-labelledby="glare-switch-label"
+          className="canvas-showcase__switch-hit"
+          onClick={onSwitchClick}
+        />
+      </span>
+    </div>
+  )
+}
+
+export default function CanvasShowcase() {
+  const [glareFollowsMouse, setGlareFollowsMouse] = useState(true)
+  const [edge, setEdge] = useState<EdgeOption>('bold')
+  const [motionPaused, setMotionPaused] = useState(false)
+  const glareAngleMode = glareFollowsMouse ? 'interactive' : 'manual'
+  const edgeIndex = edgeOptions.findIndex((option) => option.id === edge)
+  const [segPressed, setSegPressed] = useState(false)
+  const [iconPressed, setIconPressed] = useState(false)
+  const [scrubTargetX, setScrubTargetX] = useState<number | null>(null)
+  const [scrubbing, setScrubbing] = useState(false)
+  const pillX = useSpring(scrubTargetX ?? edgeIndex * 100, scrubbing ? 0.15 : 0.4, scrubbing ? 0.86 : 0.85, 100)
+  const pillScale = useSpring(segPressed ? 1.42 : 1, 0.25, 1, 1)
+  const iconScale = useSpring(iconPressed ? 1.386 : 1, iconPressed ? 0.25 : 0.45, iconPressed ? 0.7 : 0.4, 1)
 
   const onSegmentedKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const keys = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End']
@@ -745,57 +871,11 @@ export default function CanvasShowcase() {
             />
           </div>
           <div className="canvas-showcase__controls-row">
-            <div className="canvas-showcase__control-group">
-              <span className="canvas-showcase__control-label" id="glare-switch-label">
-                Glare follows mouse
-              </span>
-              <span
-                className={`canvas-showcase__switch-wrap ${visualOn ? 'canvas-showcase__switch-wrap--on' : ''}`}
-              >
-                <LiquidGlass
-                  {...GLASS_STUDIO_DEFAULTS}
-                  refThickness={6}
-                  shapeRadius={100}
-                  shapeRoundness={2}
-                  glareAngleMode={glareAngleMode}
-                  className="canvas-showcase__switch-pane"
-                >
-                  <span className="canvas-showcase__switch-track" aria-hidden="true" />
-                  <span className="canvas-showcase__switch-off-dot" aria-hidden="true" />
-                </LiquidGlass>
-                <LiquidGlass
-                  {...GLASS_STUDIO_DEFAULTS}
-                  tint={{ r: 255, g: 255, b: 255, a: 0.92 - 0.74 * knobLift }}
-                  refThickness={Math.max(8, 10 - 2 * knobLift)}
-                  refFresnelRange={30 + 5 * knobLift}
-                  refFresnelFactor={20 - 14 * knobLift}
-                  glareFactor={90 - 75 * knobLift}
-                  magnification={1 - 0.22 * knobLift}
-                  shapeRadius={100}
-                  shapeRoundness={2}
-                  glareAngleMode={glareAngleMode}
-                  className="canvas-showcase__switch-knob-pane"
-                  style={{
-                    transform: `translateX(${knobX}px) scale(${1 + 0.5 * knobLift}, ${1 + 0.64 * knobLift})`,
-                    boxShadow: `0 ${1 + 6 * knobLift}px ${3 + 3 * knobLift}px rgba(0, 0, 0, ${0.25 - 0.13 * knobLift})`,
-                  }}
-                >
-                  <span aria-hidden="true" />
-                </LiquidGlass>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={glareFollowsMouse}
-                  aria-labelledby="glare-switch-label"
-                  className="canvas-showcase__switch-hit"
-                  onPointerDown={onSwitchPointerDown}
-                  onPointerMove={onSwitchPointerMove}
-                  onPointerUp={endSwitchDrag}
-                  onPointerCancel={endSwitchDrag}
-                  onClick={onSwitchClick}
-                />
-              </span>
-            </div>
+            <SwitchControl
+              checked={glareFollowsMouse}
+              glareAngleMode={glareAngleMode}
+              onCommit={setGlareFollowsMouse}
+            />
             <div className="canvas-showcase__control-group">
               <span className="canvas-showcase__control-label" id="edge-label">
                 Edge

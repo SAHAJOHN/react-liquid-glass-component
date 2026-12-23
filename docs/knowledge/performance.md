@@ -278,3 +278,43 @@ The original gate rule still fails because it requires at least 5% improvement o
 Older baseline sessions measured faster medians, down to 7.2ms.
 Session variance remains larger than the remaining deltas.
 Incremental compile reuse remains the next architectural lever for a clear margin.
+
+## Optimization pass 7 on 2026-12-23
+
+Idle pages with perpetual CSS animations recompiled and rendered every frame.
+The scene now throttles animation-only recompiles to about 29fps when the page is not scrolled.
+Scroll, dirty, resize, and fallback recovery frames still compile immediately.
+The throttle reads the frame start time and the last compile time.
+Fallback scenes are exempt so recovery is never delayed.
+
+Verification for this pass.
+Typecheck and lint pass.
+All 1579 tests pass.
+A drag test shows the switch knob following the pointer and committing on release.
+
+Idle CPU profile over the same 8 second window.
+Scripted animation time fell from 899ms to 384ms.
+Scene frame time fell from 841ms to 321ms.
+GPU task time fell from 160ms to 72ms.
+Scroll workload frameWorkP95 median is 7.5ms against 7.6ms for the fresh baseline.
+Scroll frames stay unthrottled, so interaction cost is unchanged.
+
+## Optimization pass 8 on 2026-12-23
+
+Drag feel on the demo switch comes from render scheduling, not from the spring constants.
+Pointer moves used to set parent state and restart the spring loop on every event.
+The spring hook now keeps one persistent loop per instance and only syncs targets.
+Switch drag state lives in its own component, so pointer moves no longer re-render the whole showcase.
+Pointer moves are coalesced to one update per animation frame.
+The idle compile throttle is now exempt while a pointer is active.
+The knob glass surface therefore tracks the finger at full frame rate during drag.
+Pressing anywhere in the switch row including the label now starts the same lift and drag.
+The switch button keeps its click handling for keyboard users.
+
+Verification for this pass.
+Typecheck and lint pass for the library and the web app.
+All 1579 tests pass.
+A label press shows the lifted knob and toggles on release.
+A knob drag follows the pointer and commits on release.
+Scroll workload frameWorkP95 median is 7.8ms in this session against 7.6ms for the fresh baseline.
+Sub-timings are at parity within session noise.

@@ -239,12 +239,14 @@ export function useScene(options: Options): void {
     let bounds: SceneRect | undefined
     let hostFixed = false
     let generation = 0
+    let lastCompileAt = 0
     let formValues = new Map<HTMLInputElement | HTMLTextAreaElement, string>()
     let statusKey = ''
     let redirected = false
     let wasAnimating = false
     let lost = false
     let scrollingUntil = 0
+    let pointerActive = false
     let appliedGlassClip = ''
     let hasCompleteFrame = false
     let elasticBaseline: ElasticGeometry | undefined
@@ -738,15 +740,18 @@ export function useScene(options: Options): void {
       }
       const captureInvalidated = !!scrollCapture && !projected
       if (captureInvalidated) scrollCapture = undefined
+      const idleThrottle =
+        !scrolled && !pointerActive && !compiled?.issues.length && now - lastCompileAt < 34
       const regularRemeasure =
         dirty ||
         captureInvalidated ||
         resized ||
         ancestorAnimating ||
         animating !== wasAnimating ||
-        ((scrolled || animating) && Boolean(compiled?.liveGeometry)) ||
+        ((scrolled || animating) && Boolean(compiled?.liveGeometry) && !idleThrottle) ||
         (!compiled?.issues.length &&
-          (animating || (scrolled && presentation === 'glass-only' && bouncing)))
+          ((animating && !idleThrottle) ||
+            (scrolled && presentation === 'glass-only' && bouncing)))
       const watches = compiled?.samplingWatches ?? []
       const checkSampling =
         !regularRemeasure &&
@@ -1015,6 +1020,7 @@ export function useScene(options: Options): void {
             }
             dirty = false
             generation += 1
+            lastCompileAt = now
             if (!compiled.issues.length) {
               renderer ??= makeRenderer()
               const scene = compiled.scene
@@ -1182,6 +1188,12 @@ export function useScene(options: Options): void {
       diagnostics?.onScroll(window)
       scrollingUntil = performance.now() + 120
       start()
+    }
+    const onPointerDown = () => {
+      pointerActive = true
+    }
+    const onPointerEnd = () => {
+      pointerActive = false
     }
     const viewportGeometry = () => {
       const viewport = window.visualViewport
@@ -1400,6 +1412,10 @@ export function useScene(options: Options): void {
     // Let the frame compare actual layout dimensions before rebuilding the DOM.
     window.addEventListener('resize', start)
     window.addEventListener('scroll', onWindowScroll, { passive: true })
+    window.addEventListener('pointerdown', onPointerDown, { passive: true })
+    window.addEventListener('pointerup', onPointerEnd, { passive: true })
+    window.addEventListener('pointercancel', onPointerEnd, { passive: true })
+    window.addEventListener('blur', onPointerEnd)
     window.visualViewport?.addEventListener('resize', onVisualViewportChange)
     window.visualViewport?.addEventListener('scroll', onVisualViewportChange)
     document.addEventListener('visibilitychange', onVisibility)
@@ -1432,6 +1448,10 @@ export function useScene(options: Options): void {
       source.removeEventListener('click', onClick, true)
       window.removeEventListener('resize', start)
       window.removeEventListener('scroll', onWindowScroll)
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('pointerup', onPointerEnd)
+      window.removeEventListener('pointercancel', onPointerEnd)
+      window.removeEventListener('blur', onPointerEnd)
       window.visualViewport?.removeEventListener('resize', onVisualViewportChange)
       window.visualViewport?.removeEventListener('scroll', onVisualViewportChange)
       document.removeEventListener('visibilitychange', onVisibility)
