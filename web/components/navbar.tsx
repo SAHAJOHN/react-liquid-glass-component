@@ -1,8 +1,16 @@
 'use client'
 
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
 import Link from 'next/link'
 import styled from 'styled-components'
+import { ArrowUpDown, CodeXml, Eye, Play } from 'lucide-react'
 import {
   GLASS_STUDIO_DEFAULTS,
   LiquidGlass,
@@ -134,6 +142,12 @@ const NavbarStyled = styled(LiquidGlass)`
     }
   }
 
+  @media (max-width: 700px) {
+    &.navbar {
+      display: none;
+    }
+  }
+
   @media (max-width: 420px) {
     .navbar__links {
       display: none;
@@ -145,13 +159,9 @@ const NavbarStyled = styled(LiquidGlass)`
   }
 `
 
-const pages = [
-  { id: 'showcase', href: '/', label: 'Showcase' },
-  { id: 'demo', href: '/demo', label: 'Demo' },
-  { id: 'scroll-edge', href: '/scroll-edge', label: 'ScrollEdge' },
-] as const
+const pages = [{ id: 'showcase', href: '/', label: 'Showcase' }] as const
 
-export type NavbarPage = (typeof pages)[number]['id']
+export type NavbarPage = 'showcase' | 'demo' | 'scroll-edge'
 
 interface NavbarProps {
   current: NavbarPage
@@ -162,6 +172,472 @@ interface NavbarProps {
 }
 
 /** Render inside the page's LiquidGlassScene so navigation shares its renderer. */
+const BottomNavStyled = styled.div`
+  display: none;
+
+  @media (max-width: 700px) {
+    display: flex;
+    position: fixed;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: max(21px, env(safe-area-inset-bottom));
+    z-index: 100;
+    gap: 8px;
+    align-items: center;
+    justify-content: center;
+    max-width: calc(100vw - 42px);
+  }
+
+  .bottom-tab__bar {
+    width: min(274px, calc(100vw - 112px));
+    transition: width 0.45s cubic-bezier(0.34, 1.3, 0.5, 1);
+    touch-action: none;
+  }
+
+  .bottom-tab__bar > .liquid-glass__content {
+    display: block;
+  }
+
+  .bottom-tab__row {
+    position: relative;
+    display: flex;
+    height: 62px;
+    padding: 4px;
+  }
+
+  .bottom-tab__pill {
+    position: absolute;
+    top: 4px;
+    left: 4px;
+    width: calc((min(274px, calc(100vw - 112px)) - 8px) / 3);
+    height: 54px;
+    pointer-events: none;
+  }
+
+  .bottom-tab__scale {
+    position: relative;
+  }
+
+  .bottom-tab__lens {
+    position: absolute;
+    padding: 0;
+  }
+
+  .bottom-tab__lens > .liquid-glass__content {
+    display: block;
+    height: 100%;
+  }
+
+  .bottom-tab__item {
+    position: relative;
+    z-index: 1;
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: ${colors.foregroundMuted};
+    font-size: ${fontSize.xs};
+    font-weight: ${fontWeight.medium};
+    line-height: 1.2;
+    text-decoration: none;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+
+    &:focus-visible {
+      outline: 2px solid #b4eaff;
+      outline-offset: 3px;
+    }
+  }
+
+  .bottom-tab__icon {
+    display: inline-flex;
+  }
+
+  .bottom-tab__stack {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    width: 100%;
+  }
+
+  .bottom-tab__tint {
+    position: absolute;
+    border-radius: 9999px;
+    overflow: hidden;
+    color: #5ac8fa;
+    pointer-events: none;
+  }
+
+  .bottom-tab__search {
+    width: 62px;
+    height: 62px;
+    padding: 0;
+    flex: none;
+  }
+
+  .bottom-tab__search > .liquid-glass__content {
+    display: block;
+    height: 100%;
+  }
+
+  .bottom-tab__search-link {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    color: ${colors.foreground};
+    -webkit-tap-highlight-color: transparent;
+
+    &:focus-visible {
+      outline: 2px solid #b4eaff;
+      outline-offset: 3px;
+    }
+  }
+`
+
+function useSpring(targetValue: number, response: number, dampingRatio: number, initialValue = targetValue) {
+  const [value, setValue] = useState(() =>
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? targetValue
+      : initialValue
+  )
+  const springRef = useRef({ value: initialValue, velocity: 0, target: targetValue, response, dampingRatio })
+  const frameRef = useRef<number | null>(null)
+
+  useEffect(
+    () => () => {
+      if (frameRef.current !== null) {
+        cancelAnimationFrame(frameRef.current)
+        frameRef.current = null
+      }
+    },
+    []
+  )
+
+  useEffect(() => {
+    const spring = springRef.current
+    spring.target = targetValue
+    spring.response = response
+    spring.dampingRatio = dampingRatio
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      spring.value = targetValue
+      spring.velocity = 0
+      if (frameRef.current === null) {
+        frameRef.current = requestAnimationFrame(() => {
+          frameRef.current = null
+          setValue(springRef.current.target)
+        })
+      }
+      return
+    }
+    if (frameRef.current !== null) return
+    let last = performance.now()
+    const tick = (now: number) => {
+      const current = springRef.current
+      const dt = Math.min((now - last) / 1000, 0.032)
+      last = now
+      const omega = (2 * Math.PI) / current.response
+      const steps = Math.max(1, Math.ceil(dt / 0.004))
+      const stepDt = dt / steps
+      for (let i = 0; i < steps; i += 1) {
+        const acceleration = -omega * omega * (current.value - current.target) - 2 * current.dampingRatio * omega * current.velocity
+        current.velocity += acceleration * stepDt
+        current.value += current.velocity * stepDt
+      }
+      if (Math.abs(current.value - current.target) < 0.0005 && Math.abs(current.velocity) < 0.0005) {
+        current.value = current.target
+        current.velocity = 0
+        frameRef.current = null
+        setValue(current.target)
+        return
+      }
+      setValue(current.value)
+      frameRef.current = requestAnimationFrame(tick)
+    }
+    frameRef.current = requestAnimationFrame(tick)
+  }, [targetValue, response, dampingRatio])
+
+  return value
+}
+
+const bottomTabs = [
+  { id: 'showcase', label: 'Showcase', Icon: Eye },
+  { id: 'demo', label: 'Demo', Icon: Play },
+  { id: 'scroll-edge', label: 'ScrollEdge', Icon: ArrowUpDown },
+] as const
+
+function BottomTabBar({
+  current,
+  settings,
+  glareAngleMode,
+}: {
+  current: NavbarPage
+  settings: GlassStudioProps
+  glareAngleMode: 'manual' | 'interactive'
+}) {
+  const tabCount = bottomTabs.length
+  const initialIndex = Math.max(
+    0,
+    bottomTabs.findIndex((tab) => tab.id === current)
+  )
+  const [selectedIndex, setSelectedIndex] = useState(initialIndex)
+  const [pressed, setPressed] = useState(false)
+  const [scrubbing, setScrubbing] = useState(false)
+  const [settling, setSettling] = useState(false)
+  const [scrubTargetX, setScrubTargetX] = useState<number | null>(null)
+  const [minimized, setMinimized] = useState(false)
+  const [barWidthPx, setBarWidthPx] = useState(274)
+  const barRowRef = useRef<HTMLDivElement>(null)
+  const downXRef = useRef(0)
+  const downWasMinimizedRef = useRef(false)
+  const lastScrollYRef = useRef(0)
+
+  const pillX = useSpring(
+    scrubTargetX ?? selectedIndex * 100,
+    scrubbing ? 0.15 : settling ? 0.5 : 0.4,
+    scrubbing || settling ? 1 : 0.85,
+    initialIndex * 100
+  )
+  const lift = useSpring(pressed ? 1 : 0, 0.25, 1, 0)
+  const flex = useSpring(pressed ? 1.0488 : 1, pressed ? 0.314 : 0.36, pressed ? 0.625 : 0.6, 1)
+
+  useEffect(() => {
+    const onScroll = () => {
+      const y = window.scrollY
+      const lastY = lastScrollYRef.current
+      if (y === 0) setMinimized(false)
+      else if (y > lastY + 24) setMinimized(true)
+      else if (y < lastY - 24) setMinimized(false)
+      lastScrollYRef.current = y
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
+
+  useEffect(() => {
+    const el = barRowRef.current
+    if (!el) return
+    const observer = new ResizeObserver(() => setBarWidthPx(el.clientWidth))
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  const scrubTargetFor = (clientX: number, rect: DOMRect) => {
+    const innerWidth = rect.width - 8
+    const itemWidth = innerWidth / tabCount
+    const center = Math.min(
+      Math.max(clientX - rect.left - 4, itemWidth / 2 - 11),
+      innerWidth - itemWidth / 2 + 11
+    )
+    return ((center / itemWidth) - 0.5) * 100
+  }
+
+  const updateScrub = (clientX: number, rect: DOMRect) => {
+    setScrubTargetX(scrubTargetFor(clientX, rect))
+  }
+
+  const onBarPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    if (minimized) {
+      downWasMinimizedRef.current = true
+      setMinimized(false)
+      return
+    }
+    const rect = barRowRef.current?.getBoundingClientRect()
+    if (!rect) return
+    downXRef.current = event.clientX
+    setPressed(true)
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // Synthetic pointers have nothing to capture.
+    }
+    const rel = (event.clientX - rect.left - 4) / (rect.width - 8)
+    const idx = Math.min(tabCount - 1, Math.max(0, Math.floor(rel * tabCount)))
+    if (idx !== selectedIndex) setScrubTargetX(scrubTargetFor(event.clientX, rect))
+  }
+
+  const onBarPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const rect = barRowRef.current?.getBoundingClientRect()
+    if (!rect) return
+    if (!scrubbing) {
+      if (Math.abs(event.clientX - downXRef.current) <= 8) return
+      setScrubbing(true)
+    }
+    updateScrub(event.clientX, rect)
+  }
+
+  const endBarScrub = (event: ReactPointerEvent<HTMLDivElement>) => {
+    setPressed(false)
+    if (downWasMinimizedRef.current) {
+      downWasMinimizedRef.current = false
+      setScrubTargetX(null)
+      return
+    }
+    if (event.type === 'pointerup') {
+      const rect = barRowRef.current?.getBoundingClientRect()
+      if (rect) {
+        const rel = (event.clientX - rect.left - 4) / (rect.width - 8)
+        const idx = Math.min(tabCount - 1, Math.max(0, Math.floor(rel * tabCount)))
+        setSelectedIndex(idx)
+        setSettling(true)
+      }
+    }
+    if (!scrubbing) {
+      setScrubTargetX(null)
+      return
+    }
+    setScrubbing(false)
+    setSettling(true)
+    setScrubTargetX(null)
+  }
+
+  const nearestIndex = Math.min(tabCount - 1, Math.max(0, Math.round(pillX / 100)))
+
+  return (
+    <BottomNavStyled>
+      <div className="bottom-tab__scale" style={{ transform: `scale(${flex})` }}>
+      <LiquidGlass
+        {...settings}
+        shapeRadius={100}
+        shapeRoundness={2}
+        glareAngleMode={glareAngleMode}
+        className="bottom-tab__bar"
+        style={{
+          width: minimized ? 62 : undefined,
+        }}
+      >
+        <div
+          ref={barRowRef}
+          className="bottom-tab__row"
+          role="tablist"
+          aria-label="Main navigation"
+          onPointerDown={onBarPointerDown}
+          onPointerMove={onBarPointerMove}
+          onPointerUp={endBarScrub}
+          onPointerCancel={endBarScrub}
+        >
+          {bottomTabs.map((page, index) => {
+            if (minimized && index !== selectedIndex) return null
+            const itemWidthPx = (barWidthPx - 8) / tabCount
+            const lensOffsetPx = ((pillX - index * 100) / 100) * itemWidthPx
+            const tintWindowLeftPx = lensOffsetPx - 8 * lift
+            const iconScale =
+              !minimized && index === nearestIndex ? 1 + 0.16 * lift : undefined
+            return (
+              <button
+                type="button"
+                key={page.id}
+                role="tab"
+                aria-selected={index === selectedIndex}
+                className="bottom-tab__item"
+                onClick={() => setSelectedIndex(index)}
+              >
+                <span className="bottom-tab__stack">
+                  <span
+                    className="bottom-tab__icon"
+                    style={{ transform: iconScale ? `scale(${iconScale})` : undefined }}
+                  >
+                    <page.Icon size={26} strokeWidth={2} />
+                  </span>
+                  {!minimized && <span className="bottom-tab__label">{page.label}</span>}
+                </span>
+                {!minimized && (
+                  <span
+                    className="bottom-tab__tint"
+                    style={{
+                      left: tintWindowLeftPx,
+                      top: -8 * lift,
+                      width: itemWidthPx + 16 * lift,
+                      height: 54 + 16 * lift,
+                    }}
+                  >
+                    <span
+                      className="bottom-tab__stack"
+                      style={{
+                        position: 'absolute',
+                        left: -tintWindowLeftPx,
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        width: itemWidthPx,
+                      }}
+                    >
+                      <span
+                        className="bottom-tab__icon"
+                        style={{ transform: iconScale ? `scale(${iconScale})` : undefined }}
+                      >
+                        <page.Icon size={26} strokeWidth={2} />
+                      </span>
+                      <span className="bottom-tab__label">{page.label}</span>
+                    </span>
+                  </span>
+                )}
+              </button>
+            )
+          })}
+        </div>
+      </LiquidGlass>
+      {!minimized && (
+        <div
+          className="bottom-tab__pill"
+          aria-hidden="true"
+          style={{
+            transform: `translateX(${pillX}%)`,
+          }}
+        >
+          <LiquidGlass
+            {...settings}
+            tint={{ r: 255, g: 255, b: 255, a: 0.35 - 0.3 * lift }}
+            refThickness={16 * lift}
+            refDispersion={14 * lift}
+            magnification={1 - 0.15 * lift}
+            shapeRadius={100}
+            shapeRoundness={2}
+            glareAngleMode={glareAngleMode}
+            className="bottom-tab__lens"
+            style={{
+              left: `${-8 * lift}px`,
+              top: `${-8 * lift}px`,
+              width: `calc(100% + ${16 * lift}px)`,
+              height: `${54 + 16 * lift}px`,
+            }}
+          >
+            <span aria-hidden="true" />
+          </LiquidGlass>
+        </div>
+      )}
+      </div>
+      <LiquidGlass
+        {...settings}
+        shapeRadius={100}
+        shapeRoundness={2}
+        glareAngleMode={glareAngleMode}
+        className="bottom-tab__search"
+      >
+        <a
+          className="bottom-tab__search-link"
+          href="https://github.com/SAHAJOHN/react-liquid-glass-component"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="GitHub"
+        >
+          <CodeXml size={26} strokeWidth={2} />
+        </a>
+      </LiquidGlass>
+    </BottomNavStyled>
+  )
+}
+
 export default function Navbar({
   current,
   settings = GLASS_STUDIO_DEFAULTS,
@@ -235,6 +711,7 @@ export default function Navbar({
   )
 
   return (
+    <>
     <NavbarStyled
       {...settings}
       convexity={convexity}
@@ -266,5 +743,7 @@ export default function Navbar({
         </div>
       )}
     </NavbarStyled>
+    <BottomTabBar current={current} settings={settings} glareAngleMode={glareAngleMode} />
+    </>
   )
 }

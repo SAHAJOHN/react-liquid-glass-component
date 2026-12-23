@@ -242,6 +242,7 @@ const CanvasShowcaseStyled = styled(LiquidGlassScene)`
   }
 
   .canvas-showcase__segmented-pane {
+    width: 180px;
     padding: 3px;
   }
 
@@ -257,26 +258,45 @@ const CanvasShowcaseStyled = styled(LiquidGlassScene)`
 
   .canvas-showcase__segmented-pill {
     position: absolute;
-    top: 0;
-    left: 0;
-    width: calc(100% / 3);
+    top: 3px;
+    left: 3px;
+    width: calc((100% - 6px) / 3);
+    height: 38px;
+    pointer-events: none;
+  }
+
+  .canvas-showcase__segmented-lens {
+    position: absolute;
+    padding: 0;
+  }
+
+  .canvas-showcase__segmented-lens > .liquid-glass__content {
+    display: block;
     height: 100%;
   }
 
-  .canvas-showcase__segmented-pill-glyph {
+  .canvas-showcase__segmented-tint {
     position: absolute;
-    inset: 0;
     border-radius: 9999px;
-    background: rgba(255, 255, 255, 0.92);
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+    overflow: hidden;
+    color: #5ac8fa;
+    pointer-events: none;
+  }
+
+  .canvas-showcase__segmented-tint-inner {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    text-align: center;
   }
 
   .canvas-showcase__segmented-option {
     position: relative;
     z-index: 1;
     flex: 1 1 0;
+    min-width: 0;
     min-height: 38px;
-    padding: 8px 16px;
+    padding: 8px;
     border: 0;
     border-radius: 9999px;
     background: transparent;
@@ -286,15 +306,9 @@ const CanvasShowcaseStyled = styled(LiquidGlassScene)`
     font-weight: ${fontWeight.semibold};
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
-    transition: color 0.2s ease;
-
     &:focus-visible {
       outline: 2px solid ${colors.ice};
       outline-offset: 3px;
-    }
-
-    &[aria-checked='true'] {
-      color: #101c2b;
     }
   }
 
@@ -402,8 +416,10 @@ const CanvasShowcaseStyled = styled(LiquidGlassScene)`
 
   @media (max-width: 700px) {
     .canvas-showcase__main {
+      padding-top: calc(40px + env(safe-area-inset-top));
       padding-left: max(16px, env(safe-area-inset-left));
       padding-right: max(16px, env(safe-area-inset-right));
+      padding-bottom: calc(104px + env(safe-area-inset-bottom));
     }
 
     .canvas-showcase__hero {
@@ -429,7 +445,8 @@ const CanvasShowcaseStyled = styled(LiquidGlassScene)`
       padding: 10px 20px;
     }
 
-    .canvas-showcase__switch-group {
+    .canvas-showcase__switch-group,
+    .canvas-showcase__edge-group {
       flex: 1 1 100%;
     }
   }
@@ -490,9 +507,13 @@ function useSpring(targetValue: number, response: number, dampingRatio: number, 
       const dt = Math.min((now - last) / 1000, 0.032)
       last = now
       const omega = (2 * Math.PI) / current.response
-      const acceleration = -omega * omega * (current.value - current.target) - 2 * current.dampingRatio * omega * current.velocity
-      current.velocity += acceleration * dt
-      current.value += current.velocity * dt
+      const steps = Math.max(1, Math.ceil(dt / 0.004))
+      const stepDt = dt / steps
+      for (let i = 0; i < steps; i += 1) {
+        const acceleration = -omega * omega * (current.value - current.target) - 2 * current.dampingRatio * omega * current.velocity
+        current.velocity += acceleration * stepDt
+        current.value += current.velocity * stepDt
+      }
       if (Math.abs(current.value - current.target) < 0.0005 && Math.abs(current.velocity) < 0.0005) {
         current.value = current.target
         current.velocity = 0
@@ -784,8 +805,27 @@ export default function CanvasShowcase() {
   const [iconPressed, setIconPressed] = useState(false)
   const [scrubTargetX, setScrubTargetX] = useState<number | null>(null)
   const [scrubbing, setScrubbing] = useState(false)
-  const pillX = useSpring(scrubTargetX ?? edgeIndex * 100, scrubbing ? 0.15 : 0.4, scrubbing ? 0.86 : 0.85, 100)
+  const [settling, setSettling] = useState(false)
+  const downXRef = useRef(0)
+  const segmentedRef = useRef<HTMLDivElement>(null)
+  const [segWidthPx, setSegWidthPx] = useState(180)
+  const pillX = useSpring(
+    scrubTargetX ?? edgeIndex * 100,
+    scrubbing ? 0.15 : settling ? 0.5 : 0.4,
+    scrubbing || settling ? 1 : 0.85,
+    100
+  )
   const pillScale = useSpring(segPressed ? 1.42 : 1, 0.25, 1, 1)
+  const segFlex = useSpring(segPressed ? 1.0488 : 1, segPressed ? 0.314 : 0.36, segPressed ? 0.625 : 0.6, 1)
+  const segLift = Math.min(1, Math.max(0, (pillScale - 1) / 0.42))
+
+  useEffect(() => {
+    const el = segmentedRef.current
+    if (!el) return
+    const observer = new ResizeObserver(() => setSegWidthPx(el.clientWidth))
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
   const iconScale = useSpring(iconPressed ? 1.386 : 1, iconPressed ? 0.25 : 0.45, iconPressed ? 0.7 : 0.4, 1)
 
   const onSegmentedKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -808,34 +848,50 @@ export default function CanvasShowcase() {
   }
 
   const onSegmentedPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const target = event.target as HTMLElement
-    if (target.closest('[role="radio"]')?.getAttribute('aria-checked') !== 'true') return
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    const rect = segmentedRef.current?.getBoundingClientRect()
+    if (!rect) return
+    downXRef.current = event.clientX
     setSegPressed(true)
-    setScrubbing(true)
+    setSettling(false)
     try {
       event.currentTarget.setPointerCapture(event.pointerId)
     } catch {
       // Synthetic pointers have nothing to capture.
     }
-    updateScrub(event.clientX, event.currentTarget.getBoundingClientRect())
+    const rel = (event.clientX - rect.left) / rect.width
+    const idx = Math.min(2, Math.max(0, Math.floor(rel * 3)))
+    if (idx !== edgeIndex) updateScrub(event.clientX, rect)
   }
 
   const onSegmentedPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!scrubbing) return
-    updateScrub(event.clientX, event.currentTarget.getBoundingClientRect())
+    const rect = segmentedRef.current?.getBoundingClientRect()
+    if (!rect) return
+    if (!scrubbing) {
+      if (Math.abs(event.clientX - downXRef.current) <= 8) return
+      setScrubbing(true)
+    }
+    updateScrub(event.clientX, rect)
   }
 
   const endSegmentedScrub = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!scrubbing) return
+    setSegPressed(false)
     if (event.type === 'pointerup') {
-      const rect = event.currentTarget.getBoundingClientRect()
-      const rel = (event.clientX - rect.left) / rect.width
-      const idx = Math.min(2, Math.max(0, Math.floor(rel * 3)))
-      setEdge(edgeOptions[idx].id)
+      const rect = segmentedRef.current?.getBoundingClientRect()
+      if (rect) {
+        const rel = (event.clientX - rect.left) / rect.width
+        const idx = Math.min(2, Math.max(0, Math.floor(rel * 3)))
+        setEdge(edgeOptions[idx].id)
+        setSettling(true)
+      }
+    }
+    if (!scrubbing) {
+      setScrubTargetX(null)
+      return
     }
     setScrubbing(false)
+    setSettling(true)
     setScrubTargetX(null)
-    setSegPressed(false)
   }
 
   return (
@@ -876,55 +932,106 @@ export default function CanvasShowcase() {
               glareAngleMode={glareAngleMode}
               onCommit={setGlareFollowsMouse}
             />
-            <div className="canvas-showcase__control-group">
+            <div
+              className="canvas-showcase__control-group canvas-showcase__edge-group"
+              style={{ touchAction: 'none' }}
+              onPointerDown={onSegmentedPointerDown}
+              onPointerMove={onSegmentedPointerMove}
+              onPointerUp={endSegmentedScrub}
+              onPointerCancel={endSegmentedScrub}
+            >
               <span className="canvas-showcase__control-label" id="edge-label">
                 Edge
               </span>
-              <LiquidGlass
-                {...GLASS_STUDIO_DEFAULTS}
-                refThickness={6}
-                shapeRadius={100} shapeRoundness={2}
-                glareAngleMode={glareAngleMode}
-                className="canvas-showcase__segmented-pane"
-              >
-                <div
-                  className="canvas-showcase__segmented"
-                  role="radiogroup"
-                  aria-labelledby="edge-label"
-                  onKeyDown={onSegmentedKeyDown}
-                  onPointerDown={onSegmentedPointerDown}
-                  onPointerMove={onSegmentedPointerMove}
-                  onPointerUp={endSegmentedScrub}
-                  onPointerCancel={endSegmentedScrub}
+              <div style={{ position: 'relative', transform: `scale(${segFlex})` }}>
+                <LiquidGlass
+                  {...GLASS_STUDIO_DEFAULTS}
+                  refThickness={6}
+                  shapeRadius={100} shapeRoundness={2}
+                  glareAngleMode={glareAngleMode}
+                  className="canvas-showcase__segmented-pane"
                 >
-                  <span
-                    className="canvas-showcase__segmented-pill"
-                    aria-hidden="true"
-                    style={{ transform: `translateX(${pillX}%)` }}
+                  <div
+                    ref={segmentedRef}
+                    className="canvas-showcase__segmented"
+                    role="radiogroup"
+                    aria-labelledby="edge-label"
+                    onKeyDown={onSegmentedKeyDown}
                   >
-                    <span
-                      className="canvas-showcase__segmented-pill-glyph"
-                      style={{ transform: `scale(${pillScale})` }}
-                    />
-                  </span>
-                  {edgeOptions.map((option, index) => (
-                    <button
-                      key={option.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={edge === option.id}
-                      tabIndex={edge === option.id ? 0 : -1}
-                      className="canvas-showcase__segmented-option"
-                      style={{
-                        color: Math.abs(pillX - index * 100) < 50 ? '#101c2b' : colors.foregroundMuted,
-                      }}
-                      onClick={() => setEdge(option.id)}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
+                    {edgeOptions.map((option, index) => {
+                      const segItemW = segWidthPx / 3
+                      const lensCenterPx =
+                        segItemW / 2 + ((pillX - index * 100) / 100) * segItemW
+                      const lensHalfPx = segItemW / 2 + 8 * segLift
+                      const tintWindowLeftPx = lensCenterPx - lensHalfPx
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={edge === option.id}
+                          tabIndex={edge === option.id ? 0 : -1}
+                          className="canvas-showcase__segmented-option"
+                          onClick={() => setEdge(option.id)}
+                        >
+                          <span
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              height: '100%',
+                              textAlign: 'center',
+                            }}
+                          >
+                            {option.label}
+                          </span>
+                          <span
+                            className="canvas-showcase__segmented-tint"
+                            style={{
+                              left: tintWindowLeftPx,
+                              top: -8 * segLift,
+                              width: segItemW + 16 * segLift,
+                              height: 38 + 16 * segLift,
+                            }}
+                          >
+                            <span
+                              className="canvas-showcase__segmented-tint-inner"
+                              style={{ left: -tintWindowLeftPx, width: segItemW }}
+                            >
+                              {option.label}
+                            </span>
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </LiquidGlass>
+                <div
+                  className="canvas-showcase__segmented-pill"
+                  aria-hidden="true"
+                  style={{ transform: `translateX(${pillX}%)` }}
+                >
+                  <LiquidGlass
+                    {...GLASS_STUDIO_DEFAULTS}
+                    tint={{ r: 255, g: 255, b: 255, a: 0.35 - 0.3 * segLift }}
+                    refThickness={16 * segLift}
+                    refDispersion={14 * segLift}
+                    magnification={1 - 0.15 * segLift}
+                    shapeRadius={100}
+                    shapeRoundness={2}
+                    glareAngleMode={glareAngleMode}
+                    className="canvas-showcase__segmented-lens"
+                    style={{
+                      left: `${-8 * segLift}px`,
+                      top: `${-8 * segLift}px`,
+                      width: `calc(100% + ${16 * segLift}px)`,
+                      height: `${38 + 16 * segLift}px`,
+                    }}
+                  >
+                    <span aria-hidden="true" />
+                  </LiquidGlass>
                 </div>
-              </LiquidGlass>
+              </div>
             </div>
             <div className="canvas-showcase__control-group">
               <span className="canvas-showcase__control-label">Motion</span>
