@@ -340,10 +340,11 @@ function uploadCanvasRegion(
   }
 }
 
-/** A complete frame is composed on the GPU and presented to this canvas once. */
+/** Compose on the GPU and present to the viewport or to the individual pane canvases. */
 export function createSceneRenderer(
   canvas: HTMLCanvasElement,
-  preferWebGL2 = false
+  preferWebGL2 = false,
+  output: 'viewport' | 'panes' = 'viewport'
 ): SceneRenderer | null {
   const context = sceneContext(canvas, preferWebGL2)
   if (!context) return null
@@ -361,6 +362,11 @@ export function createSceneRenderer(
   // current scene remains pinned even when it exceeds the cache budget.
   const retainedBitmaps = new Map<HTMLCanvasElement, number>()
   const mutableCanvases = new WeakSet<HTMLCanvasElement>()
+  const nextBitmaps = new Map<HTMLCanvasElement, number | undefined>()
+  const nextMedia = new Set<HTMLVideoElement | HTMLCanvasElement>()
+  const canvasUses = new Map<HTMLCanvasElement, { count: number; eligible: boolean }>()
+  const clipDepths = new Set<number>()
+  const backdropDepths = new Set<number>()
   const maxRetainedBytes = 8 * 1024 * 1024
   const maxRetainedCount = 128
   let retainedBytes = 0
@@ -1827,7 +1833,7 @@ export function createSceneRenderer(
           unseen.clear()
           const regional =
             validSamplingRegion(nextScene.samplingRegion) && nextScene.renderRegions?.length
-          const nextBitmaps = new Map<HTMLCanvasElement, number | undefined>()
+          nextBitmaps.clear()
           const addBitmap = (
             bitmap: HTMLCanvasElement,
             revision?: number,
@@ -1853,22 +1859,23 @@ export function createSceneRenderer(
             } else unseen.delete(bitmap)
             nextBitmaps.set(bitmap, revision)
           }
-          const nextMedia = new Set<HTMLVideoElement | HTMLCanvasElement>()
-          const canvasUses = new Map<HTMLCanvasElement, { count: number; eligible: boolean }>()
+          nextMedia.clear()
+          canvasUses.clear()
+          const nextLayeredItems: SceneGlass[] = []
           let requiredNestedDepth = 0
-          const clipDepths = new Set<number>()
-          const backdropDepths = new Set<number>()
+          clipDepths.clear()
+          backdropDepths.clear()
           const collect = (item: SceneItem, nested = false, depth = 0): void => {
             if (item.kind === 'filtered-group' || item.kind === 'clip-group') {
               requiredNestedDepth = Math.max(requiredNestedDepth, depth + 1)
               if (item.kind === 'clip-group') clipDepths.add(depth)
-              item.items.forEach((child) => collect(child, true, depth + 1))
+              for (const child of item.items) collect(child, true, depth + 1)
               return
             }
             if (item.kind === 'backdrop' && nested && depth > 0) backdropDepths.add(depth - 1)
             if (item.kind === 'opacity-group') {
               if (item.mask) addBitmap(item.mask.bitmap)
-              item.items.forEach((child) => collect(child, true))
+              for (const child of item.items) collect(child, true)
               return
             }
             if (item.kind === 'sprite')
@@ -1884,9 +1891,13 @@ export function createSceneRenderer(
                 })
               }
             }
-            if (item.kind === 'glass' && item.map) addBitmap(item.map.bitmap)
+            if (item.kind === 'glass') {
+              if (item.map) addBitmap(item.map.bitmap)
+              if (!nested && item.nativeLayer && item.studio && item.opacity > 0)
+                nextLayeredItems.push(item)
+            }
           }
-          nextScene.items.forEach((item) => collect(item))
+          for (const item of nextScene.items) collect(item)
           cropCanvases.clear()
           nativeCropCanvases.clear()
           for (const [source, use] of canvasUses) {
@@ -1974,10 +1985,7 @@ export function createSceneRenderer(
             media.delete(source)
           }
           scene = nextScene
-          layeredItems = nextScene.items.filter(
-            (item): item is SceneGlass =>
-              item.kind === 'glass' && !!item.nativeLayer && !!item.studio && item.opacity > 0
-          )
+          layeredItems = nextLayeredItems
           if (!layeredItems.length) releaseLayerAtlas()
         } catch (error) {
           failed = true
@@ -2035,11 +2043,11 @@ export function createSceneRenderer(
               releaseLayerAtlas()
             }
           }
-          const layerSlots = new Map<
-            SceneGlass,
-            { slot: LayerAtlasSlot; rect: SceneRect; copied: boolean }
-          >()
+          let layerSlots:
+            | Map<SceneGlass, { slot: LayerAtlasSlot; rect: SceneRect; copied: boolean }>
+            | undefined
           if (batchLayers && plan) {
+            layerSlots = new Map()
             for (let index = 0; index < layeredItems.length; index += 1) {
               const item = layeredItems[index]
               const slot = plan[index]
@@ -2214,7 +2222,7 @@ export function createSceneRenderer(
               context.blendFunc(context.ONE, context.ONE_MINUS_SRC_ALPHA)
               context.enable(context.BLEND)
               if (item.nativeLayer) {
-                const atlas = layerSlots.get(item)
+                const atlas = layerSlots?.get(item)
                 if (batchLayers && atlas && layerAtlas) {
                   const { slot } = atlas
                   try {
@@ -2545,7 +2553,7 @@ export function createSceneRenderer(
               const magnification = item.magnification ?? 1
               context.uniform1f(
                 uniforms.magnification,
-                Number.isFinite(magnification) ? Math.max(1, Math.min(2, magnification)) : 1
+                Number.isFinite(magnification) ? Math.max(0.4, Math.min(2, magnification)) : 1
               )
               const thickness = item.thickness
               context.uniform1f(
@@ -2573,7 +2581,7 @@ export function createSceneRenderer(
                 throw new Error('Cannot copy layer atlas')
               let usedWidth = 0
               let usedHeight = 0
-              for (const entry of layerSlots.values()) {
+              for (const entry of layerSlots?.values() ?? []) {
                 if (!entry.copied) continue
                 usedWidth = Math.max(usedWidth, entry.slot.atlasX + entry.slot.width)
                 usedHeight = Math.max(usedHeight, entry.slot.atlasY + entry.slot.height)
@@ -2601,7 +2609,7 @@ export function createSceneRenderer(
                   usedHeight
                 )
               }
-              for (const [item, entry] of layerSlots) {
+              for (const [item, entry] of layerSlots ?? []) {
                 if (!entry.copied || !item.nativeLayer || !item.studio) continue
                 if (
                   !copyLayerSnapshot(
@@ -2624,6 +2632,9 @@ export function createSceneRenderer(
               return this.render(frame)
             }
           }
+          // Attached panes already received their snapshots. Avoid a final
+          // full-screen draw to the hidden source on every scroll frame.
+          if (output === 'panes') return !context.isContextLost()
           // Only the final copy is clipped. The scene texture stays complete for
           // overlapping lenses, and the full-screen quad keeps identical UVs.
           const regions = backdropProof?.sourceRegions

@@ -116,11 +116,15 @@ type Filter =
   | { kind: 'brightness'; factor: number }
   | { kind: 'unsupported' }
 
+const NO_FILTER: Filter = { kind: 'none' }
+const IDENTITY_FILTER: Filter = { kind: 'identity' }
+
 /** Darkening commutes with source-over compositing; brightening can clip per layer. */
 function readFilter(value: string | undefined): Filter {
-  const input = value?.trim() ?? ''
-  if (!input || input === 'none') return { kind: 'none' }
-  if (parseCssBlur(input) === 0) return { kind: 'identity' }
+  if (!value || value === 'none') return NO_FILTER
+  const input = value.trim()
+  if (!input || input === 'none') return NO_FILTER
+  if (parseCssBlur(input) === 0) return IDENTITY_FILTER
   const match = /^brightness\(\s*([+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(%)?\s*\)$/i.exec(
     input
   )
@@ -1656,24 +1660,42 @@ export function createSceneCompiler(
         let deferredTransformIssue: string | undefined
         if (style.transform !== 'none') {
           geometry.transformed = true
-          const matrix = new DOMMatrixReadOnly(style.transform)
-          if (
-            !matrix.is2D ||
-            Math.abs(matrix.b) > 0.00001 ||
-            Math.abs(matrix.c) > 0.00001 ||
-            matrix.a <= 0 ||
-            matrix.d <= 0
-          ) {
+          let mA = 1
+          let mB = 0
+          let mC = 0
+          let mD = 1
+          let mE = 0
+          let mF = 0
+          let mIs2d = true
+          const transformText = style.transform
+          if (transformText.startsWith('matrix(')) {
+            const parts = transformText.slice(7, -1).split(',')
+            mA = Number(parts[0])
+            mB = Number(parts[1])
+            mC = Number(parts[2])
+            mD = Number(parts[3])
+            mE = Number(parts[4])
+            mF = Number(parts[5])
+          } else {
+            const matrix = new DOMMatrixReadOnly(transformText)
+            mA = matrix.a
+            mB = matrix.b
+            mC = matrix.c
+            mD = matrix.d
+            mE = matrix.e
+            mF = matrix.f
+            mIs2d = matrix.is2D
+          }
+          if (!mIs2d || Math.abs(mB) > 0.00001 || Math.abs(mC) > 0.00001 || mA <= 0 || mD <= 0) {
             if (!quarterTurn) {
               const finite2d =
-                matrix.is2D &&
-                [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f].every(Number.isFinite)
+                mIs2d && [mA, mB, mC, mD, mE, mF].every(Number.isFinite)
               if (finite2d) deferredTransformIssue = transformError
               else issues.add(transformError)
             }
           } else {
-            geometry.scaleX *= matrix.a
-            geometry.scaleY *= matrix.d
+            geometry.scaleX *= mA
+            geometry.scaleY *= mD
           }
         }
         if (geometry.opacity <= 0) {

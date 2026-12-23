@@ -7,7 +7,7 @@ describe('Studio material contract', () => {
       refThickness: 20,
       refDistance: 0.05,
       refFactor: 1.4,
-      refDispersion: 7,
+      refDispersion: 0,
       refFresnelRange: 30,
       refFresnelHardness: 20,
       refFresnelFactor: 20,

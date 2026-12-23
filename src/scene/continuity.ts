@@ -1,6 +1,6 @@
 import type { SceneRect } from './types'
 import type { GlassStudioProps } from '../studio-props'
-import { blurRadius as studioBlurRadius, studioShift } from './studio-kernel'
+import { blurRadius as studioBlurRadius, studioBodyTravel, studioShift } from './studio-kernel'
 
 /** Preserve the last complete frame briefly while same-scene assets decode. */
 export const PENDING_FRAME_MS = 350
@@ -39,6 +39,7 @@ export interface ElasticGeometry {
 export interface SamplingPane {
   rect: SceneRect
   studio: GlassStudioProps
+  magnification?: number | undefined
 }
 
 /** Upper bound for all pixels read by overlapping/nested Studio surfaces. */
@@ -65,7 +66,7 @@ export function glassSamplingRegion(
   let right = Number.NEGATIVE_INFINITY
   let bottom = Number.NEGATIVE_INFINITY
   let totalApron = 0
-  for (const { rect, studio } of panes) {
+  for (const { rect, studio, magnification } of panes) {
     const { refDistance, refFactor, refDispersion, blurRadius } = studio
     if (
       ![
@@ -92,7 +93,7 @@ export function glassSamplingRegion(
     const shift = studioShift(studio)
     const radius = studioBlurRadius(blurRadius)
     // Round outward to cover backing-buffer quantization and overlapping lenses.
-    totalApron += shift + radius / ratio + aa + 4
+    totalApron += shift + studioBodyTravel(magnification, rect.width, rect.height) + radius / ratio + aa + 4
   }
   if (!Number.isFinite(totalApron)) return undefined
   return {

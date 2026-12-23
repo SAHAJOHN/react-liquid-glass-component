@@ -50,7 +50,7 @@ export interface LiquidGlassProps
   thickness?: number
   /** Body convexity inside LiquidGlassScene, from 0 (flat, default) to 1. */
   convexity?: number
-  /** Advanced body magnification. Default 1; an explicit convexity takes precedence. */
+  /** Advanced body magnification. Default 1; below 1 demagnifies the body so the surrounding scene enters the pane. An explicit convexity takes precedence. */
   magnification?: number
   redOffset?: number
   greenOffset?: number
@@ -196,7 +196,7 @@ const LiquidGlass = forwardRef<HTMLDivElement, LiquidGlassProps>((props, forward
   for (const key of GLASS_STUDIO_PROP_KEYS) delete rest[key]
   const internalRef = useRef<HTMLDivElement | null>(null)
   const scene = useContext(LiquidGlassSceneContext)
-  const layered = !!scene?.layered && nativeContent
+  const layered = scene?.attached || (!!scene?.layered && nativeContent)
   const nativeLayer = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     if (!scene || glareAngleMode !== 'interactive') return

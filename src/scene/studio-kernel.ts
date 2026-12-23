@@ -11,6 +11,13 @@ export function studioShift({ refDistance, refFactor, refDispersion }: GlassStud
   )
 }
 
+/** Extra apron a demagnifying body lens needs past the pane edge, in CSS pixels. */
+export function studioBodyTravel(magnification: number | undefined, width: number, height: number) {
+  const mag = Math.max(0.4, Math.min(2, magnification ?? 1))
+  if (!(mag < 1)) return 0
+  return 0.5 * Math.max(width, height) * (1 / mag - 1)
+}
+
 export function blurRadius(value: number) {
   return Number.isFinite(value) ? Math.max(0, Math.min(200, Math.round(value))) : 1
 }

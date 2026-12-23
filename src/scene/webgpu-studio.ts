@@ -1,6 +1,6 @@
 import type { GlassStudioProps } from '../studio-props'
 import type { SceneFrame, SceneGlass, SceneRect } from './types'
-import { blurRadius, kernel, studioShift } from './studio-kernel'
+import { blurRadius, kernel, studioBodyTravel, studioShift } from './studio-kernel'
 import { spriteBlurTaps } from './sprite-blur-pass'
 import type { WebGpuBlur } from './webgpu-plan'
 import { webGpuStudioShader } from './webgpu-studio-shader'
@@ -229,7 +229,7 @@ export async function createWebGpuStudio(device: GPUDevice, format: GPUTextureFo
       }
       const aa = frame.height * 0.001 + 1 / ratio
       const shift = studioShift(s)
-      const region = pixelBounds(rect, frame, width, height, shift + radius / ratio + aa + 2)
+      const region = pixelBounds(rect, frame, width, height, shift + studioBodyTravel(lens.magnification, rect.width, rect.height) + radius / ratio + aa + 2)
       if (
         region.x < tile.x ||
         region.y < tile.y ||
@@ -272,7 +272,7 @@ export async function createWebGpuStudio(device: GPUDevice, format: GPUTextureFo
         [
           frame.devicePixelRatio ?? frame.pixelRatio,
           Math.max(0, Math.min(1, lens.opacity)),
-          Math.max(1, Math.min(2, lens.magnification ?? 1)),
+          Math.max(0.4, Math.min(2, lens.magnification ?? 1)),
           ratio,
         ],
         36

@@ -140,7 +140,8 @@ describe('elastic scene safety', () => {
   })
 
   it('includes both surfaces and all nested refraction aprons in the sampling region', () => {
-    const pane = { rect: baseline.pane, studio: GLASS_STUDIO_DEFAULTS }
+    // Fixed dispersion keeps the apron thresholds below stable across default changes.
+    const pane = { rect: baseline.pane, studio: { ...GLASS_STUDIO_DEFAULTS, refDispersion: 7 } }
     const viewport = { width: 400, height: 800, pixelRatio: 2 }
     const single = glassSamplingRegion([pane], viewport)
     const nested = glassSamplingRegion([pane, pane], viewport)

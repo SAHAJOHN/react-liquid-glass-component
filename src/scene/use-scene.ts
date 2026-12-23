@@ -1,5 +1,5 @@
 import { useEffect, useRef, type MutableRefObject, type RefObject } from 'react'
-import type { LiquidGlassSceneStatus } from '../LiquidGlassScene'
+import type { LiquidGlassSceneProps, LiquidGlassSceneStatus } from '../LiquidGlassScene'
 import { createSceneCompiler } from './dom-scene'
 import {
   canExpandElasticScene,
@@ -55,7 +55,7 @@ interface Options {
   presentation: 'scene' | 'glass-only'
   allowViewportClip: boolean
   canvasContainer: HTMLElement | null
-  foreground: 'canvas' | 'native' | 'layered'
+  foreground: NonNullable<LiquidGlassSceneProps['foreground']>
   onStatusChange: ((state: LiquidGlassSceneStatus) => void) | undefined
 }
 
@@ -252,6 +252,7 @@ export function useScene(options: Options): void {
     let pendingTimer: ReturnType<typeof setTimeout> | undefined
     let protectedDocumentContent = false
     const ancestorMotionCounts = new Map<Element, number>()
+    const attached = foreground === 'attached' && presentation === 'glass-only' && !canvasContainer
     const nativeForegroundRoot =
       foreground === 'native' && presentation === 'glass-only' ? canvasContainer : null
     // WebGL2 can upload just the visible part of a live canvas. Choose the
@@ -260,6 +261,7 @@ export function useScene(options: Options): void {
       presentation === 'glass-only' &&
       !!source.querySelector('canvas:not([data-liquid-glass-scene-canvas])')
     const makeRenderer = () => {
+      if (attached) return createSceneRenderer(output, preferWebGL2, 'panes')
       const gl = createSceneRenderer(output, preferWebGL2)
       // A page can mount its first live canvas after the WebGL context is fixed.
       if (!gl || !nativeForegroundRoot) return gl
@@ -328,8 +330,9 @@ export function useScene(options: Options): void {
           }
         }
       }
-      host.toggleAttribute('data-liquid-glass-layered-visible', showLayeredOutput)
-      const key = JSON.stringify(state)
+      if (host.hasAttribute('data-liquid-glass-layered-visible') !== showLayeredOutput)
+        host.toggleAttribute('data-liquid-glass-layered-visible', showLayeredOutput)
+      const key = 'reasons' in state && state.reasons ? JSON.stringify(state) : state.status
       if (key === statusKey) return
       statusKey = key
       diagnostics?.status(state)
@@ -492,10 +495,21 @@ export function useScene(options: Options): void {
           if (!element.isConnected || !host.contains(element)) continue
           const rect = readFrameRect(element)
           if (rect.width <= 0 || rect.height <= 0) continue
+          // Only visible panes contribute to this frame. Do not let distant
+          // cards expand the capture region to the full document.
+          if (
+            attached &&
+            (rect.x >= width ||
+              rect.y >= height ||
+              rect.x + rect.width <= 0 ||
+              rect.y + rect.height <= 0)
+          )
+            continue
           if (!options.studio) return { region: undefined, regions: undefined }
           panes.push({
             rect,
             studio: options.studio,
+            magnification: options.magnification,
           })
         }
         const viewport = { width, height, pixelRatio }
@@ -532,7 +546,7 @@ export function useScene(options: Options): void {
         if (typeof ancestor.getAnimations === 'function') {
           try {
             const effects = ancestor.getAnimations()
-            ancestorEffects.push(...effects)
+            for (const effect of effects) ancestorEffects.push(effect)
             if (
               effects.some(
                 (animation) =>
@@ -556,18 +570,21 @@ export function useScene(options: Options): void {
           break
         }
       }
-      const animations =
+      const rawAnimations =
         typeof source.getAnimations === 'function'
-          ? source.getAnimations({ subtree: true }).filter((animation) => {
-              const effect = animation.effect
-              return !(
-                effect &&
-                'target' in effect &&
-                effect.target instanceof Element &&
-                isNativeForeground(effect.target)
-              )
-            })
+          ? source.getAnimations({ subtree: true })
           : []
+      const animations = nativeForegroundRoot
+        ? rawAnimations.filter((animation) => {
+            const effect = animation.effect
+            return !(
+              effect &&
+              'target' in effect &&
+              effect.target instanceof Element &&
+              isNativeForeground(effect.target)
+            )
+          })
+        : rawAnimations
       const sourceRunning = animations.some((animation) => animation.playState === 'running')
       const anyRunning = ancestorAnimating || sourceRunning
       if (sourceRunning) animationMeasurements = createAnimationMeasurements(source)
@@ -597,19 +614,20 @@ export function useScene(options: Options): void {
         currentSamplingRegion()
         return sampledRegions
       }
-      const viewportAnimations = animations.filter((animation) => {
-        const effect = animation.effect
-        return (
-          canvasContainer &&
-          effect &&
-          'target' in effect &&
-          effect.target instanceof Element &&
-          canvasContainer.contains(effect.target)
-        )
-      })
-      const documentAnimations = animations.filter(
-        (animation) => !viewportAnimations.includes(animation)
-      )
+      const viewportAnimations = canvasContainer
+        ? animations.filter((animation) => {
+            const effect = animation.effect
+            return Boolean(
+              effect &&
+                'target' in effect &&
+                effect.target instanceof Element &&
+                canvasContainer.contains(effect.target)
+            )
+          })
+        : []
+      const documentAnimations = viewportAnimations.length
+        ? animations.filter((animation) => !viewportAnimations.includes(animation))
+        : animations
       const reuseAnimations = (regions: readonly SceneRect[] | undefined) => {
         const check = () =>
           ancestorHasEffects ||
@@ -917,9 +935,9 @@ export function useScene(options: Options): void {
             formValues = new Map()
             for (const { element } of compiled.targets) {
               if (
-                !element.closest('[data-liquid-glass-ignore]') &&
                 ((element instanceof HTMLInputElement && element.type !== 'password') ||
-                  element instanceof HTMLTextAreaElement)
+                  element instanceof HTMLTextAreaElement) &&
+                !element.closest('[data-liquid-glass-ignore]')
               )
                 formValues.set(element, element.value)
             }
@@ -931,14 +949,12 @@ export function useScene(options: Options): void {
             ) {
               const ancestorStyle = getComputedStyle(ancestor)
               if (
-                [
-                  ancestorStyle.transform,
-                  ancestorStyle.translate,
-                  ancestorStyle.rotate,
-                  ancestorStyle.scale,
-                  ancestorStyle.perspective,
-                  ancestorStyle.filter,
-                ].some((value) => value && value !== 'none')
+                (ancestorStyle.transform && ancestorStyle.transform !== 'none') ||
+                (ancestorStyle.translate && ancestorStyle.translate !== 'none') ||
+                (ancestorStyle.rotate && ancestorStyle.rotate !== 'none') ||
+                (ancestorStyle.scale && ancestorStyle.scale !== 'none') ||
+                (ancestorStyle.perspective && ancestorStyle.perspective !== 'none') ||
+                (ancestorStyle.filter && ancestorStyle.filter !== 'none')
               ) {
                 compiled.issues.push(
                   'LiquidGlassScene needs ancestors without transform, perspective or filter.'
@@ -983,14 +999,12 @@ export function useScene(options: Options): void {
               ) {
                 const ancestorStyle = getComputedStyle(ancestor)
                 if (
-                  [
-                    ancestorStyle.transform,
-                    ancestorStyle.translate,
-                    ancestorStyle.rotate,
-                    ancestorStyle.scale,
-                    ancestorStyle.perspective,
-                    ancestorStyle.filter,
-                  ].some((value) => value && value !== 'none')
+                  (ancestorStyle.transform && ancestorStyle.transform !== 'none') ||
+                  (ancestorStyle.translate && ancestorStyle.translate !== 'none') ||
+                  (ancestorStyle.rotate && ancestorStyle.rotate !== 'none') ||
+                  (ancestorStyle.scale && ancestorStyle.scale !== 'none') ||
+                  (ancestorStyle.perspective && ancestorStyle.perspective !== 'none') ||
+                  (ancestorStyle.filter && ancestorStyle.filter !== 'none')
                 ) {
                   compiled.issues.push(
                     'Canvas container needs ancestors without transform, perspective or filter.'
@@ -1010,6 +1024,7 @@ export function useScene(options: Options): void {
             }
           }
           const canExpand =
+            !attached &&
             presentation === 'glass-only' &&
             bouncing &&
             hasCompleteFrame &&
@@ -1032,8 +1047,10 @@ export function useScene(options: Options): void {
                 { color: htmlStyle.backgroundColor, image: htmlStyle.backgroundImage }
               )
             })()
+          // Attached layers are clipped locally by copyLayerSnapshot. The fixed
+          // viewport canvas is a sampling surface and is never shown in this mode.
           const glassOnly =
-            presentation === 'glass-only'
+            presentation === 'glass-only' && !attached
               ? measureGlassOnlyClip(
                   currentGlassOnlyGeometry(),
                   { width, height },
@@ -1065,8 +1082,8 @@ export function useScene(options: Options): void {
               presentation === 'glass-only' &&
               hasCompleteFrame &&
               !resized &&
-              glassOnly?.status === 'ready' &&
-              glassOnly.clipPath === appliedGlassClip &&
+              (attached ||
+                (glassOnly?.status === 'ready' && glassOnly.clipPath === appliedGlassClip)) &&
               isPendingAssets(compiled.issues)
             if (mayHold) {
               const now = performance.now()
@@ -1106,7 +1123,8 @@ export function useScene(options: Options): void {
             diagnostics?.submitted(current)
             clearPending()
             hasCompleteFrame = true
-            if (presentation === 'glass-only' && !bouncing) elasticBaseline = elasticGeometry()
+            if (presentation === 'glass-only' && !attached && !bouncing)
+              elasticBaseline = elasticGeometry()
             if (bounds && presentation === 'scene') {
               const x = bounds.x - (hostFixed ? 0 : current.scrollX)
               const y = bounds.y - (hostFixed ? 0 : current.scrollY)
@@ -1132,11 +1150,13 @@ export function useScene(options: Options): void {
       wasAnimating = animating
       // Keep sampling during motion; an idle page schedules no animation frames.
       const hasLiveMedia =
-        scrollCapture && compiled
-          ? hasPlayingSceneMedia(compiled.scene, current)
-          : (compiled?.media.some(
-              (media) => media instanceof HTMLCanvasElement || (!media.paused && !media.ended)
-            ) ?? false)
+        !remeasure && !projected
+          ? mediaPlaying
+          : scrollCapture && compiled
+            ? hasPlayingSceneMedia(compiled.scene, current)
+            : (compiled?.media.some(
+                (media) => media instanceof HTMLCanvasElement || (!media.paused && !media.ended)
+              ) ?? false)
       // Test the scroll window at frame start. A long draw can consume the
       // entire window while a later RAF still has another scroll step queued.
       // A moving clip can also enter the sampling area without a DOM mutation.

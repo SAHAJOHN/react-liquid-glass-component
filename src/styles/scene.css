@@ -28,6 +28,17 @@
   opacity: 0;
 }
 
+/* The compositor moves each snapshot with its pane, even between WebGL frames.
+   Keep the source invisible so it cannot draw a second copy of the foreground. */
+[data-liquid-glass-foreground-mode='attached'] > .liquid-glass-scene__canvas {
+  opacity: 0;
+}
+
+:where([data-liquid-glass-foreground-mode='attached']:is([data-liquid-glass-scene-ready='true'], [data-liquid-glass-scene-pending='true']))
+  .liquid-glass__native-layer {
+  opacity: 1;
+}
+
 :where([data-liquid-glass-scene][data-liquid-glass-scene-ready='true']) .liquid-glass-scene__canvas,
 :where([data-liquid-glass-scene][data-liquid-glass-scene-pending='true'])
   .liquid-glass-scene__canvas {

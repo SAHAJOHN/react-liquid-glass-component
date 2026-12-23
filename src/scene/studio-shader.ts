@@ -207,8 +207,9 @@ vec4 sampleBlurred(vec2 uv) {
 #endif
   return texture2D(u_blurred, uv);
 }
-vec3 dispersed(vec2 center, vec2 offset, float mixRate) {
-  vec3 factor = vec3(1.0 + 0.02 * u_refraction.w, 1.0, 1.0 - 0.02 * u_refraction.w);
+vec3 dispersed(vec2 center, vec2 offset, float mixRate, float gate) {
+  float shift = u_refraction.w * 0.0025 * gate;
+  vec3 factor = vec3(1.0 + shift, 1.0, 1.0 - shift);
   vec3 sharp = vec3(
     texture2D(u_source, center + offset * factor.r).r,
     texture2D(u_source, center + offset * factor.g).g,
@@ -249,19 +250,28 @@ void main() {
   float coverage = 1.0 - smoothstep(-aa, aa, d);
   if (coverage <= 0.0) discard;
   float depth = -d;
+  float paneH = min(u_lens.z, u_lens.w);
+  float band = min(u_refraction.x, 0.25 * paneH);
+  float rimT = 0.0;
   float edgeFactor = 0.0;
-  if (depth < u_refraction.x) {
-    float ratio = 1.0 - depth / u_refraction.x;
-    float incident = asin(clamp(ratio * ratio, -1.0, 1.0));
-    float transmitted = asin(clamp(sin(incident) / u_refraction.z, -1.0, 1.0));
-    edgeFactor = -tan(transmitted - incident);
+  if (band > 0.0 && depth < band) {
+    rimT = clamp(1.0 - depth / band, 0.0, 1.0);
+    edgeFactor = 1.0 - sqrt(max(0.0, 1.0 - rimT * rimT));
   }
   vec2 uv = screenUv(v_screen);
   // Optional body lens is an extension. It is exactly zero for the reference defaults.
   vec2 p = v_screen - u_lens.xy - u_lens.zw * 0.5;
-  float bodyWeight = smoothstep(0.0, min(u_lens.z, u_lens.w) * 0.2, max(depth, 0.0));
-  vec2 body = -p * (1.0 - 1.0 / u_magnification) * bodyWeight;
-  body *= max(depth, 0.0) / max(max(depth, 0.0) + length(body), 0.0001);
+  vec2 body;
+  if (u_magnification < 1.0) {
+    // A demagnifying lens scales the whole body uniformly so straight scene
+    // edges stay straight. Only the outermost ring fades to avoid a hard seam.
+    float rimFade = smoothstep(0.0, 1.5, max(depth, 0.0));
+    body = -p * (1.0 - 1.0 / u_magnification) * rimFade;
+  } else {
+    float bodyWeight = smoothstep(0.0, min(u_lens.z, u_lens.w) * 0.2, max(depth, 0.0));
+    body = -p * (1.0 - 1.0 / u_magnification) * bodyWeight;
+    body *= max(depth, 0.0) / max(max(depth, 0.0) + length(body), 0.0001);
+  }
   vec2 bodyUv = vec2(body.x, -body.y) / u_viewport;
   vec3 color;
   if (edgeFactor <= 0.0) {
@@ -269,16 +279,24 @@ void main() {
     color = mix(color, u_tint.rgb, u_tint.a * 0.8);
   } else {
     vec2 normal = normalAt(v_screen);
-    vec2 offset = -normal * edgeFactor * u_refraction.y * u_referenceDpr * vec2(u_viewport.y / u_viewport.x, 1.0);
-    float edgeHeight = depth / u_refraction.x;
-    vec3 blurredPixel = dispersed(uv + bodyUv, offset, u_blurEdge ? 1.0 : edgeHeight);
+    float normalLen = length(normal);
+    vec2 nn = normalLen > 0.000001 ? normal / normalLen : vec2(0.0, -1.0);
+    float peak = min(0.5 * paneH, 60.0) * (u_refraction.z / 1.4) * (u_refraction.y / 0.05);
+    vec2 offset = -nn * peak * edgeFactor * u_referenceDpr * vec2(1.0 / u_viewport.x, 1.0 / u_viewport.y);
+    float edgeHeight = band > 0.0 ? clamp(depth / band, 0.0, 1.0) : 0.0;
+    float gate = smoothstep(0.6, 1.0, rimT);
+    vec3 blurredPixel = dispersed(uv + bodyUv, offset, u_blurEdge ? 1.0 : edgeHeight, gate);
     color = mix(blurredPixel, u_tint.rgb, u_tint.a * 0.8);
-    float fresnel = edgeHighlight(depth, u_fresnel.x, u_fresnel.y);
-    vec3 fresnelLch = SRGB_TO_LCH(mix(vec3(1.0), u_tint.rgb, u_tint.a * 0.5));
-    fresnelLch.x = clamp(fresnelLch.x + 20.0 * fresnel * u_fresnel.z, 0.0, 100.0);
-    color = mix(color, LCH_TO_SRGB(fresnelLch), fresnel * u_fresnel.z * 0.7 * length(normal));
+    float lobe = pow(abs(nn.y), 2.0 + u_fresnel.y * 4.0);
+    float inset = max(depth - 1.0, 0.0);
+    float tail = max(u_fresnel.x * 0.27, 1.0);
+    float rimLight = lobe * (0.7 * exp(-inset / (tail * 0.19)) + 0.3 * exp(-inset / tail));
+    float luma = dot(color, vec3(0.299, 0.587, 0.114));
+    color += vec3(1.0) * rimLight * u_fresnel.z * pow(clamp(1.0 - luma, 0.0, 1.0), 0.3);
+    float hair = smoothstep(1.2, 0.0, depth) * (1.0 - abs(nn.y));
+    color = max(color - vec3(1.0) * hair * u_fresnel.z * 0.6, 0.0);
     float glareGeometry = edgeHighlight(depth, u_glare.x, u_glare.y);
-    vec2 direction = length(normal) > 0.000001 ? normalize(normal) : vec2(1.0, 0.0);
+    vec2 direction = normalLen > 0.000001 ? normalize(normal) : vec2(1.0, 0.0);
     float angle = atan(direction.y, direction.x);
     if (angle < 0.0) angle += 2.0 * PI;
     angle = (angle - PI / 4.0 + u_glareDirection.y) * 2.0;
@@ -288,7 +306,7 @@ void main() {
     vec3 glareLch = SRGB_TO_LCH(mix(blurredPixel, u_tint.rgb, u_tint.a * 0.5));
     glareLch.x = clamp(glareLch.x + 150.0 * glareAngle * glareGeometry, 0.0, 120.0);
     glareLch.y += 30.0 * glareAngle * glareGeometry;
-    color = mix(color, LCH_TO_SRGB(glareLch), glareAngle * glareGeometry * length(normal));
+    color = mix(color, LCH_TO_SRGB(glareLch), glareAngle * glareGeometry * normalLen);
   }
   // Blend the optical edge in the shader, before the fixed-point framebuffer
   // clamps wide-gamut LCH highlights, matching the reference's final mix.

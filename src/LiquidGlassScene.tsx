@@ -32,8 +32,8 @@ export interface LiquidGlassSceneProps extends HTMLAttributes<HTMLDivElement> {
   allowViewportClip?: boolean
   /** Fixed container enclosing every pane, used to keep the canvas with native controls. */
   canvasContainer?: HTMLElement | null
-  /** Keep marked controls native, or opt into per-pane layered content. */
-  foreground?: 'canvas' | 'native' | 'layered'
+  /** 'attached' puts each glass-only surface inside its own DOM pane (no canvasContainer). */
+  foreground?: 'canvas' | 'native' | 'layered' | 'attached'
   /** Reports unsupported content or GPU failure without hiding the original HTML. */
   onStatusChange?: (state: LiquidGlassSceneStatus) => void
 }
@@ -63,9 +63,12 @@ export const LiquidGlassScene = forwardRef<HTMLDivElement, LiquidGlassSceneProps
     const invalidate = useRef<() => void>(() => {})
     const repaint = useRef<() => void>(() => {})
     const layered = foreground === 'layered' && presentation === 'scene' && canvasContainer === undefined
+    const attached =
+      foreground === 'attached' && presentation === 'glass-only' && canvasContainer === undefined
     const controller = useMemo<SceneController>(
       () => ({
         layered,
+        attached,
         register(element, options) {
           glasses.current.set(element, options)
           invalidate.current()
@@ -82,7 +85,7 @@ export const LiquidGlassScene = forwardRef<HTMLDivElement, LiquidGlassSceneProps
           repaint.current()
         },
       }),
-      [layered]
+      [layered, attached]
     )
     const setRoot = useCallback(
       (element: HTMLDivElement | null) => {
@@ -140,7 +143,9 @@ export const LiquidGlassScene = forwardRef<HTMLDivElement, LiquidGlassSceneProps
           ref={setRoot}
           className={`liquid-glass-scene-root ${className}`.trim()}
           data-liquid-glass-scene=""
-          data-liquid-glass-foreground-mode={nativeForeground ? 'native' : layered ? 'layered' : undefined}
+          data-liquid-glass-foreground-mode={
+            nativeForeground || layered || attached ? foreground : undefined
+          }
         >
           <div ref={content} className="liquid-glass-scene__content">
             {children}

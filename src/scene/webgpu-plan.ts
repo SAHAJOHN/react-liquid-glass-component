@@ -2,7 +2,7 @@ import { proveBackdropSampling, validatedBlurPlan } from './backdrop-sampling'
 import { sceneClips, viewportClip } from './clip-stack'
 import { samplingRelation, validSamplingRegion } from './sampling-boundary'
 import type { GlassScene, SceneFrame, SceneItem, SceneOpacityPaint, SceneRect } from './types'
-import { blurRadius, studioShift } from './studio-kernel'
+import { blurRadius, studioBodyTravel, studioShift } from './studio-kernel'
 import { MAX_GPU_PAINTS } from './webgpu-paint'
 import type { WebGpuStudioGlass } from './webgpu-studio'
 
@@ -33,8 +33,9 @@ export function studioSourceBounds(
   const radius = blurRadius(s.blurRadius)
   const pad = (radius + 1) / ratio + frame.height * 0.001 + 2
   const r = viewportClip(lens, frame)
-  const x = Math.max(r.width / 2, shift) + pad
-  const y = Math.max(r.height / 2, shift) + pad
+  const travel = studioBodyTravel(lens.magnification, r.width, r.height)
+  const x = Math.max(r.width / 2, shift) + travel + pad
+  const y = Math.max(r.height / 2, shift) + travel + pad
   const left = Math.max(0, r.x + r.width / 2 - x)
   const top = Math.max(0, r.y + r.height / 2 - y)
   const rect = {

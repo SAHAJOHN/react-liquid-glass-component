@@ -268,6 +268,7 @@ interface GlassControlsProps {
   convexity: number
   onConvexityChange: (value: number) => void
   onReset: () => void
+  defaultOpen?: boolean
 }
 
 export default function GlassControls({
@@ -278,9 +279,10 @@ export default function GlassControls({
   convexity,
   onConvexityChange,
   onReset,
+  defaultOpen = true,
 }: GlassControlsProps) {
   const id = useId()
-  const [expanded, setExpanded] = useState(true)
+  const [expanded, setExpanded] = useState(defaultOpen)
   const [openGroups, setOpenGroups] = useState(() => new Set(['refraction']))
   const tintHex = `#${[settings.tint.r, settings.tint.g, settings.tint.b].map((value) => Math.round(value).toString(16).padStart(2, '0')).join('')}`
   const setNumber = (key: NumericKey, value: number) =>

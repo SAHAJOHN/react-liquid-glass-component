@@ -12,7 +12,7 @@ vi.mock('../scene/studio-pass', () => ({
 
 const frame: SceneFrame = { width: 200, height: 100, scrollX: 0, scrollY: 0, pixelRatio: 1 }
 
-function fixture() {
+function fixture(output: 'viewport' | 'panes' = 'viewport') {
   let id = 0
   let mode = -1
   const create = () => ({ id: ++id })
@@ -52,7 +52,7 @@ function fixture() {
   const canvas = document.createElement('canvas')
   vi.spyOn(canvas, 'getContext').mockReturnValue(gl as unknown as WebGLRenderingContext)
   vi.spyOn(layer, 'getContext').mockReturnValue(layerContext as unknown as CanvasRenderingContext2D)
-  const renderer = createSceneRenderer(canvas)
+  const renderer = createSceneRenderer(canvas, false, output)
   if (!renderer) throw new Error('Renderer was not created')
   return { gl, canvas, layer, layerContext, renderer }
 }
@@ -80,6 +80,15 @@ describe('layered scene rendering', () => {
     expect(renderer.render(frame)).toBe(true)
     expect(calls.order).toEqual(['studio', 'snapshot', 'content'])
     expect(layerContext.drawImage).toHaveBeenCalledWith(canvas, 10, 15, 100, 50, 0, 0, 100, 50)
+    renderer.dispose()
+  })
+
+  it('only presents the pane crop when the viewport canvas is hidden', () => {
+    const { gl, layer, layerContext, renderer } = fixture('panes')
+    renderer.setScene({ background: [0, 0, 0, 1], items: [glass(layer)] })
+    expect(renderer.render(frame)).toBe(true)
+    expect(layerContext.drawImage).toHaveBeenCalledOnce()
+    expect(gl.bindFramebuffer.mock.calls.filter(([, target]) => target === null)).toHaveLength(1)
     renderer.dispose()
   })
 

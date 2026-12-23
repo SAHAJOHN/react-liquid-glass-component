@@ -91,8 +91,8 @@ fn sampleBlurred(uv: vec2f) -> vec4f {
   return textureSampleLevel(blurred, sourceSampler, tileUV(uv), 0.0);
 }
 
-fn dispersed(center: vec2f, offset: vec2f, amount: f32) -> vec3f {
-  let shift = 0.02 * params.refraction.w;
+fn dispersed(center: vec2f, offset: vec2f, amount: f32, gate: f32) -> vec3f {
+  let shift = 0.0025 * params.refraction.w * gate;
   let red = center + offset * (1.0 + shift);
   let green = center + offset;
   let blue = center + offset * (1.0 - shift);
@@ -185,36 +185,53 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
   let coverage = 1.0 - smoothstep(-aa, aa, distance);
   if (coverage <= 0.0) { return sampleSource(uv); }
   let depth = -distance;
+  let paneH = min(params.rect.z, params.rect.w);
+  let band = min(params.refraction.x, 0.25 * paneH);
+  var rimT = 0.0;
   var edgeFactor = 0.0;
-  if (depth < params.refraction.x) {
-    let ratio = 1.0 - depth / params.refraction.x;
-    let incident = asin(clamp(ratio * ratio, -1.0, 1.0));
-    let transmitted = asin(clamp(sin(incident) / params.refraction.z, -1.0, 1.0));
-    edgeFactor = -tan(transmitted - incident);
+  if (band > 0.0 && depth < band) {
+    rimT = clamp(1.0 - depth / band, 0.0, 1.0);
+    edgeFactor = 1.0 - sqrt(max(0.0, 1.0 - rimT * rimT));
   }
   let p = point - params.rect.xy - params.rect.zw * 0.5;
-  let bodyWeight = smoothstep(0.0, min(params.rect.z, params.rect.w) * 0.2, max(depth, 0.0));
-  var body = -p * (1.0 - 1.0 / params.info.z) * bodyWeight;
-  body *= max(depth, 0.0) / max(max(depth, 0.0) + length(body), 0.0001);
+  var body = vec2f(0.0);
+  if (params.info.z < 1.0) {
+    // A demagnifying lens scales the whole body uniformly so straight scene
+    // edges stay straight. Only the outermost ring fades to avoid a hard seam.
+    let rimFade = smoothstep(0.0, 1.5, max(depth, 0.0));
+    body = -p * (1.0 - 1.0 / params.info.z) * rimFade;
+  } else {
+    let bodyWeight = smoothstep(0.0, min(params.rect.z, params.rect.w) * 0.2, max(depth, 0.0));
+    body = -p * (1.0 - 1.0 / params.info.z) * bodyWeight;
+    body *= max(depth, 0.0) / max(max(depth, 0.0) + length(body), 0.0001);
+  }
   let center = uv + body / params.viewport;
   var color: vec3f;
   if (edgeFactor <= 0.0) {
     color = mix(sampleBlurred(center).rgb, params.tint.rgb, params.tint.a * 0.8);
   } else {
     let normal = normalAt(point);
+    let normalLen = length(normal);
+    let nn = select(vec2f(0.0, -1.0), normal / normalLen, normalLen > 0.000001);
     // Screen UVs in WebGPU increase downwards. Glare still uses the optical
     // normal in the original reference coordinate system.
-    let offset = -normal * edgeFactor * params.refraction.y * params.info.x *
-      vec2f(params.viewport.y / params.viewport.x, -1.0);
-    let edgeHeight = depth / params.refraction.x;
-    let blurredPixel = dispersed(center, offset, select(edgeHeight, 1.0, params.flags.x > 0.5));
+    let peak = min(0.5 * paneH, 60.0) * (params.refraction.z / 1.4) * (params.refraction.y / 0.05);
+    let offset = -nn * peak * edgeFactor * params.info.x *
+      vec2f(1.0 / params.viewport.x, -1.0 / params.viewport.y);
+    let edgeHeight = select(0.0, clamp(depth / band, 0.0, 1.0), band > 0.0);
+    let gate = smoothstep(0.6, 1.0, rimT);
+    let blurredPixel = dispersed(center, offset, select(edgeHeight, 1.0, params.flags.x > 0.5), gate);
     color = mix(blurredPixel, params.tint.rgb, params.tint.a * 0.8);
-    let fresnel = edgeHighlight(depth, params.fresnel.x, params.fresnel.y);
-    var fresnelLch = srgbToLch(mix(vec3f(1.0), params.tint.rgb, params.tint.a * 0.5));
-    fresnelLch.x = clamp(fresnelLch.x + 20.0 * fresnel * params.fresnel.z, 0.0, 100.0);
-    color = mix(color, lchToSrgb(fresnelLch), fresnel * params.fresnel.z * 0.7 * length(normal));
+    let lobe = pow(abs(nn.y), 2.0 + params.fresnel.y * 4.0);
+    let inset = max(depth - 1.0, 0.0);
+    let tail = max(params.fresnel.x * 0.27, 1.0);
+    let rimLight = lobe * (0.7 * exp(-inset / (tail * 0.19)) + 0.3 * exp(-inset / tail));
+    let luma = dot(color, vec3f(0.299, 0.587, 0.114));
+    color += vec3f(1.0) * rimLight * params.fresnel.z * pow(clamp(1.0 - luma, 0.0, 1.0), 0.3);
+    let hair = smoothstep(1.2, 0.0, depth) * (1.0 - abs(nn.y));
+    color = max(color - vec3f(1.0) * hair * params.fresnel.z * 0.6, vec3f(0.0));
     let glareGeometry = edgeHighlight(depth, params.glare.x, params.glare.y);
-    let direction = select(vec2f(1.0, 0.0), normalize(normal), length(normal) > 0.000001);
+    let direction = select(vec2f(1.0, 0.0), normalize(normal), normalLen > 0.000001);
     var angle = atan2(direction.y, direction.x);
     if (angle < 0.0) {
       angle += 2.0 * PI;
@@ -227,7 +244,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
     var glareLch = srgbToLch(mix(blurredPixel, params.tint.rgb, params.tint.a * 0.5));
     glareLch.x = clamp(glareLch.x + 150.0 * glareAngle * glareGeometry, 0.0, 120.0);
     glareLch.y += 30.0 * glareAngle * glareGeometry;
-    color = mix(color, lchToSrgb(glareLch), glareAngle * glareGeometry * length(normal));
+    color = mix(color, lchToSrgb(glareLch), glareAngle * glareGeometry * normalLen);
   }
   let base = sampleSource(uv);
   color = mix(base.rgb, color, coverage * params.info.y);

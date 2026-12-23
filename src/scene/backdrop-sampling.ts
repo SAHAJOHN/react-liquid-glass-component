@@ -158,13 +158,16 @@ export function proveBackdropSampling({
     (item): item is Extract<SceneItem, { kind: 'glass' }> => item.kind === 'glass'
   )
   if (!glasses.length) return null
-  const panes: Array<{ rect: SceneRect; studio: NonNullable<(typeof glasses)[number]['studio']> }> =
-    []
+  const panes: Array<{
+    rect: SceneRect
+    studio: NonNullable<(typeof glasses)[number]['studio']>
+    magnification?: number | undefined
+  }> = []
   for (const glass of glasses) {
     if (!glass.studio || glass.studio.shadowFactor !== 0 || !validRect(glass.rect)) return null
     const rect = viewportRect(glass, frame)
     if (!validRect(rect)) return null
-    panes.push({ rect, studio: glass.studio })
+    panes.push({ rect, studio: glass.studio, magnification: glass.magnification })
   }
 
   // Do not rely solely on caller-supplied bounds: include the optical apron

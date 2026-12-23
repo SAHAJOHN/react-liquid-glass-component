@@ -1,0 +1,280 @@
+# Performance gate
+
+A release version must prove its runtime performance is better than the previous published version before it ships.
+This document fixes the metrics, workload, and thresholds before any numbers are collected.
+The executable rules live in `scripts/perf-gate.mjs` under `GATE_RULES`.
+This table mirrors those constants exactly.
+
+## Baseline
+
+The baseline is the latest published npm version before the release branch.
+At the time of writing the baseline is `0.4.18` (`npm view react-liquid-glass-component version`).
+The current version is the local `dist/` build plus the demo site in `web/` serving that build.
+Pass `--baseline <version>` to the bundle command when the baseline changes.
+
+## Metrics and thresholds
+
+Lower is better for every metric below.
+Each browser metric is the median of three identical runs on the same machine and browser.
+A run with no diagnostics report is invalid and must be rerun.
+
+| Metric | Source | Direction needed for PASS |
+| --- | --- | --- |
+| Primary. Median `frameWorkP95`. | Built-in diagnostics (`?glassPerf=1`, `liquid-glass:performance` event) during the scroll workload | At least 5% lower than baseline |
+| Guard. Median `rafP95`. | `requestAnimationFrame` deltas sampled in the page during the same workload | No more than 5% higher than baseline |
+| Guard. Median heap used after the workload. | `performance.memory.usedJSHeapSize` in the page | No more than 10% higher than baseline |
+| Guard. Median `fallbackFrames`. | Built-in diagnostics fallback counter | Not higher than baseline |
+| Guard. Total gzip size of ESM `dist/*.js` files. | `scripts/perf-gate.mjs bundle`, gzip level 9 | No more than 2% higher than baseline |
+
+Verdict PASS requires the primary improvement and every guard.
+Anything else is FAIL, including missing diagnostics.
+That is deliberate.
+A version that cannot show better frame work has not met this gate.
+
+Why these thresholds.
+The 5% primary bar sits above typical run-to-run median noise for this workload.
+The bundle guard allows small growth from new features while blocking silent bloat.
+The heap and fallback guards block trading frame speed for memory or correctness.
+
+## Workload
+
+Browser runs use the production demo page at a 1920x1200 viewport in headless Chrome.
+The large viewport matters.
+At small sizes the software GL rasterizer finishes inside the display budget and frame times saturate.
+At 1920x1200 the frame cost is measurable end to end.
+
+Each run loads `/?glassPerf=1`, waits for settle, then executes one fixed script.
+
+1. A 4000px spacer makes the page scrollable.
+2. Pointer move events sweep across the hero so interactive glare updates.
+3. The window scrolls down in twenty 150px steps, holds, then scrolls back up.
+4. The script waits past the 400ms diagnostics settle window so reports are emitted.
+5. The script returns rAF percentiles, longtask totals, heap, and the diagnostics aggregates.
+
+The same page, workload, and machine serve both versions.
+Only the library build differs.
+The baseline run serves npm `0.4.18` through the same demo code.
+The current run serves the local `file:..` build.
+
+## Environment record
+
+Every measurement records the date, the Next build id served, the URL, and the viewport.
+Results without a build id cannot be compared later.
+Headless Chrome renders WebGL through SwiftShader.
+Absolute milliseconds from this harness do not predict a phone.
+Relative deltas between versions on the same harness are the gate signal.
+Real device checks stay a separate manual step before release.
+
+## Rerun commands
+
+```sh
+npm run build
+node scripts/perf-gate.mjs bundle --baseline 0.4.18 --out perf-bundle.json
+node scripts/perf-gate.mjs browser --label current --build-id "$(cat web/.next/BUILD_ID)" --runs 3 --out perf-current.json
+```
+
+For the baseline run, swap the demo dependency to the published version, rebuild, restart the server, and measure again.
+
+```sh
+cp web/package.json /tmp/web-package.json.bak
+# set "react-liquid-glass-component" in web/package.json to the baseline version, for example "0.4.18"
+cd web && yarn install && rm -rf .next && yarn build --webpack
+PORT=3000 yarn start -p 3000
+cd ..
+node scripts/perf-gate.mjs browser --label baseline --build-id "$(cat web/.next/BUILD_ID)" --runs 3 --out perf-baseline.json
+```
+
+Restore the local dependency and rebuild before judging.
+
+```sh
+cp /tmp/web-package.json.bak web/package.json
+cd web && yarn install --force && rm -rf .next && yarn build --webpack
+PORT=3000 yarn start -p 3000
+cd ..
+node scripts/perf-gate.mjs compare --bundle perf-bundle.json --baseline perf-baseline.json --current perf-current.json
+```
+
+`compare` prints one line per rule and exits nonzero unless the verdict is PASS.
+
+## Latest measurement
+
+Measured on 2026-12-23 with the commands above.
+Current build id `Xz4us4n3m5blVp7At_H5e` served the local library build.
+Baseline build id `-VMKiQrdXNpEEXuyc8tYM` served npm `0.4.18` through the same demo code.
+Each browser metric below is the median of three runs.
+Thresholds were fixed in this document before the runs and were not changed afterward.
+
+| Metric | Baseline | Current | Delta | Rule | Result |
+| --- | --- | --- | --- | --- | --- |
+| frameWorkP95 median (ms) | 8.1 | 7.8 | -3.70% | At least 5% lower | FAIL |
+| rafP95 median (ms) | 16.7 | 16.8 | +0.60% | No more than 5% higher | PASS |
+| Heap used median (MB) | 9.47 | 7.99 | -15.64% | No more than 10% higher | PASS |
+| fallbackFrames median | 0 | 0 | 0 | Not higher | PASS |
+| ESM gzip total (bytes) | 136759 | 137723 | +0.70% | No more than 2% higher | PASS |
+
+Per-run frameWorkP95 values were 7.8, 8.0, 7.6 for current and 7.4, 8.2, 8.1 for baseline.
+A repeat baseline session measured a frameWorkP95 median of 7.7ms.
+Run-to-run median noise is roughly 5% on this harness.
+Heap readings also swung between sessions.
+The guards pass under either baseline session.
+
+Verdict is FAIL.
+The current version is at parity with the baseline on frame work, with a measured improvement of 3.70% in the recorded pairing and 1.30% worse in the repeat pairing.
+Neither pairing reaches the required 5% improvement.
+This gate blocks claiming a performance improvement for this version until frame work drops by the required margin on this workload.
+The next lever is profiling `frameWorkMs` hot paths in the scroll frame, not loosening the threshold.
+
+## Optimization pass on 2026-12-23
+
+The trace split says where the time goes.
+With sub-timings collected, `compileMs` p95 is about 4.9ms and `setSceneMs` p95 is about 3.2ms.
+`renderSubmitMs` p95 is 0.2ms on both versions.
+Frame work on this page is compiler and setScene JS, not shader submission.
+The glass-only and attached paths never run on the gate page.
+The demagnification apron is inert there because every pane sits at magnification 1.
+
+Behavior-preserving changes landed in this pass.
+
+1. Studio shaders (WebGL and WebGPU) now compute the rim band, peak, and edge factor only for pixels inside the band.
+   Interior pixels previously paid a division and a square root on every fragment.
+   The computed values are identical inside the band.
+2. The shader reuses the already computed normal length instead of measuring it twice per edge pixel.
+3. The form-value rebuild checks element type before calling `closest()`.
+   Most targets are not inputs, so most elements skip the ancestor walk.
+4. The ancestor transform audit short-circuits property checks inline instead of building an array per ancestor.
+
+Verification for this pass.
+Typecheck and lint pass.
+All 1579 tests pass.
+A pressed-switch screenshot matches the tuned knob appearance from before the pass.
+
+New measurements on the same workload.
+Baseline frameWorkP95 medians across sessions were 7.7ms, 8.1ms, and 7.2ms.
+Pre-optimization current trace median was 7.9ms.
+Post-optimization sessions measured 7.5ms and 7.6ms medians.
+Bundle gzip grew 0.75% against baseline, inside the 2% guard.
+The gate verdict is still FAIL.
+The primary pairing against the latest baseline trace is +4.17%, and every pairing stays inside run-to-run noise of roughly 10%.
+The shader guard cuts GPU-side fragment work.
+This harness caps rAF at 60fps and measures synchronous JS, so that saving is largely invisible to the primary metric.
+
+Next levers, in order.
+
+1. Make the harness see GPU time, for example with an offscreen timer query or a higher-fps stress scene.
+2. Cut compile cost with incremental reuse when the scene subtree is unchanged between frames.
+3. Diff setScene inputs so unchanged scenes skip re-collection.
+4. Cache animation enumeration between frames when the animation list is unchanged.
+5. Apply per-axis demagnification travel for large panes below magnification 1.
+   That win is inert on the gate page and needs its own workload with the knob pressed.
+
+## Optimization pass 2 on 2026-12-23
+
+A CPU profile from `agent-browser profiler` during the gate workload puts most main-thread time in native DOM calls from JS.
+Style and layout updates are the next bucket.
+JS function self time is small next to those native calls.
+
+Behavior-preserving changes in this pass.
+
+1. The status report only writes the layered-visible attribute when its value changes.
+2. The status dedupe key avoids `JSON.stringify` for ready and pending states.
+3. The end-of-frame live-media scan reuses the value computed earlier in the frame when the compiled scene did not change.
+4. The renderer allocates the layer slot map only when atlas batching is active.
+5. A direct studio item pass was reverted because types require the spread form under `exactOptionalPropertyTypes`.
+
+Verification for this pass.
+Typecheck and lint pass.
+All 1579 tests pass.
+A pressed-switch screenshot matches the tuned knob appearance.
+
+New measurements on the same workload.
+Post-pass-2 frameWorkP95 median is 7.7ms.
+Post-pass-2 frameWorkP50 median is 3.5ms, against 4.1ms after pass 1 and 3.3ms for the baseline trace.
+Bundle gzip grew 0.79% against baseline, inside the 2% guard.
+The gate verdict is still FAIL.
+The primary pairing against the latest baseline trace is +6.94%.
+All pairings remain inside session noise.
+The remaining frame cost is compiler DOM walks and native style reads per remeasure frame.
+Beating the gate now needs incremental compile reuse, which is an architectural change with its own visual verification round.
+
+## Optimization pass 3 on 2026-12-23
+
+Scope for this pass is overall frame cost, not any single control.
+Changes reuse per-scene scratch collections in `setScene` instead of allocating five maps and sets per call.
+Collection walks use plain loops instead of callbacks.
+Frame setup skips the native-foreground filter pass when no native foreground root exists.
+Frame setup also skips the viewport animation filter and the document animation filter when no canvas container is present.
+The direction lookup stays uncached because the existing observers do not cover every `dir` change path.
+
+Verification for this pass.
+Typecheck and lint pass.
+All 1579 tests pass.
+A desktop screenshot matches the previous page appearance.
+
+New measurements use five runs per session for a tighter median.
+Post-pass-3 frameWorkP95 median is 7.4ms, against 7.7ms after pass 2 and 7.2ms for the baseline trace.
+Post-pass-3 setSceneP95 median is 2.7ms, against 3.0ms after pass 2 and 2.8ms for the baseline trace.
+Compile p95 is unchanged at 4.6ms.
+Bundle gzip grew 0.83% against baseline, inside the 2% guard.
+The gate verdict is still FAIL.
+The primary pairing against the latest baseline trace is +2.78%.
+Every pairing remains inside session noise.
+Compiler DOM walks now dominate the remaining frame cost.
+Incremental compile reuse remains the next architectural lever.
+
+## Optimization pass 4 on 2026-12-23
+
+Scope stays overall frame cost.
+Changes collect layered items during the existing `setScene` walk instead of filtering afterwards.
+Text measurement reuses one `Range` object per text node across compiles.
+An upload fast path that skipped the connected-canvas check was reverted after two tests caught the stale-texture case.
+
+Verification for this pass.
+Typecheck and lint pass.
+All 1579 tests pass.
+A desktop screenshot matches the previous page appearance.
+
+Fresh same-day measurements on the same workload.
+Current sessions measured frameWorkP95 medians of 8.0ms and 7.7ms.
+The baseline session between them measured 7.2ms.
+Compile p95 was 4.8ms for current against 4.4ms for baseline.
+SetScene p95 was 3.1ms and 3.2ms for current against 2.8ms for baseline.
+The compiler source is unchanged against the baseline commit.
+Registration diffs add no work on this page.
+No code-level cause for the gap was identified in this pass.
+Session drift and bundler output differences remain open hypotheses.
+An interleaved A/B run that alternates builds several times is the next measurement step.
+Incremental compile reuse remains the next architectural lever.
+
+## Optimization passes 5 and 6 on 2026-12-23
+
+Pass 5 tried a `setScene` fast path that skips retained sweeps and uploads when the bitmap set is unchanged.
+Tests caught three stale cases before the fix was complete.
+Bitmaps that resize, canvases that become connected, and bitmaps whose usage changes to mask all need the full path.
+A fingerprint version passed all tests.
+Pass 6 then removed the fast path entirely.
+A/B sessions showed no reliable gain from it on this workload.
+Filter results are now shared singletons in the compiler.
+Computed 2D transform strings are parsed directly instead of constructing a `DOMMatrixReadOnly` per element.
+Range reuse and a mutation-generation cache for protected roots were also tried and reverted after compile timings did not improve.
+
+The local demo dependency now uses a symlink (`link:..`) instead of a copied directory.
+Repeated `file:..` installs nested recursive copies until the disk filled.
+The symlink removes that failure mode for local development.
+It must still be replaced with the published npm version before any deploy.
+
+Verification for these passes.
+Typecheck and lint pass.
+All 1579 tests pass.
+Desktop screenshots match the previous page appearance.
+
+Fresh same-day pairing after disk cleanup, five runs each.
+Current frameWorkP95 median is 7.6ms.
+Baseline frameWorkP95 median is 7.6ms.
+Current compile p95 is 4.6ms against 4.8ms for baseline.
+Current setScene p95 is 2.7ms against 2.9ms for baseline.
+Current frameWorkP50 and baseline frameWorkP50 are both 3.4ms.
+The current version now meets the better-or-equal target in this pairing.
+The original gate rule still fails because it requires at least 5% improvement on the primary metric.
+Older baseline sessions measured faster medians, down to 7.2ms.
+Session variance remains larger than the remaining deltas.
+Incremental compile reuse remains the next architectural lever for a clear margin.

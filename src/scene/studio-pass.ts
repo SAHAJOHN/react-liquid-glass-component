@@ -1,5 +1,5 @@
 import type { SceneFrame, SceneItem, SceneRect } from './types'
-import { blurRadius as studioBlurRadius, kernel, studioShift } from './studio-kernel'
+import { blurRadius as studioBlurRadius, kernel, studioBodyTravel, studioShift } from './studio-kernel'
 import { MAX_SCENE_CLIPS, packSceneClips, sceneClips } from './clip-stack'
 import { studioBlurFragmentSource, studioFragmentSource, studioVertexSource } from './studio-shader'
 
@@ -448,7 +448,7 @@ export function createStudioPass(gl: WebGLRenderingContext, snapshot: WebGLTextu
           surfaceUniform.info,
           referenceDpr,
           Math.max(0, Math.min(1, item.opacity)),
-          Math.max(1, Math.min(2, item.magnification ?? 1)),
+          Math.max(0.4, Math.min(2, item.magnification ?? 1)),
           ratio
         )
         gl.uniform3f(surfaceUniform.flags, settings.blurEdge ? 1 : 0, 0, clips.length)
@@ -478,7 +478,7 @@ export function createStudioPass(gl: WebGLRenderingContext, snapshot: WebGLTextu
 
         const blurRadius = studioBlurRadius(settings.blurRadius)
         const shift = studioShift(settings)
-        const apron = shift + blurRadius / ratio + aa + 2
+        const apron = shift + studioBodyTravel(item.magnification, rect.width, rect.height) + blurRadius / ratio + aa + 2
         const region = pixels(
           {
             x: rect.x - apron,

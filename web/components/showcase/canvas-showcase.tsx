@@ -1,16 +1,22 @@
 'use client'
 
-import { useEffect, useId, useRef, useState } from 'react'
-import Navbar from '@/components/navbar'
-import { createStudioSettings } from '@/lib/studio-settings'
-import styled from 'styled-components'
-import { colors, fonts, fontSize, fontWeight, sectionGap, sectionPadding } from '@/lib/responsive'
 import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
+import styled from 'styled-components'
+import { Pause, Play } from 'lucide-react'
+import Navbar from '@/components/navbar'
+import { colors, fonts, fontSize, fontWeight, sectionPadding } from '@/lib/responsive'
+import {
+  GLASS_STUDIO_DEFAULTS,
   LiquidGlass,
   LiquidGlassScene,
-  type GlassStudioProps,
 } from '@/components/liquid-glass-client'
-import GlassControls from './glass-controls'
+import AnimatedBackground from './animated-background'
 
 const CanvasShowcaseStyled = styled(LiquidGlassScene)`
   position: relative;
@@ -19,28 +25,15 @@ const CanvasShowcaseStyled = styled(LiquidGlassScene)`
   color: ${colors.foreground};
   background: #101c2b;
 
-  .canvas-showcase__backdrop {
-    position: fixed;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    z-index: 0;
-    pointer-events: none;
-  }
-
   .canvas-showcase__main {
     position: relative;
     z-index: 2;
     display: flex;
-    flex-direction: column;
     align-items: center;
-    gap: ${sectionGap};
+    justify-content: center;
+    min-height: 100dvh;
     padding: calc(104px + max(16px, env(safe-area-inset-top))) ${sectionPadding.container}
-      calc(40dvh + 48px + env(safe-area-inset-bottom));
-  }
-
-  .canvas-showcase__glass {
-    min-width: 0;
+      calc(40px + env(safe-area-inset-bottom));
   }
 
   .canvas-showcase__hero > .liquid-glass__content {
@@ -48,343 +41,449 @@ const CanvasShowcaseStyled = styled(LiquidGlassScene)`
   }
 
   .canvas-showcase__hero {
-    width: 640px;
+    width: 880px;
     max-width: 100%;
-    min-height: 284px;
-    padding: 32px;
-    text-align: center;
+    padding: 44px 48px;
   }
 
   .canvas-showcase__title {
-    margin: 0 0 10px;
+    margin: 0 0 14px;
+    max-width: 620px;
     color: ${colors.foreground};
     font-size: ${fontSize['4xl']};
     font-weight: ${fontWeight.bold};
     letter-spacing: -0.03em;
-    line-height: 1.2;
+    line-height: 1.12;
   }
 
   .canvas-showcase__subtitle {
-    max-width: 360px;
-    margin: 0 auto 24px;
+    max-width: 560px;
+    margin: 0 0 28px;
     color: ${colors.foregroundMuted};
     font-size: ${fontSize.xl};
     font-weight: ${fontWeight.normal};
-    line-height: 1.6;
-  }
-
-  .canvas-showcase__example {
-    display: inline-block;
-    max-width: 100%;
-    padding: 8px 16px;
-    border-radius: 8px;
-    color: ${colors.foreground};
-    font-family: ${fonts.mono};
-    font-size: ${fontSize.sm};
-    line-height: 1.6;
-    overflow-wrap: anywhere;
-  }
-
-  .canvas-showcase__variants {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
-    gap: 20px;
-    width: 100%;
-    max-width: 960px;
-  }
-
-  .canvas-showcase__variant > .liquid-glass__content {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  }
-
-  .canvas-showcase__variant {
-    width: 100%;
-    min-height: 210px;
-    padding: 24px 20px 16px;
-    text-align: center;
-  }
-
-  .canvas-showcase__variant-title {
-    margin: 0 0 6px;
-    color: ${colors.foreground};
-    font-size: ${fontSize['2xl']};
-    font-weight: ${fontWeight.semibold};
-    letter-spacing: -0.02em;
-    line-height: 1.4;
-  }
-
-  .canvas-showcase__variant-text {
-    max-width: 180px;
-    margin: 0 auto;
-    color: ${colors.foregroundMuted};
-    font-size: ${fontSize.base};
-    line-height: 1.5;
-  }
-
-  .canvas-showcase__button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 44px;
-    padding: 10px 14px;
-    border: 1px solid rgba(255, 255, 255, 0.5);
-    border-radius: 8px;
-    background: transparent;
-    color: ${colors.foreground};
-    font-family: ${fonts.sans};
-    font-size: ${fontSize.sm};
-    font-weight: ${fontWeight.medium};
-    line-height: 1.5;
-    text-decoration: none;
-    cursor: pointer;
-    -webkit-tap-highlight-color: transparent;
-
-    &:focus-visible {
-      outline: 2px solid #b4eaff;
-      outline-offset: 3px;
-    }
-  }
-
-  .canvas-showcase__install > .liquid-glass__content {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
+    line-height: 1.55;
   }
 
   .canvas-showcase__install-row {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    width: 100%;
-  }
-
-  .canvas-showcase__install {
-    width: 640px;
-    max-width: 100%;
-    padding: 16px 20px;
+    gap: 6px;
+    max-width: 620px;
+    margin-bottom: 32px;
+    padding: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 9999px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.04));
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.1),
+      0 10px 28px rgba(0, 0, 0, 0.22);
   }
 
   .canvas-showcase__command {
+    display: flex;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 10px;
+    row-gap: 2px;
     min-width: 0;
+    padding: 0 8px 0 16px;
     color: ${colors.foregroundMuted};
     font-family: ${fonts.mono};
     font-size: ${fontSize.md};
-    line-height: 1.7;
-    overflow-wrap: anywhere;
+    line-height: 1.45;
+    letter-spacing: 0.01em;
+  }
+
+  .canvas-showcase__prompt {
+    color: ${colors.amber};
+    font-weight: ${fontWeight.bold};
+    user-select: none;
+  }
+
+  .canvas-showcase__command-prefix {
+    color: ${colors.foregroundDim};
+    white-space: nowrap;
   }
 
   .canvas-showcase__package {
-    display: inline-block;
-    max-width: 100%;
+    min-width: 0;
+    color: ${colors.foreground};
+    font-weight: ${fontWeight.semibold};
     overflow-wrap: anywhere;
-    vertical-align: bottom;
   }
 
-  .canvas-showcase__install .canvas-showcase__button {
-    flex-shrink: 0;
+  .canvas-showcase__controls-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 18px 36px;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    padding-top: 22px;
   }
 
-  .canvas-showcase__install-note {
-    flex: 1 1 100%;
-    margin: 8px 0 0;
+  .canvas-showcase__control-group {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+  }
+
+  .canvas-showcase__control-label {
     color: ${colors.foregroundMuted};
     font-size: ${fontSize.sm};
-    line-height: 1.5;
-  }
-
-  .canvas-showcase__scroll {
-    width: 100%;
-    max-width: 960px;
-    margin-top: 32px;
-  }
-
-  .canvas-showcase__intro {
-    max-width: 600px;
-    margin-bottom: 32px;
-  }
-
-  .canvas-showcase__eyebrow {
-    margin: 0 0 12px;
-    color: ${colors.foregroundMuted};
-    font-size: 0.75rem;
-    font-weight: ${fontWeight.semibold};
-    letter-spacing: 0.12em;
-    line-height: 1.5;
-  }
-
-  .canvas-showcase__heading {
-    margin: 0 0 12px;
-    color: ${colors.foreground};
-    font-size: clamp(1.8rem, 4vw, 2.8rem);
-    font-weight: ${fontWeight.bold};
-    letter-spacing: -0.03em;
-    line-height: 1.15;
-  }
-
-  .canvas-showcase__text {
-    margin: 0;
-    color: ${colors.foregroundMuted};
-    font-size: 1rem;
-    font-weight: ${fontWeight.normal};
-    line-height: 1.65;
-  }
-
-  .canvas-showcase__grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
-    gap: 20px;
-  }
-
-  .canvas-showcase__card > .liquid-glass__content {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 24px;
-    min-height: 210px;
-  }
-
-  .canvas-showcase__card {
-    min-height: 266px;
-    padding: 28px;
-  }
-
-  .canvas-showcase__number {
-    color: ${colors.foregroundMuted};
-    font-size: 0.8rem;
     font-weight: ${fontWeight.medium};
-    line-height: 1.5;
   }
 
-  .canvas-showcase__card-title {
-    margin: 0 0 8px;
-    color: ${colors.foreground};
-    font-size: 1.2rem;
+  .canvas-showcase__switch-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .canvas-showcase__switch-pane {
+    width: 63px;
+    height: 28px;
+    padding: 0;
+  }
+
+  .canvas-showcase__switch-track {
+    position: absolute;
+    inset: 0;
+    border-radius: 9999px;
+    background: #5a5a5e;
+    transition: background-color 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .canvas-showcase__switch-wrap--on .canvas-showcase__switch-track {
+    background: #30d158;
+    transition-duration: 0.68s;
+  }
+
+  .canvas-showcase__switch-pane > .liquid-glass__content {
+    position: relative;
+    display: block;
+    height: 100%;
+  }
+
+  .canvas-showcase__switch-hit {
+    position: absolute;
+    inset: -8px 0;
+    width: 100%;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 9999px;
+    background: transparent;
+    cursor: pointer;
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+
+    &:focus-visible {
+      outline: 2px solid ${colors.ice};
+      outline-offset: 3px;
+    }
+  }
+
+  .canvas-showcase__switch-off-dot {
+    position: absolute;
+    right: 9px;
+    top: 50%;
+    width: 9px;
+    height: 9px;
+    border: 1.5px solid rgba(255, 255, 255, 0.55);
+    border-radius: 50%;
+    transform: translateY(-50%);
+    transition: opacity 0.2s ease;
+  }
+
+  .canvas-showcase__switch-wrap--on .canvas-showcase__switch-off-dot {
+    opacity: 0;
+  }
+
+  .canvas-showcase__switch-knob-pane {
+    position: absolute;
+    left: 2px;
+    top: 10px;
+    width: 37px;
+    height: 24px;
+    padding: 0;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+    transition: box-shadow 0.23s ease;
+  }
+
+  .canvas-showcase__switch-knob-pane > .liquid-glass__content {
+    display: block;
+    height: 100%;
+  }
+
+  .canvas-showcase__switch-wrap:has(.canvas-showcase__switch-hit:active)
+    .canvas-showcase__switch-knob-pane {
+    box-shadow: 0 7px 6px rgba(0, 0, 0, 0.18);
+  }
+
+  .canvas-showcase__segmented-pane {
+    padding: 3px;
+  }
+
+  .canvas-showcase__segmented-pane > .liquid-glass__content {
+    display: block;
+  }
+
+  .canvas-showcase__segmented {
+    position: relative;
+    display: inline-flex;
+    width: 100%;
+  }
+
+  .canvas-showcase__segmented-pill {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: calc(100% / 3);
+    height: 100%;
+  }
+
+  .canvas-showcase__segmented-pill-glyph {
+    position: absolute;
+    inset: 0;
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  }
+
+  .canvas-showcase__segmented-option {
+    position: relative;
+    z-index: 1;
+    flex: 1 1 0;
+    min-height: 38px;
+    padding: 8px 16px;
+    border: 0;
+    border-radius: 9999px;
+    background: transparent;
+    color: ${colors.foregroundMuted};
+    font-family: ${fonts.sans};
+    font-size: ${fontSize.sm};
     font-weight: ${fontWeight.semibold};
-    letter-spacing: -0.02em;
-    line-height: 1.4;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: color 0.2s ease;
+
+    &:focus-visible {
+      outline: 2px solid ${colors.ice};
+      outline-offset: 3px;
+    }
+
+    &[aria-checked='true'] {
+      color: #101c2b;
+    }
   }
 
-  .canvas-showcase__notes {
-    max-width: 640px;
-    padding-top: 72px;
+  .canvas-showcase__icon-pane {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-radius: 50%;
   }
-  .canvas-showcase__notes .canvas-showcase__text + .canvas-showcase__text {
-    margin-top: 16px;
+
+  .canvas-showcase__icon-pane > .liquid-glass__content {
+    display: block;
+    height: 100%;
   }
-  .canvas-showcase__notes-heading {
-    margin: 0 0 16px;
+
+  .canvas-showcase__icon-button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
     color: ${colors.foreground};
-    font-size: 1.5rem;
-    font-weight: ${fontWeight.semibold};
-    line-height: 1.35;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+
+    &:focus-visible {
+      outline: 2px solid ${colors.ice};
+      outline-offset: 3px;
+    }
   }
 
-  @media (min-width: 900px) {
-    .canvas-showcase__main {
-      padding-bottom: 80px;
+  .canvas-showcase__icon-glyph {
+    display: inline-flex;
+  }
+
+  .canvas-showcase__press-highlight {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(
+      circle at var(--press-x, 50%) var(--press-y, 50%),
+      rgba(255, 255, 255, 0.45),
+      transparent 65%
+    );
+    transition: opacity 0.06s linear;
+  }
+
+  .canvas-showcase__icon-button:active .canvas-showcase__press-highlight,
+  .canvas-showcase__copy-hit:active .canvas-showcase__press-highlight {
+    opacity: 1;
+    transition-duration: 0.15s;
+  }
+
+  .canvas-showcase__copy-pane {
+    flex: 0 0 auto;
+    padding: 0;
+  }
+
+  .canvas-showcase__copy-pane > .liquid-glass__content {
+    display: block;
+    height: 100%;
+  }
+
+  .canvas-showcase__copy-hit {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    min-height: 48px;
+    padding: 12px 28px;
+    border: 0;
+    border-radius: 9999px;
+    background: transparent;
+    color: ${colors.inkText};
+    font-family: ${fonts.sans};
+    font-size: ${fontSize.md};
+    font-weight: ${fontWeight.semibold};
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+
+    &:focus-visible {
+      outline: 2px solid ${colors.ice};
+      outline-offset: 3px;
+    }
+  }
+
+  .canvas-showcase__copy-label {
+    display: inline-flex;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .canvas-showcase__switch-track,
+    .canvas-showcase__segmented-option {
+      transition: none;
     }
   }
 
   @media (max-width: 700px) {
-    .canvas-showcase__title {
-      font-size: clamp(1.6rem, 6.5vw, 1.8rem);
-    }
     .canvas-showcase__main {
       padding-left: max(16px, env(safe-area-inset-left));
       padding-right: max(16px, env(safe-area-inset-right));
     }
-    .canvas-showcase__hero {
-      padding: 24px;
-    }
-    .canvas-showcase__example {
-      padding: 6px 12px;
-      font-size: ${fontSize.xs};
-    }
-    .canvas-showcase__command {
-      font-size: 0.7rem;
-    }
-    .canvas-showcase__scroll {
-      margin-top: 16px;
-    }
-    .canvas-showcase__grid {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .canvas-showcase__card {
-      min-height: 238px;
-      padding: 24px;
-    }
-    .canvas-showcase__card > .liquid-glass__content {
-      min-height: 190px;
-    }
-    .canvas-showcase__notes {
-      padding-top: 56px;
-    }
-  }
 
-  @media (max-width: 420px) {
-    .canvas-showcase__install-row {
-      align-items: flex-start;
-      flex-direction: column;
+    .canvas-showcase__hero {
+      padding: 32px 24px;
     }
-    .canvas-showcase__install .canvas-showcase__button {
-      align-self: flex-end;
+
+    .canvas-showcase__title {
+      font-size: clamp(1.7rem, 7vw, 2.6rem);
+    }
+
+    .canvas-showcase__install-row {
+      margin-bottom: 24px;
+    }
+
+    .canvas-showcase__command {
+      padding: 0 4px 0 10px;
+      font-size: ${fontSize.sm};
+      column-gap: 8px;
+    }
+
+    .canvas-showcase__copy-hit {
+      min-height: 44px;
+      padding: 10px 20px;
     }
   }
 `
 
-const variants = [
-  {
-    title: 'Refraction',
-    text: 'Tune the glass edge with Thickness, Background Distance and Refraction Factor.',
-  },
-  {
-    title: 'Blur',
-    text: 'Adjust Blur Radius and Blur Edge to soften the background through the glass.',
-  },
-  {
-    title: 'Dispersion',
-    text: 'Adjust Dispersion Gain to separate colors along the refracted edge.',
-  },
-]
-
-const cards = [
-  {
-    title: 'Shape it to your layout',
-    text: 'Set a width, height, and corner radius, or let the surface size itself around its content.',
-  },
-  {
-    title: 'Tune the distortion',
-    text: 'Adjust Thickness, Background Distance and Refraction Factor to change how the edge bends the scene.',
-  },
-  {
-    title: 'Add a little color',
-    text: 'Choose a Tint color and alpha to make the surface fit its surroundings.',
-  },
-  {
-    title: 'Keep content in focus',
-    text: 'Text, buttons, and other children stay on top of the glass, ready to use as normal React elements.',
-  },
-  {
-    title: 'Adapt to the backdrop',
-    text: 'The effect updates as the surface changes size, so it can follow responsive layouts.',
-  },
-  {
-    title: 'Try it as you scroll',
-    text: 'Move through this page to see how the glass sits over different parts of the background.',
-  },
-]
-
 const packageName = 'react-liquid-glass-component'
 const installCommand = `npm install ${packageName}`
 
-function CopyControl({ text, label }: { text: string; label: string }) {
+const EDGE_THICKNESS = { light: 8, bold: 20, max: 48 } as const
+type EdgeOption = keyof typeof EDGE_THICKNESS
+const edgeOptions: { id: EdgeOption; label: string }[] = [
+  { id: 'light', label: 'Light' },
+  { id: 'bold', label: 'Bold' },
+  { id: 'max', label: 'Max' },
+]
+
+// Spring parameters are response/damping pairs measured from iOS 26 (see research notes in git history).
+function useSpring(targetValue: number, response: number, dampingRatio: number, initialValue = targetValue) {
+  const [value, setValue] = useState(() =>
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? targetValue
+      : initialValue
+  )
+  const springRef = useRef({ value: initialValue, velocity: 0, target: targetValue, response, dampingRatio })
+
+  useEffect(() => {
+    const spring = springRef.current
+    spring.target = targetValue
+    spring.response = response
+    spring.dampingRatio = dampingRatio
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      spring.value = targetValue
+      spring.velocity = 0
+      const frame = requestAnimationFrame(() => setValue(targetValue))
+      return () => cancelAnimationFrame(frame)
+    }
+    let frame = 0
+    let last = performance.now()
+    const tick = (now: number) => {
+      const spring = springRef.current
+      const dt = Math.min((now - last) / 1000, 0.032)
+      last = now
+      const omega = (2 * Math.PI) / spring.response
+      const acceleration = -omega * omega * (spring.value - spring.target) - 2 * spring.dampingRatio * omega * spring.velocity
+      spring.velocity += acceleration * dt
+      spring.value += spring.velocity * dt
+      if (Math.abs(spring.value - spring.target) < 0.0005 && Math.abs(spring.velocity) < 0.0005) {
+        spring.value = spring.target
+        spring.velocity = 0
+        setValue(spring.target)
+        return
+      }
+      setValue(spring.value)
+      frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  }, [targetValue, response, dampingRatio])
+
+  return value
+}
+
+function CopyControl({
+  text,
+  label,
+  glareAngleMode,
+}: {
+  text: string
+  label: string
+  glareAngleMode: 'interactive' | 'manual'
+}) {
   const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle')
+  const [pressed, setPressed] = useState(false)
+  const paneScale = useSpring(pressed ? 1.15 : 1, pressed ? 0.25 : 0.45, pressed ? 0.7 : 0.4, 1)
   const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(
@@ -406,206 +505,384 @@ function CopyControl({ text, label }: { text: string; label: string }) {
   }
 
   return (
-    <button
-      type="button"
-      className="canvas-showcase__button"
-      onClick={copy}
-      aria-label={
-        status === 'copied'
-          ? `${label} copied`
-          : status === 'failed'
-            ? `Copy failed. Retry ${label}`
-            : `Copy ${label}`
-      }
-      aria-live="polite"
+    <LiquidGlass
+      {...GLASS_STUDIO_DEFAULTS}
+      tint={{ r: 232, g: 163, b: 61, a: 0.5 }}
+      shapeRadius={100}
+      shapeRoundness={2}
+      glareAngleMode={glareAngleMode}
+      className="canvas-showcase__copy-pane"
+      style={{ transform: `scale(${paneScale})` }}
     >
-      {status === 'copied' ? 'Copied' : status === 'failed' ? 'Retry copy' : 'Copy'}
-    </button>
+      <button
+        type="button"
+        className="canvas-showcase__copy-hit"
+        onPointerDown={() => setPressed(true)}
+        onPointerMove={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect()
+          event.currentTarget.style.setProperty('--press-x', `${event.clientX - rect.left}px`)
+          event.currentTarget.style.setProperty('--press-y', `${event.clientY - rect.top}px`)
+        }}
+        onPointerUp={() => setPressed(false)}
+        onPointerLeave={() => setPressed(false)}
+        onPointerCancel={() => setPressed(false)}
+        onClick={copy}
+        aria-label={
+          status === 'copied'
+            ? `${label} copied`
+            : status === 'failed'
+              ? `Copy failed. Retry ${label}`
+              : `Copy ${label}`
+        }
+        aria-live="polite"
+      >
+        <span className="canvas-showcase__press-highlight" aria-hidden="true" />
+        <span className="canvas-showcase__copy-label">
+          {status === 'copied' ? 'Copied' : status === 'failed' ? 'Retry copy' : 'Copy'}
+        </span>
+      </button>
+    </LiquidGlass>
   )
 }
 
 export default function CanvasShowcase() {
-  const backdropId = useId().replace(/:/g, '')
-  const [menuOpen, setMenuOpen] = useState(false)
-  const [settings, setSettings] = useState<GlassStudioProps>(createStudioSettings)
-  const [convexity, setConvexity] = useState(0)
-  const [interactiveGlare, setInteractiveGlare] = useState(false)
-  const glareAngleMode = interactiveGlare ? 'interactive' : 'manual'
-  const settingsSnippet = `<LiquidGlass\n  {...${JSON.stringify(settings, null, 2)}}\n  convexity={${convexity}}\n  glareAngleMode="${glareAngleMode}"\n/>`
+  const [glareFollowsMouse, setGlareFollowsMouse] = useState(true)
+  const [edge, setEdge] = useState<EdgeOption>('bold')
+  const [motionPaused, setMotionPaused] = useState(false)
+  const [knobDragX, setKnobDragX] = useState<number | null>(null)
+  const [lensOn, setLensOn] = useState(false)
+  const [visualOn, setVisualOn] = useState(true)
+  const switchDragRef = useRef<{
+    startX: number
+    startChecked: boolean
+    armed: boolean
+    didFlip: boolean
+  } | null>(null)
+  const switchDraggedRef = useRef(false)
+  const liftStartRef = useRef(0)
+  const liftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const glareAngleMode = glareFollowsMouse ? 'interactive' : 'manual'
+  const edgeIndex = edgeOptions.findIndex((option) => option.id === edge)
+  const [segPressed, setSegPressed] = useState(false)
+  const [iconPressed, setIconPressed] = useState(false)
+  const [scrubTargetX, setScrubTargetX] = useState<number | null>(null)
+  const [scrubbing, setScrubbing] = useState(false)
+  const knobX = useSpring(
+    knobDragX ?? (visualOn ? 22 : 0),
+    knobDragX !== null ? 0.36 : 0.3,
+    1,
+    22
+  )
+  const knobLift = useSpring(lensOn ? 1 : 0, lensOn ? 0.23 : 0.5, lensOn ? 0.55 : 0.7, 0)
+  const pillX = useSpring(scrubTargetX ?? edgeIndex * 100, scrubbing ? 0.15 : 0.4, scrubbing ? 0.86 : 0.85, 100)
+  const pillScale = useSpring(segPressed ? 1.42 : 1, 0.25, 1, 1)
+  const iconScale = useSpring(iconPressed ? 1.386 : 1, iconPressed ? 0.25 : 0.45, iconPressed ? 0.7 : 0.4, 1)
+
+  useEffect(
+    () => () => {
+      if (liftTimerRef.current !== null) clearTimeout(liftTimerRef.current)
+    },
+    []
+  )
+
+  const rubberBand = (raw: number) => {
+    const d = 12
+    const c = 0.55
+    if (raw < 0) return -d * (1 - 1 / ((-raw * c) / d + 1))
+    if (raw > 22) return 22 + d * (1 - 1 / (((raw - 22) * c) / d + 1))
+    return raw
+  }
+
+  const onSwitchPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    if (liftTimerRef.current !== null) clearTimeout(liftTimerRef.current)
+    liftStartRef.current = performance.now()
+    setLensOn(true)
+    setVisualOn(glareFollowsMouse)
+    switchDragRef.current = {
+      startX: event.clientX,
+      startChecked: glareFollowsMouse,
+      armed: false,
+      didFlip: false,
+    }
+    setKnobDragX(glareFollowsMouse ? 22 : 0)
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // Synthetic or already-released pointers have nothing to capture.
+    }
+  }
+
+  const onSwitchPointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const drag = switchDragRef.current
+    if (!drag) return
+    const dx = event.clientX - drag.startX
+    setKnobDragX(rubberBand((drag.startChecked ? 22 : 0) + dx))
+    const toward = drag.startChecked ? -dx : dx
+    if (toward < 0) {
+      drag.armed = false
+      if (visualOn !== drag.startChecked) setVisualOn(drag.startChecked)
+    } else if (toward >= 26) {
+      if (!drag.armed) drag.armed = true
+      else if (visualOn === drag.startChecked) {
+        setVisualOn(!drag.startChecked)
+        drag.didFlip = true
+      }
+    }
+  }
+
+  const endSwitchDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const drag = switchDragRef.current
+    if (!drag) return
+    const dx = event.clientX - drag.startX
+    const toward = drag.startChecked ? -dx : dx
+    let visual = visualOn
+    if (toward >= 26 && drag.armed && visual === drag.startChecked) {
+      visual = !drag.startChecked
+      drag.didFlip = true
+    }
+    const committed =
+      event.type === 'pointercancel' ? drag.startChecked : drag.didFlip ? visual : !drag.startChecked
+    switchDraggedRef.current = true
+    switchDragRef.current = null
+    setVisualOn(committed)
+    setGlareFollowsMouse(committed)
+    setKnobDragX(null)
+    if (liftTimerRef.current !== null) clearTimeout(liftTimerRef.current)
+    const remaining = Math.max(0, liftStartRef.current + 235 - performance.now())
+    liftTimerRef.current = setTimeout(() => setLensOn(false), remaining)
+  }
+
+  const onSwitchClick = () => {
+    if (switchDraggedRef.current) {
+      switchDraggedRef.current = false
+      return
+    }
+    setVisualOn(!glareFollowsMouse)
+    setGlareFollowsMouse(!glareFollowsMouse)
+  }
+
+  const onSegmentedKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const keys = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End']
+    if (!keys.includes(event.key)) return
+    event.preventDefault()
+    let next = edgeIndex
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (edgeIndex + 1) % 3
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (edgeIndex + 2) % 3
+    if (event.key === 'Home') next = 0
+    if (event.key === 'End') next = 2
+    setEdge(edgeOptions[next].id)
+    event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus()
+  }
+
+  const updateScrub = (clientX: number, rect: DOMRect) => {
+    const segW = rect.width / 3
+    const center = Math.min(Math.max(clientX - rect.left, segW / 2 - 11), rect.width - segW / 2 + 11)
+    setScrubTargetX(((center / segW) - 0.5) * 100)
+  }
+
+  const onSegmentedPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement
+    if (target.closest('[role="radio"]')?.getAttribute('aria-checked') !== 'true') return
+    setSegPressed(true)
+    setScrubbing(true)
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // Synthetic pointers have nothing to capture.
+    }
+    updateScrub(event.clientX, event.currentTarget.getBoundingClientRect())
+  }
+
+  const onSegmentedPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!scrubbing) return
+    updateScrub(event.clientX, event.currentTarget.getBoundingClientRect())
+  }
+
+  const endSegmentedScrub = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!scrubbing) return
+    if (event.type === 'pointerup') {
+      const rect = event.currentTarget.getBoundingClientRect()
+      const rel = (event.clientX - rect.left) / rect.width
+      const idx = Math.min(2, Math.max(0, Math.floor(rel * 3)))
+      setEdge(edgeOptions[idx].id)
+    }
+    setScrubbing(false)
+    setScrubTargetX(null)
+    setSegPressed(false)
+  }
 
   return (
-    <>
-      <CanvasShowcaseStyled
-        background="#101c2b"
-        maxPixelRatio={Number.MAX_SAFE_INTEGER}
-        maxCanvasPixels={16_777_216}
-      >
-        <svg
-          className="canvas-showcase__backdrop"
-          viewBox="0 0 1000 1000"
-          preserveAspectRatio="none"
-          xmlns="http://www.w3.org/2000/svg"
-          aria-hidden="true"
-        >
-          <defs>
-            <linearGradient id={`${backdropId}-base`} x2="1" y2="1">
-              <stop stopColor="#0c1726" />
-              <stop offset="0.55" stopColor="#18283c" />
-              <stop offset="1" stopColor="#101b2a" />
-            </linearGradient>
-            <radialGradient id={`${backdropId}-teal`}>
-              <stop stopColor="#3ca3ae" stopOpacity="0.52" />
-              <stop offset="1" stopColor="#3ca3ae" stopOpacity="0" />
-            </radialGradient>
-            <radialGradient id={`${backdropId}-violet`}>
-              <stop stopColor="#6f71cf" stopOpacity="0.52" />
-              <stop offset="1" stopColor="#6f71cf" stopOpacity="0" />
-            </radialGradient>
-            <pattern id={`${backdropId}-grid`} width="80" height="80" patternUnits="userSpaceOnUse">
-              <path
-                d="M80 0H0V80"
-                fill="none"
-                stroke="#d2e7f2"
-                strokeOpacity="0.22"
-                strokeWidth="1.5"
-              />
-            </pattern>
-          </defs>
-          <rect width="1000" height="1000" fill={`url(#${backdropId}-base)`} />
-          <ellipse cx="180" cy="240" rx="520" ry="360" fill={`url(#${backdropId}-teal)`} />
-          <ellipse cx="820" cy="850" rx="520" ry="360" fill={`url(#${backdropId}-violet)`} />
-          <rect width="1000" height="1000" fill={`url(#${backdropId}-grid)`} />
-          <path
-            d="M-40 340L1040 180M-40 960L1040 800"
-            stroke="#d2e7f2"
-            strokeOpacity="0.3"
-            strokeWidth="8"
-          />
-        </svg>
-        <main className="canvas-showcase__main">
-          <LiquidGlass
-            {...settings}
-            convexity={convexity}
-            glareAngleMode={glareAngleMode}
-            className="canvas-showcase__glass canvas-showcase__hero"
-            aria-labelledby="showcase-title"
-          >
-            <h1 className="canvas-showcase__title" id="showcase-title">
-              React Liquid Glass Component
-            </h1>
-            <p className="canvas-showcase__subtitle">
-              Control refraction, Fresnel reflection, glare and blur.
-            </p>
-            <code className="canvas-showcase__example">
-              {"import { LiquidGlass } from 'react-liquid-glass-component'"}
-            </code>
-          </LiquidGlass>
-
-          <section className="canvas-showcase__variants" aria-label="Glass variants">
-            {variants.map((variant) => (
-              <LiquidGlass
-                key={variant.title}
-                {...settings}
-                convexity={convexity}
-                glareAngleMode={glareAngleMode}
-                className="canvas-showcase__glass canvas-showcase__variant"
-              >
-                <div>
-                  <h2 className="canvas-showcase__variant-title">{variant.title}</h2>
-                  <p className="canvas-showcase__variant-text">{variant.text}</p>
-                </div>
-                <CopyControl text={settingsSnippet} label={`${variant.title} example`} />
-              </LiquidGlass>
-            ))}
-          </section>
-
-          <LiquidGlass
-            {...settings}
-            convexity={convexity}
-            glareAngleMode={glareAngleMode}
-            className="canvas-showcase__glass canvas-showcase__install"
-            aria-label="Install package"
-          >
-            <div className="canvas-showcase__install-row">
-              <code className="canvas-showcase__command">
-                {'npm install '}<span className="canvas-showcase__package">{packageName}</span>
-              </code>
-              <CopyControl text={installCommand} label="install command" />
-            </div>
-            <p className="canvas-showcase__install-note">
-              Styles are included automatically. To share one stylesheet, import styles.css and
-              set includeStyles to false.
-            </p>
-          </LiquidGlass>
-
-          <section className="canvas-showcase__scroll" aria-labelledby="scroll-content-heading">
-            <div className="canvas-showcase__intro">
-              <p className="canvas-showcase__eyebrow">MADE FOR YOUR INTERFACE</p>
-              <h2 className="canvas-showcase__heading" id="scroll-content-heading">
-                A little more room to explore.
-              </h2>
-              <p className="canvas-showcase__text">
-                From a small control to a larger panel, adjust the glass to suit the content around
-                it.
-              </p>
-            </div>
-            <div className="canvas-showcase__grid">
-              {cards.map((card, index) => (
-                <LiquidGlass
-                  key={card.title}
-                  {...settings}
-                  convexity={convexity}
-                  glareAngleMode={glareAngleMode}
-                  className="canvas-showcase__glass canvas-showcase__card"
-                >
-                  <span className="canvas-showcase__number" aria-hidden="true">
-                    {String(index + 1).padStart(2, '0')}
-                  </span>
-                  <div>
-                    <h3 className="canvas-showcase__card-title">{card.title}</h3>
-                    <p className="canvas-showcase__text">{card.text}</p>
-                  </div>
-                </LiquidGlass>
-              ))}
-            </div>
-            <div className="canvas-showcase__notes">
-              <p className="canvas-showcase__eyebrow">KEEP EXPLORING</p>
-              <h2 className="canvas-showcase__notes-heading">See the details through the glass.</h2>
-              <p className="canvas-showcase__text">
-                Scroll past the navigation bar to see the text and cards bend underneath it. The
-                background stays in place while the page moves.
-              </p>
-              <p className="canvas-showcase__text">
-                Use the Glass settings panel to adjust every surface, then copy the settings you
-                want to use.
-              </p>
-            </div>
-          </section>
-        </main>
-
-        <Navbar
-          current="showcase"
-          settings={settings}
-          convexity={convexity}
+    <CanvasShowcaseStyled background="#101c2b" maxPixelRatio={2} maxCanvasPixels={4_000_000}>
+      <AnimatedBackground paused={motionPaused} />
+      <main className="canvas-showcase__main">
+        <LiquidGlass
+          {...GLASS_STUDIO_DEFAULTS}
+          refThickness={EDGE_THICKNESS[edge]}
           glareAngleMode={glareAngleMode}
-          onMenuOpenChange={setMenuOpen}
-        />
-      </CanvasShowcaseStyled>
-      <div hidden={menuOpen}>
-        <GlassControls
-          settings={settings}
-          interactiveGlare={interactiveGlare}
-          onInteractiveGlareChange={setInteractiveGlare}
-          onSettingsChange={setSettings}
-          convexity={convexity}
-          onConvexityChange={setConvexity}
-          onReset={() => {
-            setSettings(createStudioSettings())
-            setConvexity(0)
-            setInteractiveGlare(false)
-          }}
-        />
-      </div>
-    </>
+          className="canvas-showcase__hero"
+          aria-labelledby="showcase-title"
+        >
+          <h1 className="canvas-showcase__title" id="showcase-title">
+            Glass that bends the page behind it.
+          </h1>
+          <p className="canvas-showcase__subtitle">
+            A React component that refracts the live page behind it. Move your mouse, scroll, and
+            watch the backdrop move through every pane.
+          </p>
+          <div className="canvas-showcase__install-row">
+            <code className="canvas-showcase__command">
+              <span className="canvas-showcase__prompt" aria-hidden="true">
+                $
+              </span>
+              <span className="canvas-showcase__command-prefix">npm install</span>
+              <span className="canvas-showcase__package">{packageName}</span>
+            </code>
+            <CopyControl
+              text={installCommand}
+              label="install command"
+              glareAngleMode={glareAngleMode}
+            />
+          </div>
+          <div className="canvas-showcase__controls-row">
+            <div className="canvas-showcase__control-group">
+              <span className="canvas-showcase__control-label" id="glare-switch-label">
+                Glare follows mouse
+              </span>
+              <span
+                className={`canvas-showcase__switch-wrap ${visualOn ? 'canvas-showcase__switch-wrap--on' : ''}`}
+              >
+                <LiquidGlass
+                  {...GLASS_STUDIO_DEFAULTS}
+                  refThickness={6}
+                  shapeRadius={100}
+                  shapeRoundness={2}
+                  glareAngleMode={glareAngleMode}
+                  className="canvas-showcase__switch-pane"
+                >
+                  <span className="canvas-showcase__switch-track" aria-hidden="true" />
+                  <span className="canvas-showcase__switch-off-dot" aria-hidden="true" />
+                </LiquidGlass>
+                <LiquidGlass
+                  {...GLASS_STUDIO_DEFAULTS}
+                  tint={{ r: 255, g: 255, b: 255, a: 0.92 - 0.74 * knobLift }}
+                  refThickness={Math.max(8, 10 - 2 * knobLift)}
+                  refFresnelRange={30 + 5 * knobLift}
+                  refFresnelFactor={20 - 14 * knobLift}
+                  glareFactor={90 - 75 * knobLift}
+                  magnification={1 - 0.22 * knobLift}
+                  shapeRadius={100}
+                  shapeRoundness={2}
+                  glareAngleMode={glareAngleMode}
+                  className="canvas-showcase__switch-knob-pane"
+                  style={{
+                    transform: `translateX(${knobX}px) scale(${1 + 0.5 * knobLift}, ${1 + 0.64 * knobLift})`,
+                    boxShadow: `0 ${1 + 6 * knobLift}px ${3 + 3 * knobLift}px rgba(0, 0, 0, ${0.25 - 0.13 * knobLift})`,
+                  }}
+                >
+                  <span aria-hidden="true" />
+                </LiquidGlass>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={glareFollowsMouse}
+                  aria-labelledby="glare-switch-label"
+                  className="canvas-showcase__switch-hit"
+                  onPointerDown={onSwitchPointerDown}
+                  onPointerMove={onSwitchPointerMove}
+                  onPointerUp={endSwitchDrag}
+                  onPointerCancel={endSwitchDrag}
+                  onClick={onSwitchClick}
+                />
+              </span>
+            </div>
+            <div className="canvas-showcase__control-group">
+              <span className="canvas-showcase__control-label" id="edge-label">
+                Edge
+              </span>
+              <LiquidGlass
+                {...GLASS_STUDIO_DEFAULTS}
+                refThickness={6}
+                shapeRadius={100} shapeRoundness={2}
+                glareAngleMode={glareAngleMode}
+                className="canvas-showcase__segmented-pane"
+              >
+                <div
+                  className="canvas-showcase__segmented"
+                  role="radiogroup"
+                  aria-labelledby="edge-label"
+                  onKeyDown={onSegmentedKeyDown}
+                  onPointerDown={onSegmentedPointerDown}
+                  onPointerMove={onSegmentedPointerMove}
+                  onPointerUp={endSegmentedScrub}
+                  onPointerCancel={endSegmentedScrub}
+                >
+                  <span
+                    className="canvas-showcase__segmented-pill"
+                    aria-hidden="true"
+                    style={{ transform: `translateX(${pillX}%)` }}
+                  >
+                    <span
+                      className="canvas-showcase__segmented-pill-glyph"
+                      style={{ transform: `scale(${pillScale})` }}
+                    />
+                  </span>
+                  {edgeOptions.map((option, index) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={edge === option.id}
+                      tabIndex={edge === option.id ? 0 : -1}
+                      className="canvas-showcase__segmented-option"
+                      style={{
+                        color: Math.abs(pillX - index * 100) < 50 ? '#101c2b' : colors.foregroundMuted,
+                      }}
+                      onClick={() => setEdge(option.id)}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </LiquidGlass>
+            </div>
+            <div className="canvas-showcase__control-group">
+              <span className="canvas-showcase__control-label">Motion</span>
+              <LiquidGlass
+                {...GLASS_STUDIO_DEFAULTS}
+                refThickness={6}
+                shapeRadius={100} shapeRoundness={2}
+                glareAngleMode={glareAngleMode}
+                className="canvas-showcase__icon-pane"
+                style={{ transform: `scale(${iconScale})` }}
+              >
+                <button
+                  type="button"
+                  aria-pressed={motionPaused}
+                  aria-label="Background motion"
+                  className="canvas-showcase__icon-button"
+                  onPointerDown={() => setIconPressed(true)}
+                  onPointerMove={(event) => {
+                    const rect = event.currentTarget.getBoundingClientRect()
+                    event.currentTarget.style.setProperty('--press-x', `${event.clientX - rect.left}px`)
+                    event.currentTarget.style.setProperty('--press-y', `${event.clientY - rect.top}px`)
+                  }}
+                  onPointerUp={() => setIconPressed(false)}
+                  onPointerLeave={() => setIconPressed(false)}
+                  onPointerCancel={() => setIconPressed(false)}
+                  onClick={() => setMotionPaused((value) => !value)}
+                >
+                  <span className="canvas-showcase__press-highlight" aria-hidden="true" />
+                  <span className="canvas-showcase__icon-glyph" aria-hidden="true">
+                    {motionPaused ? <Play size={18} /> : <Pause size={18} />}
+                  </span>
+                </button>
+              </LiquidGlass>
+            </div>
+          </div>
+        </LiquidGlass>
+      </main>
+      <Navbar current="showcase" settings={GLASS_STUDIO_DEFAULTS} glareAngleMode={glareAngleMode} />
+    </CanvasShowcaseStyled>
   )
 }

@@ -115,6 +115,18 @@ For a fixed navigation bar whose logo and controls must stay browser-sharp, opt 
 
 `foreground="native"` is opt-in and only applies to a glass-only scene with a `canvasContainer`. The marked subtree stays as normal HTML above the scene canvas, so text, logos, links, buttons, focus rings, and pointer interaction are not rasterized into the canvas. Mark the foreground controls only. Do not put the marker on the glass pane or on page content that should be refracted. Keep the container shell transparent and place marked controls above the canvas and every managed pane using CSS stacking; unsupported content still follows the normal native fallback path.
 
+For a glass-only scene with both fixed navigation and scrolling cards, use
+`foreground="attached"` without a `canvasContainer`. Each pane displays its own
+glass surface under its HTML content. Browser scrolling moves the surface and
+content together between shader frames. See the local API guide for limitations.
+
+```tsx
+<LiquidGlassScene presentation="glass-only" foreground="attached">
+  <header style={{ position: 'fixed' }}><LiquidGlass>Menu</LiquidGlass></header>
+  <main><LiquidGlass>Card</LiquidGlass></main>
+</LiquidGlassScene>
+```
+
 For a regular scene, the experimental layered mode keeps pane contents as native HTML while retaining their captured image for other panes to refract:
 
 ```tsx
@@ -159,7 +171,7 @@ through the native fallback path.
 | `presentation` | `'scene'` | Choose `'scene'` or `'glass-only'`. |
 | `canvasContainer` | `undefined` | Fixed container for a glass-only canvas. |
 | `allowViewportClip` | `false` | Opt in to partially clipped glass-only panes; edge samples are approximate. |
-| `foreground` | `'canvas'` | Use `'native'` for marked glass-only controls or experimental `'layered'` for native pane content in a regular scene. |
+| `foreground` | `'canvas'` | Use `'attached'` for scrolling glass-only panes, `'native'` for marked fixed controls or `'layered'` for native pane content in a regular scene. |
 | `onStatusChange` | `undefined` | Receives `ready`, `pending`, or `fallback`. |
 | `includeStyles` | `true` | Include the scene's CSS in rendered markup. |
 
@@ -178,7 +190,7 @@ export function MaterialExample() {
       <LiquidGlass
         refThickness={24}
         refFactor={1.4}
-        refDispersion={7}
+        refDispersion={0}
         blurRadius={2}
         tint={{ r: 255, g: 255, b: 255, a: 0.08 }}
       >

@@ -4,6 +4,8 @@ import type { GlassOptions } from './types'
 export interface SceneController {
   /** Whether opt-in layered panes can render native content over a per-pane image. */
   layered: boolean
+  /** Attach the shader output to every DOM pane, preserving its original stacking order. */
+  attached?: boolean
   register(element: HTMLElement, options: GlassOptions): () => void
   update(element: HTMLElement, options: GlassOptions): void
   repaint(): void

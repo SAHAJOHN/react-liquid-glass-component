@@ -121,7 +121,7 @@ export function StudioExample() {
 | `refThickness`        |                               `20` | `1–80`, refracting edge thickness in CSS px. |
 | `refDistance`         |                             `0.05` | `0–0.2`, optical background distance.        |
 | `refFactor`           |                              `1.4` | `1–4`, refraction factor.                    |
-| `refDispersion`       |                                `7` | `0–50`, RGB dispersion.                      |
+| `refDispersion`       |                                `0` | `0–50`, RGB dispersion.                      |
 | `refFresnelRange`     |                               `30` | `0–100`, Fresnel size.                       |
 | `refFresnelHardness`  |                               `20` | `0–100`.                                     |
 | `refFresnelFactor`    |                               `20` | `0–100`, Fresnel intensity.                  |
@@ -171,7 +171,7 @@ and canvas content from its children. Consumers do not create a canvas or add ma
 | `allowViewportClip`            | `boolean`          |                 `false` | Allow partly viewport-clipped panes in glass-only mode; edge samples are approximate. |
 | `onStatusChange`              | `(state) => void` |                       — | Receives `ready`, `pending`, or `fallback` with reasons. |
 | `canvasContainer`             | `HTMLElement \| null` | — | In `glass-only`, mounts the canvas inside a fixed container that contains every managed pane. |
-| `foreground`                  | `'canvas' \| 'native' \| 'layered'` | `'canvas'` | `'native'` retains marked controls in glass-only mode; experimental `'layered'` supports native pane content in a regular scene. |
+| `foreground`                  | `'canvas' \| 'native' \| 'layered' \| 'attached'` | `'canvas'` | `'attached'` follows each glass-only pane in the DOM. `'native'` retains marked controls in glass-only mode; experimental `'layered'` supports native pane content in a regular scene. |
 | `includeStyles`               | `boolean`             |                  `true` | Render the scene's embedded static style tag. Set `false` when the package stylesheet is loaded. |
 | `children`, `ref`, HTML attrs | React/HTML types  |                       — | Normal React content and root attributes.             |
 
@@ -454,6 +454,21 @@ from the canvas capture and will not be refracted as scene pixels. Keep the fixe
 to place the marked controls above the canvas and every managed pane. The option does not
 change the default `foreground` behavior, and it does not remove native HTML fallback when the
 scene cannot safely capture other content.
+
+### Attached glass-only surfaces
+
+Use `presentation="glass-only" foreground="attached"` with no `canvasContainer`
+for fixed navigation and cards that scroll within the same scene. Each pane owns
+a clipped canvas under its native HTML. The renderer copies the glass surface
+before painting its children, so a second pane can still sample those children.
+The viewport canvas remains hidden and skips its final full-screen copy.
+No `nativeContent` flag or visibility handler is needed.
+
+The browser clips partially visible surfaces. Newly exposed pixels and changing
+backdrops update on the next rendered frame. The renderer still has to copy
+visible pane regions, so limit the backing resolution on constrained devices.
+Use normal layout, untransformed panes, and zero shader shadow for these clipped
+surfaces. Existing scene capture limits and protected-control checks still apply.
 
 ### Experimental layered pane content
 

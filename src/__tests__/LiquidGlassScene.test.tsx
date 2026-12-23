@@ -209,6 +209,42 @@ describe('LiquidGlassScene', () => {
     expect(callbacks.size).toBe(0)
   })
 
+  it('attaches glass-only surfaces to their DOM panes without a viewport overlay', () => {
+    const { container, rerender } = render(
+      <LiquidGlassScene presentation="glass-only" foreground="attached">
+        <header style={{ position: 'fixed' }}><LiquidGlass>Navigation</LiquidGlass></header>
+        <article style={{ isolation: 'isolate' }}><LiquidGlass>Card</LiquidGlass></article>
+      </LiquidGlassScene>
+    )
+    tick()
+    const host = container.querySelector('[data-liquid-glass-scene]')
+    const output = container.querySelector('.liquid-glass-scene__canvas')
+    expect(host).toHaveAttribute('data-liquid-glass-foreground-mode', 'attached')
+    expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
+    expect(rendererModule.createSceneRenderer).toHaveBeenCalledWith(output, false, 'panes')
+    expect(registrations.size).toBe(2)
+    for (const [node, options] of registrations) {
+      expect(options.nativeLayer).toBeInstanceOf(HTMLCanvasElement)
+      expect(options.nativeLayer?.parentElement).toBe(node)
+    }
+    expect(container.querySelectorAll('.liquid-glass__native-layer')).toHaveLength(2)
+
+    result.issues = ['Unsupported test content']
+    rerender(
+      <LiquidGlassScene presentation="glass-only" foreground="attached">
+        <LiquidGlass refThickness={30}>Card</LiquidGlass>
+      </LiquidGlassScene>
+    )
+    tick()
+    expect(host).not.toHaveAttribute('data-liquid-glass-scene-ready')
+    expect(screen.getByText('Card')).toBeVisible()
+
+    rerender(<LiquidGlassScene><LiquidGlass>Card</LiquidGlass></LiquidGlassScene>)
+    tick()
+    expect(host).not.toHaveAttribute('data-liquid-glass-foreground-mode')
+    expect(container.querySelector('.liquid-glass__native-layer')).toBeNull()
+  })
+
   it('registers a per-pane layer only for opted-in panes in a layered scene', () => {
     const { container, rerender } = render(
       <LiquidGlassScene foreground="layered">

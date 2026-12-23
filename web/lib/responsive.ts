@@ -14,6 +14,11 @@ export const colors = {
   inputBackground: 'rgba(255, 255, 255, 0.12)',
   selectBackground: 'rgba(255, 255, 255, 0.08)',
   selectOptionBackground: '#222',
+  amber: '#E8A33D',
+  copper: '#E86A3D',
+  mint: '#35B99A',
+  ice: '#D2E7F2',
+  inkText: '#171106',
 } as const
 
 export const fonts = {
