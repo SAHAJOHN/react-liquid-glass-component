@@ -168,7 +168,7 @@ uniform vec2 u_glareDirection;
 uniform vec4 u_tint;
 uniform vec4 u_shadow;
 uniform vec4 u_surfaceInfo;
-uniform vec3 u_flags;
+uniform vec4 u_flags;
 uniform vec4 u_clips[${MAX_SCENE_CLIPS}];
 uniform vec2 u_clipShapes[${MAX_SCENE_CLIPS}];
 varying vec2 v_screen;
@@ -273,28 +273,30 @@ void main() {
     body *= max(depth, 0.0) / max(max(depth, 0.0) + length(body), 0.0001);
   }
   vec2 bodyUv = vec2(body.x, -body.y) / u_viewport;
+  vec2 normal = normalAt(v_screen);
+  float normalLen = length(normal);
+  vec2 nn = normalLen > 0.000001 ? normal / normalLen : vec2(0.0, -1.0);
   vec3 color;
   if (edgeFactor <= 0.0) {
     color = sampleBlurred(uv + bodyUv).rgb;
     color = mix(color, u_tint.rgb, u_tint.a * 0.8);
   } else {
-    vec2 normal = normalAt(v_screen);
-    float normalLen = length(normal);
-    vec2 nn = normalLen > 0.000001 ? normal / normalLen : vec2(0.0, -1.0);
     float peak = min(0.5 * paneH, 60.0) * (u_refraction.z / 1.4) * (u_refraction.y / 0.05);
     vec2 offset = -nn * peak * edgeFactor * u_referenceDpr * vec2(1.0 / u_viewport.x, 1.0 / u_viewport.y);
     float edgeHeight = band > 0.0 ? clamp(depth / band, 0.0, 1.0) : 0.0;
-    float gate = smoothstep(0.6, 1.0, rimT);
+    float gate = u_flags.w > 0.5 ? 0.45 * smoothstep(0.35, 0.98, rimT) : smoothstep(0.6, 1.0, rimT);
     vec3 blurredPixel = dispersed(uv + bodyUv, offset, u_blurEdge ? 1.0 : edgeHeight, gate);
     color = mix(blurredPixel, u_tint.rgb, u_tint.a * 0.8);
-    float lobe = pow(abs(nn.y), 2.0 + u_fresnel.y * 4.0);
-    float inset = max(depth - 1.0, 0.0);
-    float tail = max(u_fresnel.x * 0.27, 1.0);
-    float rimLight = lobe * (0.7 * exp(-inset / (tail * 0.19)) + 0.3 * exp(-inset / tail));
-    float luma = dot(color, vec3(0.299, 0.587, 0.114));
-    color += vec3(1.0) * rimLight * u_fresnel.z * pow(clamp(1.0 - luma, 0.0, 1.0), 0.3);
-    float hair = smoothstep(1.2, 0.0, depth) * (1.0 - abs(nn.y));
-    color = max(color - vec3(1.0) * hair * u_fresnel.z * 0.6, 0.0);
+    if (u_flags.w < 0.5) {
+      float luma = dot(color, vec3(0.299, 0.587, 0.114));
+      float lobe = pow(abs(nn.y), 2.0 + u_fresnel.y * 4.0);
+      float inset = max(depth - 1.0, 0.0);
+      float tail = max(u_fresnel.x * 0.27, 1.0);
+      float rimLight = lobe * (0.7 * exp(-inset / (tail * 0.19)) + 0.3 * exp(-inset / tail));
+      color += vec3(1.0) * rimLight * u_fresnel.z * pow(clamp(1.0 - luma, 0.0, 1.0), 0.3);
+      float hair = smoothstep(1.2, 0.0, depth) * (1.0 - abs(nn.y));
+      color = max(color - vec3(1.0) * hair * u_fresnel.z * 0.6, 0.0);
+    }
     float glareGeometry = edgeHighlight(depth, u_glare.x, u_glare.y);
     vec2 direction = normalLen > 0.000001 ? normalize(normal) : vec2(1.0, 0.0);
     float angle = atan(direction.y, direction.x);
@@ -307,6 +309,23 @@ void main() {
     glareLch.x = clamp(glareLch.x + 150.0 * glareAngle * glareGeometry, 0.0, 120.0);
     glareLch.y += 30.0 * glareAngle * glareGeometry;
     color = mix(color, LCH_TO_SRGB(glareLch), glareAngle * glareGeometry * normalLen);
+  }
+  if (u_flags.w > 0.5 && depth < 64.0) {
+    float luma = dot(color, vec3(0.299, 0.587, 0.114));
+    float vertical = abs(nn.y);
+    float arc = vertical * vertical;
+    float side = 1.0 - vertical;
+    float inset = max(depth, 0.0);
+    float line = exp(-abs(inset - 0.7) / 0.9);
+    float soft = max(u_fresnel.x * 0.18, 1.6);
+    float glow = exp(-inset / soft) * (arc + side * 0.3);
+    float inner = exp(-inset / (soft * 1.9)) * (arc * 0.24 + side * 0.07);
+    float trough = smoothstep(1.1, 2.0, inset) * (1.0 - smoothstep(2.0, 3.8, inset));
+    color *= 1.0 - trough * (0.10 + 0.18 * arc) * (0.35 + 0.65 * u_fresnel.z);
+    vec3 specColor = mix(vec3(1.0), u_tint.rgb, 0.14);
+    float spec = clamp((line * (0.45 + 0.55 * arc) + glow * 0.55 + inner * 0.45) * u_fresnel.z * pow(clamp(1.0 - luma, 0.0, 1.0), 0.25), 0.0, 1.0);
+    color = mix(color, specColor, spec);
+    color *= 1.0 - 0.08 * exp(-inset / 0.9);
   }
   // Blend the optical edge in the shader, before the fixed-point framebuffer
   // clamps wide-gamut LCH highlights, matching the reference's final mix.

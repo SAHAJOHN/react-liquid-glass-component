@@ -141,6 +141,7 @@ export function StudioExample() {
 | `shadowPosition`      |                 `{ x: 0, y: -10 }` | Each axis `-20–20`.                          |
 | `shapeRadius`         |                               `80` | `1–100`, percent of half the shorter side.   |
 | `shapeRoundness`      |                                `5` | `2–7`, superellipse exponent.                |
+| `lensProfile`         |                          `'studio'` | `'studio'` or `'ios'`, edge optics model.    |
 
 `glareAngleMode="interactive"` applies to managed glass inside a scene and adjusts the glare
 around the configured `glareAngle` while a finger touches the screen, including during scrolling,
@@ -148,6 +149,13 @@ or follows mouse movement on desktop. Scrolling alone does not affect the glare.
 device sensors or request permission. Reduced-motion preferences disable the effect.
 The highlight follows animation frames with time-based easing, so more frequent updates
 preserve the response speed. The animation stops when it reaches its target.
+
+`lensProfile="ios"` switches managed panes to the iOS Liquid Glass edge model. It draws a
+continuous thin specular rim around the full perimeter, stronger top and bottom arcs with a soft
+inner glow, an inner reflection line, and deeper but finer-edged chromatic dispersion. The rim is
+computed from the pane distance field beyond the refraction band, so it stays visible when
+`refThickness` is small or zero (for example a resting tab lens) and needs no extra DOM layers.
+`'studio'` remains the default and preserves the reference material.
 
 `shapeWidth` and `shapeHeight` are pixel sizing aliases. When supplied, they become the
 defaults for `width` and `height`; explicit `width` or `height` props take precedence.

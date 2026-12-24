@@ -52,6 +52,8 @@ export interface LiquidGlassProps
   convexity?: number
   /** Advanced body magnification. Default 1; below 1 demagnifies the body so the surrounding scene enters the pane. An explicit convexity takes precedence. */
   magnification?: number
+  /** Optical edge model inside LiquidGlassScene. 'studio' keeps the reference material; 'ios' draws iOS liquid-glass specular rims, bevel reflection, and deeper dispersion. Default 'studio'. */
+  lensProfile?: 'studio' | 'ios'
   redOffset?: number
   greenOffset?: number
   blueOffset?: number
@@ -102,6 +104,7 @@ const LiquidGlass = forwardRef<HTMLDivElement, LiquidGlassProps>((props, forward
     thickness = 20,
     convexity,
     magnification = 1,
+    lensProfile = 'studio',
     redOffset = 0,
     greenOffset = 0,
     blueOffset = 0,
@@ -245,6 +248,7 @@ const LiquidGlass = forwardRef<HTMLDivElement, LiquidGlassProps>((props, forward
       opacity: backgroundOpacity,
       thickness,
       magnification: bodyMagnification,
+      lensProfile,
       studio,
       ...(layered && nativeLayer.current ? { nativeLayer: nativeLayer.current } : {}),
       ...(glareAngleMode === 'interactive' ? { glareOffset: interactiveGlareOffset } : {}),
@@ -275,6 +279,7 @@ const LiquidGlass = forwardRef<HTMLDivElement, LiquidGlassProps>((props, forward
     backgroundOpacity,
     thickness,
     bodyMagnification,
+    lensProfile,
     borderWidth,
     brightness,
     opacity,

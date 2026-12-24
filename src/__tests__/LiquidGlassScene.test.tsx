@@ -345,6 +345,20 @@ describe('LiquidGlassScene', () => {
     expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
   })
 
+  it('registers the iOS lens profile without forwarding it as a DOM attribute', () => {
+    const { container } = render(
+      <LiquidGlassScene>
+        <LiquidGlass lensProfile="ios">Lens</LiquidGlass>
+      </LiquidGlassScene>
+    )
+    tick()
+    const pane = container.querySelector('.liquid-glass')
+    expect(pane).not.toHaveAttribute('lensProfile')
+    expect([...registrations.values()][0]).toEqual(
+      expect.objectContaining({ lensProfile: 'ios' })
+    )
+  })
+
   it('registers canonical Studio controls without forwarding them as DOM attributes', () => {
     const { container } = render(
       <LiquidGlassScene>

@@ -28,6 +28,7 @@ export interface GlassOptions {
   opacity: number
   thickness?: number
   magnification?: number
+  lensProfile?: 'studio' | 'ios'
   studio?: GlassStudioProps
   glareOffset?: { current: number }
   legacyTint?: boolean
@@ -78,6 +79,7 @@ export type SceneGlass = SceneBase & {
   tint: SceneColor
   thickness?: number
   magnification?: number
+  lensProfile?: 'studio' | 'ios'
   studio?: GlassStudioProps
   glareOffset?: { current: number }
   map?: { bitmap: HTMLCanvasElement; xChannel: 0 | 1 | 2; yChannel: 0 | 1 | 2 }

@@ -451,7 +451,13 @@ export function createStudioPass(gl: WebGLRenderingContext, snapshot: WebGLTextu
           Math.max(0.4, Math.min(2, item.magnification ?? 1)),
           ratio
         )
-        gl.uniform3f(surfaceUniform.flags, settings.blurEdge ? 1 : 0, 0, clips.length)
+        gl.uniform4f(
+          surfaceUniform.flags,
+          settings.blurEdge ? 1 : 0,
+          0,
+          clips.length,
+          item.lensProfile === 'ios' ? 1 : 0
+        )
         gl.uniform1i(surfaceUniform.source, 0)
         gl.uniform1i(surfaceUniform.blurred, 1)
         if (clips.length) {
@@ -466,7 +472,13 @@ export function createStudioPass(gl: WebGLRenderingContext, snapshot: WebGLTextu
         gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFramebuffer)
         if (settings.shadowFactor > 0) {
           scissor(outer)
-          gl.uniform3f(surfaceUniform.flags, settings.blurEdge ? 1 : 0, 1, clips.length)
+          gl.uniform4f(
+            surfaceUniform.flags,
+            settings.blurEdge ? 1 : 0,
+            1,
+            clips.length,
+            item.lensProfile === 'ios' ? 1 : 0
+          )
           gl.enable(gl.BLEND)
           gl.blendEquationSeparate(gl.FUNC_REVERSE_SUBTRACT, gl.FUNC_ADD)
           gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE)
@@ -545,7 +557,13 @@ export function createStudioPass(gl: WebGLRenderingContext, snapshot: WebGLTextu
         gl.activeTexture(gl.TEXTURE1)
         gl.bindTexture(gl.TEXTURE_2D, vertical.texture)
         gl.activeTexture(gl.TEXTURE0)
-        gl.uniform3f(surfaceUniform.flags, settings.blurEdge ? 1 : 0, 0, clips.length)
+        gl.uniform4f(
+          surfaceUniform.flags,
+          settings.blurEdge ? 1 : 0,
+          0,
+          clips.length,
+          item.lensProfile === 'ios' ? 1 : 0
+        )
         gl.enable(gl.BLEND)
         gl.blendEquation(gl.FUNC_ADD)
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)

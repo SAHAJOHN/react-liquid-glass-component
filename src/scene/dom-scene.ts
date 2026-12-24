@@ -2755,6 +2755,7 @@ export function createSceneCompiler(
               tint: [tint[0], tint[1], tint[2], tint[3] * glass.opacity],
               ...(glass.thickness !== undefined ? { thickness: glass.thickness } : {}),
               ...(glass.magnification !== undefined ? { magnification: glass.magnification } : {}),
+              ...(glass.lensProfile ? { lensProfile: glass.lensProfile } : {}),
               ...(map ? { map } : {}),
               ...(studio ? { studio } : {}),
               ...(glass.nativeLayer ? { nativeLayer: glass.nativeLayer } : {}),

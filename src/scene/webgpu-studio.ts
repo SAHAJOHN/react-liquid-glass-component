@@ -277,7 +277,7 @@ export async function createWebGpuStudio(device: GPUDevice, format: GPUTextureFo
         ],
         36
       )
-      values.set([s.blurEdge ? 1 : 0, center, pairCount], 40)
+      values.set([s.blurEdge ? 1 : 0, center, pairCount, lens.lensProfile === 'ios' ? 1 : 0], 40)
       device.queue.writeBuffer(uniforms, 0, values, 0, 44 + pairCount * 4)
       const blur = { ...region, x: region.x - tile.x, y: region.y - tile.y }
       drawPass(encoder, horizontal, cached.horizontal, cached.a, blur)

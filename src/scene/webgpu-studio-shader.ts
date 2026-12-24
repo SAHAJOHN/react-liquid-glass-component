@@ -206,30 +206,32 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
     body *= max(depth, 0.0) / max(max(depth, 0.0) + length(body), 0.0001);
   }
   let center = uv + body / params.viewport;
+  let normal = normalAt(point);
+  let normalLen = length(normal);
+  let nn = select(vec2f(0.0, -1.0), normal / normalLen, normalLen > 0.000001);
   var color: vec3f;
   if (edgeFactor <= 0.0) {
     color = mix(sampleBlurred(center).rgb, params.tint.rgb, params.tint.a * 0.8);
   } else {
-    let normal = normalAt(point);
-    let normalLen = length(normal);
-    let nn = select(vec2f(0.0, -1.0), normal / normalLen, normalLen > 0.000001);
     // Screen UVs in WebGPU increase downwards. Glare still uses the optical
     // normal in the original reference coordinate system.
     let peak = min(0.5 * paneH, 60.0) * (params.refraction.z / 1.4) * (params.refraction.y / 0.05);
     let offset = -nn * peak * edgeFactor * params.info.x *
       vec2f(1.0 / params.viewport.x, -1.0 / params.viewport.y);
     let edgeHeight = select(0.0, clamp(depth / band, 0.0, 1.0), band > 0.0);
-    let gate = smoothstep(0.6, 1.0, rimT);
+    let gate = select(smoothstep(0.6, 1.0, rimT), 0.45 * smoothstep(0.35, 0.98, rimT), params.flags.w > 0.5);
     let blurredPixel = dispersed(center, offset, select(edgeHeight, 1.0, params.flags.x > 0.5), gate);
     color = mix(blurredPixel, params.tint.rgb, params.tint.a * 0.8);
-    let lobe = pow(abs(nn.y), 2.0 + params.fresnel.y * 4.0);
-    let inset = max(depth - 1.0, 0.0);
-    let tail = max(params.fresnel.x * 0.27, 1.0);
-    let rimLight = lobe * (0.7 * exp(-inset / (tail * 0.19)) + 0.3 * exp(-inset / tail));
-    let luma = dot(color, vec3f(0.299, 0.587, 0.114));
-    color += vec3f(1.0) * rimLight * params.fresnel.z * pow(clamp(1.0 - luma, 0.0, 1.0), 0.3);
-    let hair = smoothstep(1.2, 0.0, depth) * (1.0 - abs(nn.y));
-    color = max(color - vec3f(1.0) * hair * params.fresnel.z * 0.6, vec3f(0.0));
+    if (params.flags.w < 0.5) {
+      let luma = dot(color, vec3f(0.299, 0.587, 0.114));
+      let lobe = pow(abs(nn.y), 2.0 + params.fresnel.y * 4.0);
+      let inset = max(depth - 1.0, 0.0);
+      let tail = max(params.fresnel.x * 0.27, 1.0);
+      let rimLight = lobe * (0.7 * exp(-inset / (tail * 0.19)) + 0.3 * exp(-inset / tail));
+      color += vec3f(1.0) * rimLight * params.fresnel.z * pow(clamp(1.0 - luma, 0.0, 1.0), 0.3);
+      let hair = smoothstep(1.2, 0.0, depth) * (1.0 - abs(nn.y));
+      color = max(color - vec3f(1.0) * hair * params.fresnel.z * 0.6, vec3f(0.0));
+    }
     let glareGeometry = edgeHighlight(depth, params.glare.x, params.glare.y);
     let direction = select(vec2f(1.0, 0.0), normalize(normal), normalLen > 0.000001);
     var angle = atan2(direction.y, direction.x);
@@ -245,6 +247,23 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
     glareLch.x = clamp(glareLch.x + 150.0 * glareAngle * glareGeometry, 0.0, 120.0);
     glareLch.y += 30.0 * glareAngle * glareGeometry;
     color = mix(color, lchToSrgb(glareLch), glareAngle * glareGeometry * normalLen);
+  }
+  if (params.flags.w > 0.5 && depth < 64.0) {
+    let luma = dot(color, vec3f(0.299, 0.587, 0.114));
+    let vertical = abs(nn.y);
+    let arc = vertical * vertical;
+    let side = 1.0 - vertical;
+    let inset = max(depth, 0.0);
+    let line = exp(-abs(inset - 0.7) / 0.9);
+    let soft = max(params.fresnel.x * 0.18, 1.6);
+    let glow = exp(-inset / soft) * (arc + side * 0.3);
+    let inner = exp(-inset / (soft * 1.9)) * (arc * 0.24 + side * 0.07);
+    let trough = smoothstep(1.1, 2.0, inset) * (1.0 - smoothstep(2.0, 3.8, inset));
+    color *= 1.0 - trough * (0.10 + 0.18 * arc) * (0.35 + 0.65 * params.fresnel.z);
+    let specColor = mix(vec3f(1.0), params.tint.rgb, 0.14);
+    let spec = clamp((line * (0.45 + 0.55 * arc) + glow * 0.55 + inner * 0.45) * params.fresnel.z * pow(clamp(1.0 - luma, 0.0, 1.0), 0.25), 0.0, 1.0);
+    color = mix(color, specColor, spec);
+    color *= 1.0 - 0.08 * exp(-inset / 0.9);
   }
   let base = sampleSource(uv);
   color = mix(base.rgb, color, coverage * params.info.y);
