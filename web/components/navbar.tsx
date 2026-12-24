@@ -468,6 +468,7 @@ function BottomTabBar({
   }
 
   const onBarPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!pressed) return
     const rect = barRowRef.current?.getBoundingClientRect()
     if (!rect) return
     if (!scrubbing) {
@@ -478,6 +479,7 @@ function BottomTabBar({
   }
 
   const endBarScrub = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!pressed && !downWasMinimizedRef.current) return
     setPressed(false)
     if (downWasMinimizedRef.current) {
       downWasMinimizedRef.current = false

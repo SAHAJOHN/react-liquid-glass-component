@@ -865,6 +865,7 @@ export default function CanvasShowcase() {
   }
 
   const onSegmentedPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!segPressed) return
     const rect = segmentedRef.current?.getBoundingClientRect()
     if (!rect) return
     if (!scrubbing) {
@@ -875,6 +876,7 @@ export default function CanvasShowcase() {
   }
 
   const endSegmentedScrub = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!segPressed) return
     setSegPressed(false)
     if (event.type === 'pointerup') {
       const rect = segmentedRef.current?.getBoundingClientRect()
