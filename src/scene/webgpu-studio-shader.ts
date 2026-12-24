@@ -211,7 +211,18 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
   let nn = select(vec2f(0.0, -1.0), normal / normalLen, normalLen > 0.000001);
   var color: vec3f;
   if (edgeFactor <= 0.0) {
-    color = mix(sampleBlurred(center).rgb, params.tint.rgb, params.tint.a * 0.8);
+    if (params.flags.w > 0.5 && params.refraction.w > 0.001) {
+      let spread = params.refraction.w * 0.0025;
+      let bodyUv = body / params.viewport;
+      color = vec3f(
+        sampleBlurred(uv + bodyUv * (1.0 + spread)).r,
+        sampleBlurred(center).g,
+        sampleBlurred(uv + bodyUv * (1.0 - spread)).b
+      );
+    } else {
+      color = sampleBlurred(center).rgb;
+    }
+    color = mix(color, params.tint.rgb, params.tint.a * 0.8);
   } else {
     // Screen UVs in WebGPU increase downwards. Glare still uses the optical
     // normal in the original reference coordinate system.
@@ -219,7 +230,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
     let offset = -nn * peak * edgeFactor * params.info.x *
       vec2f(1.0 / params.viewport.x, -1.0 / params.viewport.y);
     let edgeHeight = select(0.0, clamp(depth / band, 0.0, 1.0), band > 0.0);
-    let gate = select(smoothstep(0.6, 1.0, rimT), 0.45 * smoothstep(0.35, 0.98, rimT), params.flags.w > 0.5);
+    let gate = select(smoothstep(0.6, 1.0, rimT), 0.8 * smoothstep(0.3, 0.96, rimT), params.flags.w > 0.5);
     let blurredPixel = dispersed(center, offset, select(edgeHeight, 1.0, params.flags.x > 0.5), gate);
     color = mix(blurredPixel, params.tint.rgb, params.tint.a * 0.8);
     if (params.flags.w < 0.5) {

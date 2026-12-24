@@ -135,10 +135,12 @@ describe('Studio iOS lens profile', () => {
     expect(studioFragmentSource).toContain('uniform vec4 u_flags;')
     expect(studioFragmentSource).toContain('if (u_flags.w > 0.5 && depth < 64.0)')
     expect(studioFragmentSource).toContain('if (u_flags.w < 0.5)')
-    expect(studioFragmentSource).toContain('0.45 * smoothstep(0.35, 0.98, rimT)')
+    expect(studioFragmentSource).toContain('sampleBlurred(uv + bodyUv * (1.0 + spread)).r')
+    expect(studioFragmentSource).toContain('0.8 * smoothstep(0.3, 0.96, rimT)')
     expect(webGpuStudioShader).toContain('if (params.flags.w > 0.5 && depth < 64.0)')
     expect(webGpuStudioShader).toContain('if (params.flags.w < 0.5)')
-    expect(webGpuStudioShader).toContain('0.45 * smoothstep(0.35, 0.98, rimT)')
+    expect(webGpuStudioShader).toContain('sampleBlurred(uv + bodyUv * (1.0 + spread)).r')
+    expect(webGpuStudioShader).toContain('0.8 * smoothstep(0.3, 0.96, rimT)')
   })
 
   it('sets the profile flag only for the ios pane', () => {

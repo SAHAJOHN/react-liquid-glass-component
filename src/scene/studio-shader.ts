@@ -278,13 +278,22 @@ void main() {
   vec2 nn = normalLen > 0.000001 ? normal / normalLen : vec2(0.0, -1.0);
   vec3 color;
   if (edgeFactor <= 0.0) {
-    color = sampleBlurred(uv + bodyUv).rgb;
+    if (u_flags.w > 0.5 && u_refraction.w > 0.001) {
+      float spread = u_refraction.w * 0.0025;
+      color = vec3(
+        sampleBlurred(uv + bodyUv * (1.0 + spread)).r,
+        sampleBlurred(uv + bodyUv).g,
+        sampleBlurred(uv + bodyUv * (1.0 - spread)).b
+      );
+    } else {
+      color = sampleBlurred(uv + bodyUv).rgb;
+    }
     color = mix(color, u_tint.rgb, u_tint.a * 0.8);
   } else {
     float peak = min(0.5 * paneH, 60.0) * (u_refraction.z / 1.4) * (u_refraction.y / 0.05);
     vec2 offset = -nn * peak * edgeFactor * u_referenceDpr * vec2(1.0 / u_viewport.x, 1.0 / u_viewport.y);
     float edgeHeight = band > 0.0 ? clamp(depth / band, 0.0, 1.0) : 0.0;
-    float gate = u_flags.w > 0.5 ? 0.45 * smoothstep(0.35, 0.98, rimT) : smoothstep(0.6, 1.0, rimT);
+    float gate = u_flags.w > 0.5 ? 0.8 * smoothstep(0.3, 0.96, rimT) : smoothstep(0.6, 1.0, rimT);
     vec3 blurredPixel = dispersed(uv + bodyUv, offset, u_blurEdge ? 1.0 : edgeHeight, gate);
     color = mix(blurredPixel, u_tint.rgb, u_tint.a * 0.8);
     if (u_flags.w < 0.5) {
