@@ -274,12 +274,13 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
     let inset = max(depth, 0.0);
     let line = exp(-abs(inset - 0.7) / 0.9);
     let soft = max(params.fresnel.x * 0.18, 1.6);
-    let glow = exp(-inset / soft) * (arc + side * 0.3);
-    let inner = exp(-inset / (soft * 1.9)) * (arc * 0.24 + side * 0.07);
+    let glow = exp(-inset / soft) * (arc + side * 0.68);
+    let inner = exp(-inset / (soft * 1.9)) * (arc * 0.24 + side * 0.16);
     let trough = smoothstep(1.1, 2.0, inset) * (1.0 - smoothstep(2.0, 3.8, inset));
-    color *= 1.0 - trough * (0.10 + 0.18 * arc) * (0.35 + 0.65 * params.fresnel.z);
-    let specColor = mix(vec3f(1.0), params.tint.rgb, 0.14);
-    let spec = clamp((line * (0.45 + 0.55 * arc) + glow * 0.55 + inner * 0.45) * params.fresnel.z * pow(clamp(1.0 - luma, 0.0, 1.0), 0.25), 0.0, 1.0);
+    color *= 1.0 - trough * (0.14 + 0.14 * arc) * (0.35 + 0.65 * params.fresnel.z);
+    var specColor = mix(vec3f(1.0), params.tint.rgb, 0.14);
+    specColor = mix(specColor, vec3f(0.8, 0.95, 1.0), side * 0.22);
+    let spec = clamp((line * (0.55 + 0.45 * arc) + glow * 0.55 + inner * 0.45) * params.fresnel.z * pow(clamp(1.0 - luma, 0.0, 1.0), 0.25), 0.0, 1.0);
     color = mix(color, specColor, spec);
     color *= 1.0 - 0.08 * exp(-inset / 0.9);
   }

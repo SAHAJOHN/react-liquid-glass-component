@@ -335,12 +335,13 @@ void main() {
     float inset = max(depth, 0.0);
     float line = exp(-abs(inset - 0.7) / 0.9);
     float soft = max(u_fresnel.x * 0.18, 1.6);
-    float glow = exp(-inset / soft) * (arc + side * 0.3);
-    float inner = exp(-inset / (soft * 1.9)) * (arc * 0.24 + side * 0.07);
+    float glow = exp(-inset / soft) * (arc + side * 0.68);
+    float inner = exp(-inset / (soft * 1.9)) * (arc * 0.24 + side * 0.16);
     float trough = smoothstep(1.1, 2.0, inset) * (1.0 - smoothstep(2.0, 3.8, inset));
-    color *= 1.0 - trough * (0.10 + 0.18 * arc) * (0.35 + 0.65 * u_fresnel.z);
+    color *= 1.0 - trough * (0.14 + 0.14 * arc) * (0.35 + 0.65 * u_fresnel.z);
     vec3 specColor = mix(vec3(1.0), u_tint.rgb, 0.14);
-    float spec = clamp((line * (0.45 + 0.55 * arc) + glow * 0.55 + inner * 0.45) * u_fresnel.z * pow(clamp(1.0 - luma, 0.0, 1.0), 0.25), 0.0, 1.0);
+    specColor = mix(specColor, vec3(0.8, 0.95, 1.0), side * 0.22);
+    float spec = clamp((line * (0.55 + 0.45 * arc) + glow * 0.55 + inner * 0.45) * u_fresnel.z * pow(clamp(1.0 - luma, 0.0, 1.0), 0.25), 0.0, 1.0);
     color = mix(color, specColor, spec);
     color *= 1.0 - 0.08 * exp(-inset / 0.9);
   }
