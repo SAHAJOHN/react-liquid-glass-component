@@ -40,7 +40,7 @@ The iOS branch in `src/scene/studio-shader.ts` and
 2. **Lens refraction.** The edge band uses `rimT²` displacement, capped at
    0.47× the bezel so the sample mapping stays monotonic (no fold). Displacement
    is expressed in CSS pixels, independent of device pixel ratio. Chromatic
-   dispersion splits red and blue symmetrically by `refDispersion * 0.012` plus radial body chroma `refDispersion * 0.0014` of
+   dispersion splits red and blue symmetrically by `refDispersion * 0.0012` of
    the sample offset and is skipped when displacement or dispersion is zero.
 3. **Directional specular rim.** A single light direction derives from
    `glareAngle` (default top-left) and moves with `glareAngleMode="interactive"`.

@@ -208,24 +208,19 @@ fn iosSurface(point: vec2f) -> vec3f {
   return vec3f(value, normal);
 }
 
-fn iosRefract(centerPoint: vec2f, offset: vec2f, blurMix: f32, gate: f32, chromaScale: f32) -> vec3f {
-  if (params.refraction.w > 0.001) {
-    let spread = params.refraction.w * 0.012 * gate;
-    let lensCenter = (params.rect.xy + params.rect.zw * 0.5) / params.viewport;
-    let chroma = (centerPoint - lensCenter) * (params.refraction.w * 0.0014 * chromaScale);
-    let redUv = centerPoint + offset * (1.0 + spread) + chroma;
-    let greenUv = centerPoint + offset;
-    let blueUv = centerPoint + offset * (1.0 - spread) - chroma;
+fn iosRefract(centerPoint: vec2f, offset: vec2f, blurMix: f32, gate: f32) -> vec3f {
+  if (params.refraction.w > 0.001 && dot(offset, offset) > 0.0000000001) {
+    let spread = params.refraction.w * 0.0012 * gate;
     let soft = vec3f(
-      sampleBlurred(redUv).r,
-      sampleBlurred(greenUv).g,
-      sampleBlurred(blueUv).b,
+      sampleBlurred(centerPoint + offset * (1.0 + spread)).r,
+      sampleBlurred(centerPoint + offset).g,
+      sampleBlurred(centerPoint + offset * (1.0 - spread)).b,
     );
     if (blurMix > 0.999) { return soft; }
     let sharp = vec3f(
-      sampleSource(redUv).r,
-      sampleSource(greenUv).g,
-      sampleSource(blueUv).b,
+      sampleSource(centerPoint + offset * (1.0 + spread)).r,
+      sampleSource(centerPoint + offset).g,
+      sampleSource(centerPoint + offset * (1.0 - spread)).b,
     );
     return mix(sharp, soft, blurMix);
   }
@@ -276,13 +271,17 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
   let p = point - params.rect.xy - params.rect.zw * 0.5;
   var body = vec2f(0.0);
   if (params.info.z < 1.0) {
-    // A demagnifying lens scales the whole body uniformly so straight scene
-    // edges stay straight. Only the outermost ring fades to avoid a hard seam.
     let rimFade = smoothstep(0.0, 1.5, max(depth, 0.0));
-    body = -p * (1.0 - 1.0 / params.info.z) * rimFade;
+    if (isIos) {
+      let radial = select(0.0, clamp(length(p) / (0.5 * paneH), 0.0, 1.0), paneH > 0.0);
+      let local = 1.0 + (params.info.z - 1.0) * radial * radial;
+      body = p * (1.0 / local - 1.0) * rimFade;
+    } else {
+      body = -p * (1.0 - 1.0 / params.info.z) * rimFade;
+    }
   } else if (isIos) {
     if (params.info.z > 1.0) {
-      // iOS loupe: magnify the body and swell toward the rim.
+      // The iOS body stays untouched in the center and bulges toward the rim.
       let rimFade = smoothstep(0.0, 1.5, max(depth, 0.0));
       let radial = select(0.0, clamp(length(p) / (0.5 * paneH), 0.0, 1.0), paneH > 0.0);
       let local = 1.0 + (params.info.z - 1.0) * radial * radial;
@@ -297,7 +296,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
   var color: vec3f;
   if (isIos) {
     if (edgeFactor <= 0.0) {
-      let sampled = iosRefract(uv, body / params.viewport, 1.0, 1.0, 1.0);
+      let sampled = iosRefract(uv, body / params.viewport, 1.0, 1.0);
       color = mix(sampled, params.tint.rgb, params.tint.a * 0.8);
     } else {
       let strength = (params.refraction.z / 1.4) * (params.refraction.y / 0.05);
@@ -307,7 +306,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
         vec2f(1.0 / params.viewport.x, -1.0 / params.viewport.y);
       let blurMix = select(clamp(depth / band, 0.0, 1.0), 1.0, params.flags.x > 0.5);
       let gate = smoothstep(0.2, 0.9, rimT);
-      let refracted = iosRefract(uv + body / params.viewport, offset, blurMix, gate, 0.0);
+      let refracted = iosRefract(uv + body / params.viewport, offset, blurMix, gate);
       let tintMask = mix(1.0, 0.3, rimT);
       color = mix(refracted, params.tint.rgb, params.tint.a * 0.8 * tintMask);
     }
