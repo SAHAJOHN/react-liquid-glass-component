@@ -26,6 +26,7 @@ This folder documents the current `0.4.x` package and the Next.js demo in `web/`
 - [Architecture](architecture.md): standalone rendering, managed scenes, capture, and fallback behavior.
 - [Setup and workflow](setup.md): install, build, test, local demo work, and release checks.
 - [Showcase and managed scene](canvas-showcase.md): scene limits, frame ownership, and browser verification.
+- [iOS Liquid Glass optics](ios-liquid-glass.md): iOS optical model, Regular/Clear values, and measurements.
 
 ## Public entry points
 

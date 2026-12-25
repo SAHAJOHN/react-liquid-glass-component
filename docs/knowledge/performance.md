@@ -318,3 +318,35 @@ A label press shows the lifted knob and toggles on release.
 A knob drag follows the pointer and commits on release.
 Scroll workload frameWorkP95 median is 7.8ms in this session against 7.6ms for the fresh baseline.
 Sub-timings are at parity within session noise.
+
+## iOS optics pass on 2026-12-25
+
+The iOS lens profile now uses an analytic distance field and normal in one
+evaluation instead of five SDF samples, samples the blurred target once when
+sharp mixing is not needed, skips dispersion channel splitting when either input
+is zero, limits rim work to `max(2.2 × bezel, 6px)`, and skips the studio LCH
+glare conversions. The studio branch also computes its finite-difference normal
+only inside the refracting band.
+
+All GLSL and WGSL shader templates are compacted at build time by the tsup
+plugin in `tsup.config.ts`. Bundle gate against npm `0.4.18`:
+
+| Metric | Baseline | Current | Delta | Rule | Result |
+| --- | --- | --- | --- | --- | --- |
+| ESM gzip total (bytes) | 136759 | 139217 | +1.80% | No more than 2% higher | PASS |
+
+Current build id `kM1j1u6FgJR12SR18T1Ea` was measured on the scroll workload
+with three runs (`--url http://127.0.0.1:3100/?glassPerf=1`):
+
+- frameWorkP95 median 7.5 ms (P50 3.6 ms), compileP95 4.6 ms, setSceneP95 2.7 ms.
+- rafP95 median 16.7 ms, fallbackFrames 0, heap used median 9.33 MB.
+
+The current build also enables the iOS Regular baseline frost in the demo and
+showcase. The 0.4.18 baseline browser pairing was not rerun in this pass, so the
+primary 5% frame-work gate verdict is still pending that comparison. Library
+typecheck, lint, all 1583 tests, the webpack demo build, and
+`web/scripts/verify-ios-lens.mjs` (9 checks) pass. The existing
+`verify-glass-edges`, `verify-glass-interior`, `verify-glass-thickness`,
+`verify-scene-shadow`, and `verify-showcase-renderer` scripts pass.
+`verify-managed-scene` fails its unchanged text-cache assertion at HEAD before
+this pass as well.

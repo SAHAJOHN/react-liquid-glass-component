@@ -133,7 +133,7 @@ export function StudioExample() {
 | `glareAngle`          |                              `-45` | `-180–180` degrees.                          |
 | `glareAngleMode`      |                         `'manual'` | `'interactive'` follows touch or mouse position. |
 | `nativeContent`       |                            `false` | Keep pane children as native HTML in an experimental layered scene. |
-| `blurRadius`          |                                `1` | `1–200`, Gaussian radius.                    |
+| `blurRadius`          |                                `1` | `1–200`, Gaussian kernel radius. iOS Regular adds a size-scaled baseline (3–10) unless `lensMaterial="clear"`. |
 | `blurEdge`            |                             `true` | Blur throughout the refracting edge.         |
 | `tint`                | `{ r: 255, g: 255, b: 255, a: 0 }` | RGB `0–255`, alpha `0–1`.                    |
 | `shadowExpand`        |                               `25` | `2–100`.                                     |
@@ -142,6 +142,7 @@ export function StudioExample() {
 | `shapeRadius`         |                               `80` | `1–100`, percent of half the shorter side.   |
 | `shapeRoundness`      |                                `5` | `2–7`, superellipse exponent.                |
 | `lensProfile`         |                          `'studio'` | `'studio'` or `'ios'`, edge optics model.    |
+| `lensMaterial`        |                        `'regular'` | `'regular'` or `'clear'`, iOS material variant. |
 
 `glareAngleMode="interactive"` applies to managed glass inside a scene and adjusts the glare
 around the configured `glareAngle` while a finger touches the screen, including during scrolling,
@@ -150,12 +151,22 @@ device sensors or request permission. Reduced-motion preferences disable the eff
 The highlight follows animation frames with time-based easing, so more frequent updates
 preserve the response speed. The animation stops when it reaches its target.
 
-`lensProfile="ios"` switches managed panes to the iOS Liquid Glass edge model. It draws a
-continuous thin specular rim around the full perimeter, stronger top and bottom arcs with a soft
-inner glow, an inner reflection line, and deeper but finer-edged chromatic dispersion. The rim is
-computed from the pane distance field beyond the refraction band, so it stays visible when
-`refThickness` is small or zero (for example a resting tab lens) and needs no extra DOM layers.
-`'studio'` remains the default and preserves the reference material.
+`lensProfile="ios"` switches managed panes to the iOS Liquid Glass optical model.
+It uses an analytic distance field, a fold-free quadratic lens displaced in CSS
+pixels (independent of device pixel ratio, capped to 0.47× the refraction bezel),
+a directional specular rim derived from `glareAngle` with a crisp hairline, soft
+bloom, and inner reflection, and an edge-weighted tint mask. The rim stays visible
+when `refThickness` is small or zero (for example a resting tab lens) and needs no
+extra DOM layers. Interactive glare rotates the light around the glass.
+
+`lensMaterial="regular"` (default) adds a size-scaled frost baseline via
+`effectiveStudioBlurRadius` (kernel radius `clamp(round(minSide * 0.07), 3, 10)`
+when `blurRadius` is lower), slight vibrancy, and a small luminance-driven wash.
+`lensMaterial="clear"` stays transparent, skips the baseline frost, and applies a
+~32% dark dim over bright backdrops. The iOS capsule recipe is
+`shapeRadius={100} shapeRoundness={2}` (radius = half the height). `'studio'`
+remains the default and preserves the reference material. See
+`docs/knowledge/ios-liquid-glass.md` for the optical model and measurements.
 
 `shapeWidth` and `shapeHeight` are pixel sizing aliases. When supplied, they become the
 defaults for `width` and `height`; explicit `width` or `height` props take precedence.
