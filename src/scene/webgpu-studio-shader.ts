@@ -208,19 +208,24 @@ fn iosSurface(point: vec2f) -> vec3f {
   return vec3f(value, normal);
 }
 
-fn iosRefract(centerPoint: vec2f, offset: vec2f, blurMix: f32, gate: f32) -> vec3f {
-  if (params.refraction.w > 0.001 && dot(offset, offset) > 0.0000000001) {
+fn iosRefract(centerPoint: vec2f, offset: vec2f, blurMix: f32, gate: f32, chromaScale: f32) -> vec3f {
+  if (params.refraction.w > 0.001) {
     let spread = params.refraction.w * 0.012 * gate;
+    let lensCenter = (params.rect.xy + params.rect.zw * 0.5) / params.viewport;
+    let chroma = (centerPoint - lensCenter) * (params.refraction.w * 0.0014 * chromaScale);
+    let redUv = centerPoint + offset * (1.0 + spread) + chroma;
+    let greenUv = centerPoint + offset;
+    let blueUv = centerPoint + offset * (1.0 - spread) - chroma;
     let soft = vec3f(
-      sampleBlurred(centerPoint + offset * (1.0 + spread)).r,
-      sampleBlurred(centerPoint + offset).g,
-      sampleBlurred(centerPoint + offset * (1.0 - spread)).b,
+      sampleBlurred(redUv).r,
+      sampleBlurred(greenUv).g,
+      sampleBlurred(blueUv).b,
     );
     if (blurMix > 0.999) { return soft; }
     let sharp = vec3f(
-      sampleSource(centerPoint + offset * (1.0 + spread)).r,
-      sampleSource(centerPoint + offset).g,
-      sampleSource(centerPoint + offset * (1.0 - spread)).b,
+      sampleSource(redUv).r,
+      sampleSource(greenUv).g,
+      sampleSource(blueUv).b,
     );
     return mix(sharp, soft, blurMix);
   }
@@ -292,7 +297,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
   var color: vec3f;
   if (isIos) {
     if (edgeFactor <= 0.0) {
-      let sampled = iosRefract(uv, body / params.viewport, 1.0, 1.0);
+      let sampled = iosRefract(uv, body / params.viewport, 1.0, 1.0, 1.0);
       color = mix(sampled, params.tint.rgb, params.tint.a * 0.8);
     } else {
       let strength = (params.refraction.z / 1.4) * (params.refraction.y / 0.05);
@@ -302,7 +307,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
         vec2f(1.0 / params.viewport.x, -1.0 / params.viewport.y);
       let blurMix = select(clamp(depth / band, 0.0, 1.0), 1.0, params.flags.x > 0.5);
       let gate = smoothstep(0.2, 0.9, rimT);
-      let refracted = iosRefract(uv + body / params.viewport, offset, blurMix, gate);
+      let refracted = iosRefract(uv + body / params.viewport, offset, blurMix, gate, 0.0);
       let tintMask = mix(1.0, 0.3, rimT);
       color = mix(refracted, params.tint.rgb, params.tint.a * 0.8 * tintMask);
     }

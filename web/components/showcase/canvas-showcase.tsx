@@ -970,7 +970,7 @@ export default function CanvasShowcase() {
                       const segItemW = segWidthPx / 3
                       const lensCenterPx =
                         segItemW / 2 + ((pillX - index * 100) / 100) * segItemW
-                      const lensHalfPx = segItemW / 2 + 8 * segLift
+                      const lensHalfPx = segItemW / 2 + 12 * segLift
                       const tintWindowLeftPx = lensCenterPx - lensHalfPx
                       return (
                         <button
@@ -997,9 +997,9 @@ export default function CanvasShowcase() {
                             className="canvas-showcase__segmented-tint"
                             style={{
                               left: tintWindowLeftPx,
-                              top: -8 * segLift,
-                              width: segItemW + 16 * segLift,
-                              height: 38 + 16 * segLift,
+                              top: -12 * segLift,
+                              width: segItemW + 24 * segLift,
+                              height: 38 + 24 * segLift,
                             }}
                           >
                             <span
@@ -1025,17 +1025,17 @@ export default function CanvasShowcase() {
                     lensMaterial="clear"
                     tint={{ r: 255, g: 255, b: 255, a: 0.35 - 0.3 * segLift }}
                     refThickness={16 * segLift}
-                    refDispersion={14 * segLift}
-                    magnification={1 + 0.32 * segLift}
+                    refDispersion={12 * segLift}
+                    magnification={1 + 0.1 * segLift}
                     shapeRadius={100}
                     shapeRoundness={2}
                     glareAngleMode={glareAngleMode}
                     className="canvas-showcase__segmented-lens"
                     style={{
-                      left: `${-8 * segLift}px`,
-                      top: `${-8 * segLift}px`,
-                      width: `calc(100% + ${16 * segLift}px)`,
-                      height: `${38 + 16 * segLift}px`,
+                      left: `${-12 * segLift}px`,
+                      top: `${-12 * segLift}px`,
+                      width: `calc(100% + ${24 * segLift}px)`,
+                      height: `${38 + 24 * segLift}px`,
                     }}
                   >
                     <span aria-hidden="true" />

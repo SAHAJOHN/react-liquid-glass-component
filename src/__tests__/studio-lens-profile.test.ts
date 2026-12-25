@@ -141,7 +141,7 @@ describe('Studio iOS lens profile', () => {
     const wgsl = tight(webGpuStudioShader)
     expect(glsl).toContain(tight('vec3 iosSurface(vec2 point)'))
     expect(glsl).toContain(
-      tight('vec3 iosRefract(vec2 center, vec2 offset, float blurMix, float gate)')
+      tight('vec3 iosRefract(vec2 center, vec2 offset, float blurMix, float gate, float chromaScale)')
     )
     expect(glsl).toContain(tight('edgeFactor = isIos ? rimT * rimT :'))
     expect(glsl).toContain(
@@ -151,14 +151,13 @@ describe('Studio iOS lens profile', () => {
       tight('vec2 offset = -nn * peak * edgeFactor * vec2(1.0 / u_viewport.x, 1.0 / u_viewport.y);')
     )
     expect(glsl).toContain(tight('if (blurMix > 0.999) return soft;'))
-    expect(glsl).toContain(
-      tight('if (u_refraction.w > 0.001 && dot(offset, offset) > 0.0000000001)')
-    )
+    expect(glsl).toContain(tight('if (u_refraction.w > 0.001)'))
+    expect(glsl).toContain(tight('vec2 chroma = (center - lensCenter) * (u_refraction.w * 0.0014 * chromaScale);'))
     expect(glsl).toContain(tight('if (u_flags.w > 0.5) { float away'))
     expect(glsl).toContain(tight('if (u_flags.w > 1.5)'))
     expect(wgsl).toContain(tight('fn iosSurface(point: vec2f) -> vec3f'))
     expect(wgsl).toContain(
-      tight('fn iosRefract(centerPoint: vec2f, offset: vec2f, blurMix: f32, gate: f32) -> vec3f')
+      tight('fn iosRefract(centerPoint: vec2f, offset: vec2f, blurMix: f32, gate: f32, chromaScale: f32) -> vec3f')
     )
     expect(wgsl).toContain(tight('rimT * rimT,'))
     expect(wgsl).toContain(
@@ -169,9 +168,8 @@ describe('Studio iOS lens profile', () => {
     expect(wgsl).toContain(tight('let offset = -nn * peak * edgeFactor *'))
     expect(wgsl).toContain(tight('vec2f(1.0 / params.viewport.x, -1.0 / params.viewport.y);'))
     expect(wgsl).toContain(tight('if (blurMix > 0.999) { return soft; }'))
-    expect(wgsl).toContain(
-      tight('if (params.refraction.w > 0.001 && dot(offset, offset) > 0.0000000001)')
-    )
+    expect(wgsl).toContain(tight('if (params.refraction.w > 0.001)'))
+    expect(wgsl).toContain(tight('let chroma = (centerPoint - lensCenter) * (params.refraction.w * 0.0014 * chromaScale);'))
     expect(wgsl).toContain(tight('if (params.flags.w > 1.5)'))
   })
 

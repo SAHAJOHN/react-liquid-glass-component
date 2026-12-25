@@ -264,19 +264,24 @@ vec3 dispersed(vec2 center, vec2 offset, float mixRate, float gate) {
 }
 // iOS refraction samples the blurred target only when the sharp source is not
 // needed, and skips channel splitting when dispersion or displacement is zero.
-vec3 iosRefract(vec2 center, vec2 offset, float blurMix, float gate) {
-  if (u_refraction.w > 0.001 && dot(offset, offset) > 0.0000000001) {
+vec3 iosRefract(vec2 center, vec2 offset, float blurMix, float gate, float chromaScale) {
+  if (u_refraction.w > 0.001) {
     float spread = u_refraction.w * 0.012 * gate;
+    vec2 lensCenter = screenUv(u_lens.xy + u_lens.zw * 0.5);
+    vec2 chroma = (center - lensCenter) * (u_refraction.w * 0.0014 * chromaScale);
+    vec2 redUv = center + offset * (1.0 + spread) + chroma;
+    vec2 greenUv = center + offset;
+    vec2 blueUv = center + offset * (1.0 - spread) - chroma;
     vec3 soft = vec3(
-      sampleBlurred(center + offset * (1.0 + spread)).r,
-      sampleBlurred(center + offset).g,
-      sampleBlurred(center + offset * (1.0 - spread)).b
+      sampleBlurred(redUv).r,
+      sampleBlurred(greenUv).g,
+      sampleBlurred(blueUv).b
     );
     if (blurMix > 0.999) return soft;
     vec3 sharp = vec3(
-      texture2D(u_source, center + offset * (1.0 + spread)).r,
-      texture2D(u_source, center + offset).g,
-      texture2D(u_source, center + offset * (1.0 - spread)).b
+      texture2D(u_source, redUv).r,
+      texture2D(u_source, greenUv).g,
+      texture2D(u_source, blueUv).b
     );
     return mix(sharp, soft, blurMix);
   }
@@ -365,7 +370,7 @@ void main() {
   vec3 color;
   if (isIos) {
     if (edgeFactor <= 0.0) {
-      vec3 sampled = iosRefract(uv, bodyUv, 1.0, 1.0);
+      vec3 sampled = iosRefract(uv, bodyUv, 1.0, 1.0, 1.0);
       color = mix(sampled, u_tint.rgb, u_tint.a * 0.8);
     } else {
       // Thin convex lens profile: quadratic falloff keeps the sample mapping
@@ -376,7 +381,7 @@ void main() {
       vec2 offset = -nn * peak * edgeFactor * vec2(1.0 / u_viewport.x, 1.0 / u_viewport.y);
       float blurMix = u_blurEdge ? 1.0 : clamp(depth / band, 0.0, 1.0);
       float gate = smoothstep(0.2, 0.9, rimT);
-      vec3 refracted = iosRefract(uv + bodyUv, offset, blurMix, gate);
+      vec3 refracted = iosRefract(uv + bodyUv, offset, blurMix, gate, 0.0);
       float tintMask = mix(1.0, 0.3, rimT);
       color = mix(refracted, u_tint.rgb, u_tint.a * 0.8 * tintMask);
     }

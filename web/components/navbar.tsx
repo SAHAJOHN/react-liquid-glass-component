@@ -539,7 +539,7 @@ function BottomTabBar({
             if (minimized && index !== selectedIndex) return null
             const itemWidthPx = (barWidthPx - 8) / tabCount
             const lensOffsetPx = ((pillX - index * 100) / 100) * itemWidthPx
-            const tintWindowLeftPx = lensOffsetPx - 8 * lift
+            const tintWindowLeftPx = lensOffsetPx - 12 * lift
             return (
               <button
                 type="button"
@@ -558,9 +558,9 @@ function BottomTabBar({
                     className="bottom-tab__tint"
                     style={{
                       left: tintWindowLeftPx,
-                      top: -8 * lift,
-                      width: itemWidthPx + 16 * lift,
-                      height: 54 + 16 * lift,
+                      top: -12 * lift,
+                      width: itemWidthPx + 24 * lift,
+                      height: 54 + 24 * lift,
                     }}
                   >
                     <span
@@ -597,17 +597,17 @@ function BottomTabBar({
             lensMaterial="clear"
             tint={{ r: 255, g: 255, b: 255, a: 0.35 - 0.3 * lift }}
             refThickness={16 * lift}
-            refDispersion={14 * lift}
-            magnification={1 + 0.32 * lift}
+            refDispersion={12 * lift}
+            magnification={1 + 0.1 * lift}
             shapeRadius={100}
             shapeRoundness={2}
             glareAngleMode={glareAngleMode}
             className="bottom-tab__lens"
             style={{
-              left: `${-8 * lift}px`,
-              top: `${-8 * lift}px`,
-              width: `calc(100% + ${16 * lift}px)`,
-              height: `${54 + 16 * lift}px`,
+              left: `${-12 * lift}px`,
+              top: `${-12 * lift}px`,
+              width: `calc(100% + ${24 * lift}px)`,
+              height: `${54 + 24 * lift}px`,
             }}
           >
             <span aria-hidden="true" />
