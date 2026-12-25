@@ -267,6 +267,14 @@ void main() {
     // edges stay straight. Only the outermost ring fades to avoid a hard seam.
     float rimFade = smoothstep(0.0, 1.5, max(depth, 0.0));
     body = -p * (1.0 - 1.0 / u_magnification) * rimFade;
+  } else if (u_flags.w > 0.5 && u_magnification > 1.0) {
+    // The iOS magnifying lens stays sharp in the middle and swells toward the
+    // rim, so nearby content bulges outward instead of scaling flat.
+    float rimFade = smoothstep(0.0, 1.5, max(depth, 0.0));
+    float halfMin = 0.5 * min(u_lens.z, u_lens.w);
+    float radial = halfMin > 0.0 ? clamp(length(p) / halfMin, 0.0, 1.0) : 0.0;
+    float bulge = 1.0 - 0.15 * radial * radial;
+    body = p * ((1.0 / u_magnification) * bulge - 1.0) * rimFade;
   } else {
     float bodyWeight = smoothstep(0.0, min(u_lens.z, u_lens.w) * 0.2, max(depth, 0.0));
     body = -p * (1.0 - 1.0 / u_magnification) * bodyWeight;
@@ -279,7 +287,7 @@ void main() {
   vec3 color;
   if (edgeFactor <= 0.0) {
     if (u_flags.w > 0.5 && u_refraction.w > 0.001) {
-      float spread = u_refraction.w * 0.0025;
+      float spread = u_refraction.w * 0.0015;
       color = vec3(
         sampleBlurred(uv + bodyUv * (1.0 + spread)).r,
         sampleBlurred(uv + bodyUv).g,

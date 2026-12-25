@@ -200,6 +200,13 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
     // edges stay straight. Only the outermost ring fades to avoid a hard seam.
     let rimFade = smoothstep(0.0, 1.5, max(depth, 0.0));
     body = -p * (1.0 - 1.0 / params.info.z) * rimFade;
+  } else if (params.flags.w > 0.5 && params.info.z > 1.0) {
+    // The iOS magnifying lens stays sharp in the middle and swells toward the
+    // rim, so nearby content bulges outward instead of scaling flat.
+    let rimFade = smoothstep(0.0, 1.5, max(depth, 0.0));
+    let radial = select(0.0, clamp(length(p) / (0.5 * paneH), 0.0, 1.0), paneH > 0.0);
+    let bulge = 1.0 - 0.15 * radial * radial;
+    body = p * ((1.0 / params.info.z) * bulge - 1.0) * rimFade;
   } else {
     let bodyWeight = smoothstep(0.0, min(params.rect.z, params.rect.w) * 0.2, max(depth, 0.0));
     body = -p * (1.0 - 1.0 / params.info.z) * bodyWeight;
@@ -212,7 +219,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
   var color: vec3f;
   if (edgeFactor <= 0.0) {
     if (params.flags.w > 0.5 && params.refraction.w > 0.001) {
-      let spread = params.refraction.w * 0.0025;
+      let spread = params.refraction.w * 0.0015;
       let bodyUv = body / params.viewport;
       color = vec3f(
         sampleBlurred(uv + bodyUv * (1.0 + spread)).r,
