@@ -517,6 +517,8 @@ function BottomTabBar({
         {...settings}
         lensProfile={lensProfile}
         lensMaterial={lensMaterial}
+        refFresnelFactor={30}
+        glareFactor={120}
         shapeRadius={100}
         shapeRoundness={2}
         glareAngleMode={glareAngleMode}
@@ -539,7 +541,7 @@ function BottomTabBar({
             if (minimized && index !== selectedIndex) return null
             const itemWidthPx = (barWidthPx - 8) / tabCount
             const lensOffsetPx = ((pillX - index * 100) / 100) * itemWidthPx
-            const tintWindowLeftPx = lensOffsetPx - 12 * lift
+            const tintWindowLeftPx = lensOffsetPx - 8 * lift
             return (
               <button
                 type="button"
@@ -558,9 +560,9 @@ function BottomTabBar({
                     className="bottom-tab__tint"
                     style={{
                       left: tintWindowLeftPx,
-                      top: -12 * lift,
-                      width: itemWidthPx + 24 * lift,
-                      height: 54 + 24 * lift,
+                      top: -8 * lift,
+                      width: itemWidthPx + 16 * lift,
+                      height: 54 + 16 * lift,
                     }}
                   >
                     <span
@@ -596,18 +598,20 @@ function BottomTabBar({
             lensProfile={lensProfile}
             lensMaterial="clear"
             tint={{ r: 255, g: 255, b: 255, a: 0.35 - 0.3 * lift }}
-            refThickness={16 * lift}
-            refDispersion={12 * lift}
+            refThickness={8 * lift}
+            refDispersion={10 * lift}
             magnification={1 + 0.1 * lift}
+            refFresnelFactor={14}
+            glareFactor={60}
             shapeRadius={100}
             shapeRoundness={2}
             glareAngleMode={glareAngleMode}
             className="bottom-tab__lens"
             style={{
-              left: `${-12 * lift}px`,
-              top: `${-12 * lift}px`,
-              width: `calc(100% + ${24 * lift}px)`,
-              height: `${54 + 24 * lift}px`,
+              left: `${-8 * lift}px`,
+              top: `${-8 * lift}px`,
+              width: `calc(100% + ${16 * lift}px)`,
+              height: `${54 + 16 * lift}px`,
             }}
           >
             <span aria-hidden="true" />

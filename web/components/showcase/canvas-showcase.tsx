@@ -955,6 +955,8 @@ export default function CanvasShowcase() {
                   {...GLASS_STUDIO_DEFAULTS}
                   lensProfile="ios"
                   refThickness={6}
+                  refFresnelFactor={30}
+                  glareFactor={120}
                   shapeRadius={100} shapeRoundness={2}
                   glareAngleMode={glareAngleMode}
                   className="canvas-showcase__segmented-pane"
@@ -970,7 +972,7 @@ export default function CanvasShowcase() {
                       const segItemW = segWidthPx / 3
                       const lensCenterPx =
                         segItemW / 2 + ((pillX - index * 100) / 100) * segItemW
-                      const lensHalfPx = segItemW / 2 + 12 * segLift
+                      const lensHalfPx = segItemW / 2 + 8 * segLift
                       const tintWindowLeftPx = lensCenterPx - lensHalfPx
                       return (
                         <button
@@ -997,9 +999,9 @@ export default function CanvasShowcase() {
                             className="canvas-showcase__segmented-tint"
                             style={{
                               left: tintWindowLeftPx,
-                              top: -12 * segLift,
-                              width: segItemW + 24 * segLift,
-                              height: 38 + 24 * segLift,
+                              top: -8 * segLift,
+                              width: segItemW + 16 * segLift,
+                              height: 38 + 16 * segLift,
                             }}
                           >
                             <span
@@ -1024,18 +1026,20 @@ export default function CanvasShowcase() {
                     lensProfile="ios"
                     lensMaterial="clear"
                     tint={{ r: 255, g: 255, b: 255, a: 0.35 - 0.3 * segLift }}
-                    refThickness={16 * segLift}
-                    refDispersion={12 * segLift}
+                    refThickness={8 * segLift}
+                    refDispersion={10 * segLift}
                     magnification={1 + 0.1 * segLift}
+                    refFresnelFactor={14}
+                    glareFactor={60}
                     shapeRadius={100}
                     shapeRoundness={2}
                     glareAngleMode={glareAngleMode}
                     className="canvas-showcase__segmented-lens"
                     style={{
-                      left: `${-12 * segLift}px`,
-                      top: `${-12 * segLift}px`,
-                      width: `calc(100% + ${24 * segLift}px)`,
-                      height: `${38 + 24 * segLift}px`,
+                      left: `${-8 * segLift}px`,
+                      top: `${-8 * segLift}px`,
+                      width: `calc(100% + ${16 * segLift}px)`,
+                      height: `${38 + 16 * segLift}px`,
                     }}
                   >
                     <span aria-hidden="true" />
