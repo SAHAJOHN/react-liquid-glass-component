@@ -1026,7 +1026,6 @@ export default function CanvasShowcase() {
                     tint={{ r: 255, g: 255, b: 255, a: 0.35 - 0.3 * segLift }}
                     refThickness={16 * segLift}
                     refDispersion={14 * segLift}
-                    magnification={1 - 0.15 * segLift}
                     shapeRadius={100}
                     shapeRoundness={2}
                     glareAngleMode={glareAngleMode}

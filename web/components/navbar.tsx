@@ -612,7 +612,6 @@ function BottomTabBar({
             tint={{ r: 255, g: 255, b: 255, a: 0.35 - 0.3 * lift }}
             refThickness={16 * lift}
             refDispersion={14 * lift}
-            magnification={1 - 0.15 * lift}
             shapeRadius={100}
             shapeRoundness={2}
             glareAngleMode={glareAngleMode}
