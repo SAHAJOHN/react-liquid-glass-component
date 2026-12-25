@@ -521,6 +521,8 @@ function BottomTabBar({
         {...settings}
         lensProfile={lensProfile}
         lensMaterial={lensMaterial}
+        refFresnelFactor={30}
+        glareFactor={120}
         shapeRadius={100}
         shapeRoundness={2}
         glareAngleMode={glareAngleMode}
@@ -545,6 +547,8 @@ function BottomTabBar({
             refThickness={16 * lift}
             refDispersion={14 * lift}
             magnification={1 - 0.15 * lift}
+            refFresnelFactor={14}
+            glareFactor={60}
             shapeRadius={100}
             shapeRoundness={2}
             glareAngleMode={glareAngleMode}

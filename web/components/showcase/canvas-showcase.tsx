@@ -959,6 +959,8 @@ export default function CanvasShowcase() {
                   {...GLASS_STUDIO_DEFAULTS}
                   lensProfile="ios"
                   refThickness={6}
+                  refFresnelFactor={30}
+                  glareFactor={120}
                   shapeRadius={100} shapeRoundness={2}
                   glareAngleMode={glareAngleMode}
                   className="canvas-showcase__segmented-pane"
@@ -976,6 +978,8 @@ export default function CanvasShowcase() {
                     refThickness={16 * segLift}
                     refDispersion={14 * segLift}
                     magnification={1 - 0.15 * segLift}
+                    refFresnelFactor={14}
+                    glareFactor={60}
                     shapeRadius={100}
                     shapeRoundness={2}
                     glareAngleMode={glareAngleMode}
