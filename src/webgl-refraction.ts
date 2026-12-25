@@ -1,3 +1,4 @@
+import { compactShader } from './shader-source'
 interface RefractionOptions {
   /** Position of the glass in CSS pixels relative to the visible viewport. */
   left: number
@@ -21,16 +22,16 @@ export interface WebGLRefraction {
   dispose(): void
 }
 
-const vertexShader = `
+const vertexShader = compactShader(`
 attribute vec2 a_position;
 varying vec2 v_position;
 void main() {
   v_position = a_position * 0.5 + 0.5;
   gl_Position = vec4(a_position, 0.0, 1.0);
 }
-`
+`)
 
-const fragmentShader = `
+const fragmentShader = compactShader(`
 precision mediump float;
 uniform sampler2D u_source;
 uniform vec2 u_viewport;
@@ -79,7 +80,7 @@ void main() {
   float blue = inViewport(blueUv) ? texture2D(u_source, blueUv).b : center.b;
   gl_FragColor = vec4(red, green, blue, center.a);
 }
-`
+`)
 
 function compileShader(
   gl: WebGLRenderingContext,

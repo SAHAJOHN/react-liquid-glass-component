@@ -284,7 +284,7 @@ export function ScrollEdgeDemoPanel() {
       <VideoBackground src="/videos/bangkok.mp4" />
       <Navbar current="scroll-edge" />
       <main className="scroll-edge-demo__main">
-        <LiquidGlass {...GLASS_STUDIO_DEFAULTS} className="scroll-edge-demo__hero">
+        <LiquidGlass {...GLASS_STUDIO_DEFAULTS} lensProfile="ios" className="scroll-edge-demo__hero">
           <div className="scroll-edge-demo__eyebrow">
             <Layers size={16} aria-hidden="true" />
             <span>SCROLL AWARE EFFECTS</span>

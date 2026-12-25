@@ -1,5 +1,5 @@
 import type { SceneFrame, SceneItem, SceneRect } from './types'
-import { blurRadius as studioBlurRadius, kernel, studioBodyTravel, studioShift } from './studio-kernel'
+import { effectiveStudioBlurRadius, kernel, studioBodyTravel, studioShift } from './studio-kernel'
 import { MAX_SCENE_CLIPS, packSceneClips, sceneClips } from './clip-stack'
 import { studioBlurFragmentSource, studioFragmentSource, studioVertexSource } from './studio-shader'
 
@@ -370,6 +370,7 @@ export function createStudioPass(gl: WebGLRenderingContext, snapshot: WebGLTextu
           targetHeight === frame.height
         resize(targetWidth, targetHeight, mayReserve)
         const settings = item.studio
+        const iosFlag = item.lensProfile === 'ios' ? (item.lensMaterial === 'clear' ? 2 : 1) : 0
         // Shadows modify the source scene before refraction. Separate-target
         // rendering is currently used only for shadowless opacity groups.
         if (sourceFramebuffer !== sceneFramebuffer && settings.shadowFactor > 0) return false
@@ -451,13 +452,7 @@ export function createStudioPass(gl: WebGLRenderingContext, snapshot: WebGLTextu
           Math.max(0.4, Math.min(2, item.magnification ?? 1)),
           ratio
         )
-        gl.uniform4f(
-          surfaceUniform.flags,
-          settings.blurEdge ? 1 : 0,
-          0,
-          clips.length,
-          item.lensProfile === 'ios' ? 1 : 0
-        )
+        gl.uniform4f(surfaceUniform.flags, settings.blurEdge ? 1 : 0, 0, clips.length, iosFlag)
         gl.uniform1i(surfaceUniform.source, 0)
         gl.uniform1i(surfaceUniform.blurred, 1)
         if (clips.length) {
@@ -472,13 +467,7 @@ export function createStudioPass(gl: WebGLRenderingContext, snapshot: WebGLTextu
         gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFramebuffer)
         if (settings.shadowFactor > 0) {
           scissor(outer)
-          gl.uniform4f(
-            surfaceUniform.flags,
-            settings.blurEdge ? 1 : 0,
-            1,
-            clips.length,
-            item.lensProfile === 'ios' ? 1 : 0
-          )
+          gl.uniform4f(surfaceUniform.flags, settings.blurEdge ? 1 : 0, 1, clips.length, iosFlag)
           gl.enable(gl.BLEND)
           gl.blendEquationSeparate(gl.FUNC_REVERSE_SUBTRACT, gl.FUNC_ADD)
           gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE)
@@ -488,9 +477,20 @@ export function createStudioPass(gl: WebGLRenderingContext, snapshot: WebGLTextu
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
         gl.disable(gl.BLEND)
 
-        const blurRadius = studioBlurRadius(settings.blurRadius)
+        const blurRadius = effectiveStudioBlurRadius(
+          settings.blurRadius,
+          item.lensProfile,
+          item.lensMaterial,
+          rect.width,
+          rect.height
+        )
         const shift = studioShift(settings)
-        const apron = shift + studioBodyTravel(item.magnification, rect.width, rect.height) + blurRadius / ratio + aa + 2
+        const apron =
+          shift +
+          studioBodyTravel(item.magnification, rect.width, rect.height) +
+          blurRadius / ratio +
+          aa +
+          2
         const region = pixels(
           {
             x: rect.x - apron,
@@ -557,13 +557,7 @@ export function createStudioPass(gl: WebGLRenderingContext, snapshot: WebGLTextu
         gl.activeTexture(gl.TEXTURE1)
         gl.bindTexture(gl.TEXTURE_2D, vertical.texture)
         gl.activeTexture(gl.TEXTURE0)
-        gl.uniform4f(
-          surfaceUniform.flags,
-          settings.blurEdge ? 1 : 0,
-          0,
-          clips.length,
-          item.lensProfile === 'ios' ? 1 : 0
-        )
+        gl.uniform4f(surfaceUniform.flags, settings.blurEdge ? 1 : 0, 0, clips.length, iosFlag)
         gl.enable(gl.BLEND)
         gl.blendEquation(gl.FUNC_ADD)
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)

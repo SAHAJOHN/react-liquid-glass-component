@@ -264,6 +264,10 @@ interface GlassControlsProps {
   settings: GlassStudioProps
   interactiveGlare: boolean
   onInteractiveGlareChange: (enabled: boolean) => void
+  lensProfile: 'studio' | 'ios'
+  onLensProfileChange: (profile: 'studio' | 'ios') => void
+  lensMaterial: 'regular' | 'clear'
+  onLensMaterialChange: (material: 'regular' | 'clear') => void
   onSettingsChange: Dispatch<SetStateAction<GlassStudioProps>>
   convexity: number
   onConvexityChange: (value: number) => void
@@ -275,6 +279,10 @@ export default function GlassControls({
   settings,
   interactiveGlare,
   onInteractiveGlareChange,
+  lensProfile,
+  onLensProfileChange,
+  lensMaterial,
+  onLensMaterialChange,
   onSettingsChange,
   convexity,
   onConvexityChange,
@@ -355,19 +363,24 @@ export default function GlassControls({
                 </label>
               )}
               {group.id === 'blur' && (
-                <label className="glass-controls__check" htmlFor={`${id}-blurEdge`}>
-                  Blur Edge
-                  <input
-                    id={`${id}-blurEdge`}
-                    className="glass-controls__checkbox"
-                    type="checkbox"
-                    checked={settings.blurEdge}
-                    onChange={(event) => {
-                      const checked = event.currentTarget.checked
-                      onSettingsChange((previous) => ({ ...previous, blurEdge: checked }))
-                    }}
-                  />
-                </label>
+                <>
+                  <label className="glass-controls__check" htmlFor={`${id}-blurEdge`}>
+                    Blur Edge
+                    <input
+                      id={`${id}-blurEdge`}
+                      className="glass-controls__checkbox"
+                      type="checkbox"
+                      checked={settings.blurEdge}
+                      onChange={(event) => {
+                        const checked = event.currentTarget.checked
+                        onSettingsChange((previous) => ({ ...previous, blurEdge: checked }))
+                      }}
+                    />
+                  </label>
+                  <p className="glass-controls__hint">
+                    iOS Regular adds a size-based frost baseline. Clear turns it off.
+                  </p>
+                </>
               )}
               {group.id === 'tint' && (
                 <>
@@ -441,6 +454,30 @@ export default function GlassControls({
               )}
               {group.id === 'extra' && (
                 <>
+                  <label className="glass-controls__check" htmlFor={`${id}-ios`}>
+                    iOS lens profile
+                    <input
+                      id={`${id}-ios`}
+                      className="glass-controls__checkbox"
+                      type="checkbox"
+                      checked={lensProfile === 'ios'}
+                      onChange={(event) =>
+                        onLensProfileChange(event.currentTarget.checked ? 'ios' : 'studio')
+                      }
+                    />
+                  </label>
+                  <label className="glass-controls__check" htmlFor={`${id}-clear`}>
+                    Clear material
+                    <input
+                      id={`${id}-clear`}
+                      className="glass-controls__checkbox"
+                      type="checkbox"
+                      checked={lensMaterial === 'clear'}
+                      onChange={(event) =>
+                        onLensMaterialChange(event.currentTarget.checked ? 'clear' : 'regular')
+                      }
+                    />
+                  </label>
                   <RangeControl
                     id={`${id}-convexity`}
                     label="Convexity"

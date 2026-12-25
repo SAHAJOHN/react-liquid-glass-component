@@ -1,11 +1,30 @@
 import type { SceneFrame, SceneItem, SceneOpacityPaint, SceneRect } from './types'
 import { MAX_SCENE_CLIPS, packSceneClips, sceneClips, viewportClip } from './clip-stack'
+import { compactShader } from '../shader-source'
 
 export const MAX_GPU_PAINTS = 256
 const stride = 256
 type Group = Extract<SceneItem, { kind: 'opacity-group' }>
 
-const shader = (external: boolean) => /* wgsl */ `
+const externalSample = compactShader(`
+  let pixel = textureSampleBaseClampToEdge(source, sourceSampler, uv);
+`)
+const textureSample = compactShader(`
+  var sourceUV = uv;
+  if (paint.viewport.w == 3.0) {
+    sourceUV = (uv - paint.colorOrMask.xy) / paint.colorOrMask.zw;
+  }
+  var pixel = textureSampleLevel(source, sourceSampler, sourceUV, 0.0);
+  if (paint.viewport.w == 1.0) {
+    pixel = vec4f(paint.colorOrMask.rgb * paint.colorOrMask.a, paint.colorOrMask.a);
+  } else if (paint.viewport.w == 2.0) {
+    let maskUV = (point - paint.colorOrMask.xy) / paint.colorOrMask.zw;
+    if (any(maskUV < vec2f(0.0)) || any(maskUV > vec2f(1.0))) { discard; }
+    fade *= textureSampleLevel(mask, sourceSampler, maskUV, 0.0).a;
+  }
+`)
+const shader = (external: boolean) =>
+  compactShader(`
 struct Paint {
   rect: vec4f,
   colorOrMask: vec4f,
@@ -55,29 +74,10 @@ fn coverage(point: vec2f, size: vec2f, shape: vec2f) -> f32 {
   if (paint.params.x >= 0.0) {
     fade *= coverage(local, paint.rect.zw, vec2f(paint.params.x, 2.0));
   }
-  ${
-    external
-      ? `
-  let pixel = textureSampleBaseClampToEdge(source, sourceSampler, uv);
-  `
-      : `
-  var sourceUV = uv;
-  if (paint.viewport.w == 3.0) {
-    sourceUV = (uv - paint.colorOrMask.xy) / paint.colorOrMask.zw;
-  }
-  var pixel = textureSampleLevel(source, sourceSampler, sourceUV, 0.0);
-  if (paint.viewport.w == 1.0) {
-    pixel = vec4f(paint.colorOrMask.rgb * paint.colorOrMask.a, paint.colorOrMask.a);
-  } else if (paint.viewport.w == 2.0) {
-    let maskUV = (point - paint.colorOrMask.xy) / paint.colorOrMask.zw;
-    if (any(maskUV < vec2f(0.0)) || any(maskUV > vec2f(1.0))) { discard; }
-    fade *= textureSampleLevel(mask, sourceSampler, maskUV, 0.0).a;
-  }
-  `
-  }
+  ${external ? externalSample : textureSample}
   return vec4f(pixel.rgb * paint.params.z, pixel.a) * fade;
 }
-`
+`)
 
 export async function createWebGpuPaint(device: GPUDevice) {
   const alignment = Math.max(stride, device.limits.minUniformBufferOffsetAlignment)

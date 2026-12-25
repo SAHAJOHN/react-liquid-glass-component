@@ -278,7 +278,7 @@ describe('transparent sprite blur pass', () => {
     expect(gl.uniform2f.mock.calls.some((call) => call[1] === 1 / 68 && call[2] === 0)).toBe(true)
     expect(gl.uniform2f.mock.calls.some((call) => call[1] === 0 && call[2] === 1 / 48)).toBe(true)
     const source = gl.shaderSource.mock.calls.map((call) => String(call[1])).join('\n')
-    expect(source).toContain('gl_FragColor = vec4(0.0)')
+    expect(source).toContain('gl_FragColor=vec4(0.0)')
     expect(source).not.toContain('mirrorCoord')
     pass.dispose()
   })

@@ -1,4 +1,5 @@
 /** A premultiplied texture and its actual backing dimensions. */
+import { compactShader } from '../shader-source'
 export interface SpriteBlurInput {
   texture: WebGLTexture
   /** Identity of a completed immutable upload. Omit for live and intermediate targets. */
@@ -183,18 +184,18 @@ export function planSpriteBlur(input: SpriteBlurPlanInput): SpriteBlurPlan {
   }
 }
 
-const vertexSource = `
+const vertexSource = compactShader(`
 attribute vec2 a_position;
 varying vec2 v_uv;
 void main() {
   v_uv = a_position;
   gl_Position = vec4(a_position * 2.0 - 1.0, 0.0, 1.0);
 }
-`
+`)
 
 // The source is placed into a transparent, padded texture before filtering.
 // FBO and source textures both use WebGL's bottom-left texture coordinates.
-const copyFragmentSource = `
+const copyFragmentSource = compactShader(`
 precision highp float;
 uniform sampler2D u_source;
 uniform vec2 u_targetSize;
@@ -209,9 +210,9 @@ void main() {
     gl_FragColor = texture2D(u_source, local);
   }
 }
-`
+`)
 
-const blurFragmentSource = `
+const blurFragmentSource = compactShader(`
 precision highp float;
 uniform sampler2D u_source;
 uniform sampler2D u_kernel;
@@ -232,7 +233,7 @@ void main() {
   }
   gl_FragColor = color * u_normalization;
 }
-`
+`)
 
 function createProgram(gl: WebGLRenderingContext, fragment: string, attribute: number): Program {
   const value = gl.createProgram()

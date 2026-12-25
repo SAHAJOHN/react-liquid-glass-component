@@ -1,6 +1,6 @@
 import type { GlassStudioProps } from '../studio-props'
 import type { SceneFrame, SceneGlass, SceneRect } from './types'
-import { blurRadius, kernel, studioBodyTravel, studioShift } from './studio-kernel'
+import { effectiveStudioBlurRadius, kernel, studioBodyTravel, studioShift } from './studio-kernel'
 import { spriteBlurTaps } from './sprite-blur-pass'
 import type { WebGpuBlur } from './webgpu-plan'
 import { webGpuStudioShader } from './webgpu-studio-shader'
@@ -216,7 +216,13 @@ export async function createWebGpuStudio(device: GPUDevice, format: GPUTextureFo
       }
       const s = lens.studio
       const ratio = Math.min(width / frame.width, height / frame.height)
-      const radius = blurRadius(s.blurRadius)
+      const radius = effectiveStudioBlurRadius(
+        s.blurRadius,
+        lens.lensProfile,
+        lens.lensMaterial,
+        lens.rect.width,
+        lens.rect.height
+      )
       if (lastRadius !== radius) {
         const weights = kernel(radius)
         lastRadius = radius
@@ -229,7 +235,17 @@ export async function createWebGpuStudio(device: GPUDevice, format: GPUTextureFo
       }
       const aa = frame.height * 0.001 + 1 / ratio
       const shift = studioShift(s)
-      const region = pixelBounds(rect, frame, width, height, shift + studioBodyTravel(lens.magnification, rect.width, rect.height) + radius / ratio + aa + 2)
+      const region = pixelBounds(
+        rect,
+        frame,
+        width,
+        height,
+        shift +
+          studioBodyTravel(lens.magnification, rect.width, rect.height) +
+          radius / ratio +
+          aa +
+          2
+      )
       if (
         region.x < tile.x ||
         region.y < tile.y ||
@@ -277,7 +293,8 @@ export async function createWebGpuStudio(device: GPUDevice, format: GPUTextureFo
         ],
         36
       )
-      values.set([s.blurEdge ? 1 : 0, center, pairCount, lens.lensProfile === 'ios' ? 1 : 0], 40)
+      const iosFlag = lens.lensProfile === 'ios' ? (lens.lensMaterial === 'clear' ? 2 : 1) : 0
+      values.set([s.blurEdge ? 1 : 0, center, pairCount, iosFlag], 40)
       device.queue.writeBuffer(uniforms, 0, values, 0, 44 + pairCount * 4)
       const blur = { ...region, x: region.x - tile.x, y: region.y - tile.y }
       drawPass(encoder, horizontal, cached.horizontal, cached.a, blur)

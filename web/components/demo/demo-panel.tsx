@@ -190,7 +190,7 @@ export function GlassExample() {
   return (
     <LiquidGlassScene>
       <main>Background content</main>
-      <LiquidGlass refThickness={20} blurRadius={1}>
+      <LiquidGlass lensProfile="ios" lensMaterial="regular" refThickness={20} blurRadius={1}>
         Your content
       </LiquidGlass>
     </LiquidGlassScene>
@@ -201,6 +201,8 @@ export function DemoPanel() {
   const [settings, setSettings] = useState<GlassStudioProps>(createStudioSettings)
   const [convexity, setConvexity] = useState(0)
   const [interactiveGlare, setInteractiveGlare] = useState(false)
+  const [lensProfile, setLensProfile] = useState<'studio' | 'ios'>('ios')
+  const [lensMaterial, setLensMaterial] = useState<'regular' | 'clear'>('regular')
   const [menuOpen, setMenuOpen] = useState(false)
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle')
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -218,7 +220,7 @@ export function DemoPanel() {
     if (copyTimer.current !== undefined) clearTimeout(copyTimer.current)
     try {
       await navigator.clipboard.writeText(
-        `<LiquidGlass\n  {...${JSON.stringify(settings, null, 2)}}\n  convexity={${convexity}}\n  glareAngleMode="${interactiveGlare ? 'interactive' : 'manual'}"\n/>`
+        `<LiquidGlass\n  lensProfile="${lensProfile}"\n  lensMaterial="${lensMaterial}"\n  {...${JSON.stringify(settings, null, 2)}}\n  convexity={${convexity}}\n  glareAngleMode="${interactiveGlare ? 'interactive' : 'manual'}"\n/>`
       )
       if (mounted.current) setCopyStatus('copied')
     } catch {
@@ -231,6 +233,8 @@ export function DemoPanel() {
     setSettings(createStudioSettings())
     setConvexity(0)
     setInteractiveGlare(false)
+    setLensProfile('ios')
+    setLensMaterial('regular')
   }
 
   return (
@@ -247,6 +251,8 @@ export function DemoPanel() {
           settings={settings}
           convexity={convexity}
           glareAngleMode={interactiveGlare ? 'interactive' : 'manual'}
+          lensProfile={lensProfile}
+          lensMaterial={lensMaterial}
           onMenuOpenChange={setMenuOpen}
         />
         <main className="demo__main">
@@ -268,6 +274,8 @@ export function DemoPanel() {
           </section>
           <LiquidGlass
             {...settings}
+            lensProfile={lensProfile}
+            lensMaterial={lensMaterial}
             convexity={convexity}
             glareAngleMode={interactiveGlare ? 'interactive' : 'manual'}
             className="demo__preview"
@@ -300,6 +308,10 @@ export function DemoPanel() {
           settings={settings}
           interactiveGlare={interactiveGlare}
           onInteractiveGlareChange={setInteractiveGlare}
+          lensProfile={lensProfile}
+          onLensProfileChange={setLensProfile}
+          lensMaterial={lensMaterial}
+          onLensMaterialChange={setLensMaterial}
           onSettingsChange={setSettings}
           convexity={convexity}
           onConvexityChange={setConvexity}

@@ -565,6 +565,7 @@ function CopyControl({
   return (
     <LiquidGlass
       {...GLASS_STUDIO_DEFAULTS}
+      lensProfile="ios"
       tint={{ r: 232, g: 163, b: 61, a: 0.5 }}
       shapeRadius={100}
       shapeRoundness={2}
@@ -753,6 +754,7 @@ function SwitchControl({
       >
         <LiquidGlass
           {...GLASS_STUDIO_DEFAULTS}
+          lensProfile="ios"
           refThickness={6}
           shapeRadius={100}
           shapeRoundness={2}
@@ -765,6 +767,8 @@ function SwitchControl({
         </LiquidGlass>
         <LiquidGlass
           {...GLASS_STUDIO_DEFAULTS}
+          lensProfile="ios"
+          lensMaterial="clear"
           tint={{ r: 255, g: 255, b: 255, a: 0.92 - 0.74 * knobLift }}
           refThickness={Math.max(8, 10 - 2 * knobLift)}
           refFresnelRange={30 + 5 * knobLift}
@@ -902,6 +906,7 @@ export default function CanvasShowcase() {
       <main className="canvas-showcase__main">
         <LiquidGlass
           {...GLASS_STUDIO_DEFAULTS}
+          lensProfile="ios"
           refThickness={EDGE_THICKNESS[edge]}
           glareAngleMode={glareAngleMode}
           className="canvas-showcase__hero"
@@ -948,6 +953,7 @@ export default function CanvasShowcase() {
               <div style={{ position: 'relative', transform: `scale(${segFlex})` }}>
                 <LiquidGlass
                   {...GLASS_STUDIO_DEFAULTS}
+                  lensProfile="ios"
                   refThickness={6}
                   shapeRadius={100} shapeRoundness={2}
                   glareAngleMode={glareAngleMode}
@@ -1015,6 +1021,8 @@ export default function CanvasShowcase() {
                 >
                   <LiquidGlass
                     {...GLASS_STUDIO_DEFAULTS}
+                    lensProfile="ios"
+                    lensMaterial="clear"
                     tint={{ r: 255, g: 255, b: 255, a: 0.35 - 0.3 * segLift }}
                     refThickness={16 * segLift}
                     refDispersion={14 * segLift}
@@ -1039,6 +1047,7 @@ export default function CanvasShowcase() {
               <span className="canvas-showcase__control-label">Motion</span>
               <LiquidGlass
                 {...GLASS_STUDIO_DEFAULTS}
+                lensProfile="ios"
                 refThickness={6}
                 shapeRadius={100} shapeRoundness={2}
                 glareAngleMode={glareAngleMode}

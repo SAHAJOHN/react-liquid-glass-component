@@ -1,11 +1,12 @@
 import { MAX_SCENE_CLIPS } from './clip-stack'
+import { compactShader } from '../shader-source'
 
 /**
  * Adapted from liquid-glass-studio f7b28c3 (MIT, Charles Yin 2024).
  * Color conversion helpers: GLSL-Color-Functions (MIT, Adam Lastowka 2022).
  * Full notices are distributed in THIRD_PARTY_NOTICES.md.
  */
-export const studioVertexSource = `
+export const studioVertexSource = compactShader(`
 attribute vec2 a_position;
 uniform vec2 u_viewport;
 uniform vec4 u_rect;
@@ -15,9 +16,9 @@ void main() {
   vec2 clip = v_screen / u_viewport;
   gl_Position = vec4(clip.x * 2.0 - 1.0, 1.0 - clip.y * 2.0, 0.0, 1.0);
 }
-`
+`)
 
-export const studioSdfSource = `
+export const studioSdfSource = compactShader(`
 float studioSdf(vec2 point, vec2 size, float radius, float roundness) {
   vec2 d = abs(point - size * 0.5) - size * 0.5;
   float r = clamp(radius, 0.0, min(size.x, size.y) * 0.5);
@@ -28,7 +29,7 @@ float studioSdf(vec2 point, vec2 size, float radius, float roundness) {
   }
   return min(max(d.x, d.y), 0.0) + length(max(d, 0.0));
 }
-`
+`)
 
 const colorSource = `
 // Color space conversions: HSV / sRGB / linear RGB / XYZ / Lab / LCH.
@@ -150,7 +151,7 @@ vec3 LCH_TO_SRGB(vec3 lch) {
 
 `
 
-export const studioFragmentSource = `
+export const studioFragmentSource = compactShader(`
 precision highp float;
 uniform sampler2D u_source;
 uniform sampler2D u_blurred;
@@ -194,6 +195,45 @@ vec2 normalAt(vec2 point) {
   // Reference gradients are taken in physical coordinates from SDF/viewportHeight.
   return vec2(grad.x, -grad.y) * (1.414213562 * 1000.0 / (u_viewport.y * u_referenceDpr));
 }
+// Analytic signed distance and outward unit normal in display (y up) space.
+// One SDF evaluation replaces the five used by normalAt for the iOS lens.
+vec3 iosSurface(vec2 point) {
+  vec2 size = u_lens.zw;
+  vec2 center = point - u_lens.xy - size * 0.5;
+  vec2 d = abs(center) - size * 0.5;
+  float r = clamp(u_shape.x, 0.0, min(size.x, size.y) * 0.5);
+  float value;
+  vec2 grad;
+  if (r > 0.0 && d.x > -r && d.y > -r) {
+    vec2 q = max(d + r, 0.0);
+    float n = max(2.0, u_shape.y);
+    float qx = pow(q.x, n);
+    float qy = pow(q.y, n);
+    float sum = max(qx + qy, 0.00000001);
+    value = pow(sum, 1.0 / n) - r;
+    float scale = pow(sum, 1.0 / n - 1.0);
+    grad = vec2(
+      pow(q.x, n - 1.0) * scale * sign(center.x),
+      pow(q.y, n - 1.0) * scale * sign(center.y)
+    );
+  } else {
+    vec2 outside = max(d, 0.0);
+    float lengthOut = length(outside);
+    value = min(max(d.x, d.y), 0.0) + lengthOut;
+    if (lengthOut > 0.0) {
+      grad = outside / lengthOut * sign(center);
+    } else if (d.x > d.y) {
+      grad = vec2(sign(center.x), 0.0);
+    } else {
+      grad = vec2(0.0, sign(center.y));
+    }
+  }
+  float gradLength = length(grad);
+  return vec3(
+    value,
+    gradLength > 0.000001 ? vec2(grad.x, -grad.y) / gradLength : vec2(0.0, -1.0)
+  );
+}
 vec2 screenUv(vec2 point) {
   return vec2(point.x / u_viewport.x, 1.0 - point.y / u_viewport.y);
 }
@@ -222,6 +262,28 @@ vec3 dispersed(vec2 center, vec2 offset, float mixRate, float gate) {
   );
   return mix(sharp, blurred, mixRate);
 }
+// iOS refraction samples the blurred target only when the sharp source is not
+// needed, and skips channel splitting when dispersion or displacement is zero.
+vec3 iosRefract(vec2 center, vec2 offset, float blurMix, float gate) {
+  if (u_refraction.w > 0.001 && dot(offset, offset) > 0.0000000001) {
+    float spread = u_refraction.w * 0.0012 * gate;
+    vec3 soft = vec3(
+      sampleBlurred(center + offset * (1.0 + spread)).r,
+      sampleBlurred(center + offset).g,
+      sampleBlurred(center + offset * (1.0 - spread)).b
+    );
+    if (blurMix > 0.999) return soft;
+    vec3 sharp = vec3(
+      texture2D(u_source, center + offset * (1.0 + spread)).r,
+      texture2D(u_source, center + offset).g,
+      texture2D(u_source, center + offset * (1.0 - spread)).b
+    );
+    return mix(sharp, soft, blurMix);
+  }
+  vec3 soft = sampleBlurred(center + offset).rgb;
+  if (blurMix > 0.999) return soft;
+  return mix(texture2D(u_source, center + offset).rgb, soft, blurMix);
+}
 float edgeHighlight(float distance, float range, float hardness) {
   if (range <= 0.0) return 0.0;
   float value = 1.0 - distance / 1500.0 * pow(500.0 / range, 2.0) + hardness;
@@ -241,11 +303,29 @@ void main() {
   if (u_shadowPass) {
     // Reference user Y is in GL coordinates; CSS Y points down.
     float shadowDistance = distanceAt(v_screen + vec2(-u_shadow.z, u_shadow.w));
-    float shadow = exp(-abs(shadowDistance) / u_shadow.x) * 0.6 * u_shadow.y;
+    float shadow;
+    if (u_flags.w > 0.5) {
+      float away = max(shadowDistance, 0.0);
+      float spreadPx = max(u_shadow.x, 1.0);
+      float soft = exp(-away / (spreadPx * 0.55));
+      float contact = exp(-away / max(spreadPx * 0.18, 1.2));
+      shadow = (0.6 * soft + 0.4 * contact) * 0.55 * u_shadow.y;
+    } else {
+      shadow = exp(-abs(shadowDistance) / u_shadow.x) * 0.6 * u_shadow.y;
+    }
     gl_FragColor = vec4(vec3(shadow * clipCoverage), 0.0);
     return;
   }
-  float d = distanceAt(v_screen);
+  bool isIos = u_flags.w > 0.5;
+  float d;
+  vec2 nn = vec2(0.0, 1.0);
+  if (isIos) {
+    vec3 surface = iosSurface(v_screen);
+    d = surface.x;
+    nn = surface.yz;
+  } else {
+    d = distanceAt(v_screen);
+  }
   float aa = 0.001 * u_viewport.y;
   float coverage = 1.0 - smoothstep(-aa, aa, d);
   if (coverage <= 0.0) discard;
@@ -256,64 +336,113 @@ void main() {
   float edgeFactor = 0.0;
   if (band > 0.0 && depth < band) {
     rimT = clamp(1.0 - depth / band, 0.0, 1.0);
-    edgeFactor = 1.0 - sqrt(max(0.0, 1.0 - rimT * rimT));
+    edgeFactor = isIos ? rimT * rimT : 1.0 - sqrt(max(0.0, 1.0 - rimT * rimT));
   }
   vec2 uv = screenUv(v_screen);
   // Optional body lens is an extension. It is exactly zero for the reference defaults.
   vec2 p = v_screen - u_lens.xy - u_lens.zw * 0.5;
-  vec2 body;
+  vec2 body = vec2(0.0);
   if (u_magnification < 1.0) {
     // A demagnifying lens scales the whole body uniformly so straight scene
     // edges stay straight. Only the outermost ring fades to avoid a hard seam.
     float rimFade = smoothstep(0.0, 1.5, max(depth, 0.0));
     body = -p * (1.0 - 1.0 / u_magnification) * rimFade;
-  } else if (u_flags.w > 0.5 && u_magnification > 1.0) {
-    // The iOS magnifying lens stays sharp in the middle and swells toward the
-    // rim, so nearby content bulges outward instead of scaling flat.
-    float rimFade = smoothstep(0.0, 1.5, max(depth, 0.0));
-    float halfMin = 0.5 * min(u_lens.z, u_lens.w);
-    float radial = halfMin > 0.0 ? clamp(length(p) / halfMin, 0.0, 1.0) : 0.0;
-    float bulge = 1.0 - 0.15 * radial * radial;
-    body = p * ((1.0 / u_magnification) * bulge - 1.0) * rimFade;
+  } else if (isIos) {
+    if (u_magnification > 1.0) {
+      // The iOS body stays untouched in the center and bulges toward the rim.
+      float rimFade = smoothstep(0.0, 1.5, max(depth, 0.0));
+      float halfMin = 0.5 * paneH;
+      float radial = halfMin > 0.0 ? clamp(length(p) / halfMin, 0.0, 1.0) : 0.0;
+      float local = 1.0 + (u_magnification - 1.0) * radial * radial * radial;
+      body = p * (1.0 / local - 1.0) * rimFade;
+    }
   } else {
     float bodyWeight = smoothstep(0.0, min(u_lens.z, u_lens.w) * 0.2, max(depth, 0.0));
     body = -p * (1.0 - 1.0 / u_magnification) * bodyWeight;
     body *= max(depth, 0.0) / max(max(depth, 0.0) + length(body), 0.0001);
   }
   vec2 bodyUv = vec2(body.x, -body.y) / u_viewport;
-  vec2 normal = normalAt(v_screen);
-  float normalLen = length(normal);
-  vec2 nn = normalLen > 0.000001 ? normal / normalLen : vec2(0.0, -1.0);
   vec3 color;
-  if (edgeFactor <= 0.0) {
-    if (u_flags.w > 0.5 && u_refraction.w > 0.001) {
-      float spread = u_refraction.w * 0.0015;
-      color = vec3(
-        sampleBlurred(uv + bodyUv * (1.0 + spread)).r,
-        sampleBlurred(uv + bodyUv).g,
-        sampleBlurred(uv + bodyUv * (1.0 - spread)).b
-      );
+  if (isIos) {
+    if (edgeFactor <= 0.0) {
+      vec3 sampled = iosRefract(uv, bodyUv, 1.0, 1.0);
+      color = mix(sampled, u_tint.rgb, u_tint.a * 0.8);
     } else {
-      color = sampleBlurred(uv + bodyUv).rgb;
+      // Thin convex lens profile: quadratic falloff keeps the sample mapping
+      // monotonic (no fold) and capped to the bezel instead of the studio peak.
+      float strength = (u_refraction.z / 1.4) * (u_refraction.y / 0.05);
+      float sizeScale = mix(0.85, 1.15, smoothstep(80.0, 520.0, paneH));
+      float peak = min(band * 0.42 * strength * sizeScale, band * 0.47);
+      vec2 offset = -nn * peak * edgeFactor * vec2(1.0 / u_viewport.x, 1.0 / u_viewport.y);
+      float blurMix = u_blurEdge ? 1.0 : clamp(depth / band, 0.0, 1.0);
+      float gate = smoothstep(0.2, 0.9, rimT);
+      vec3 refracted = iosRefract(uv + bodyUv, offset, blurMix, gate);
+      float tintMask = mix(1.0, 0.3, rimT);
+      color = mix(refracted, u_tint.rgb, u_tint.a * 0.8 * tintMask);
     }
+    // Vibrancy and a small luminance-driven neutral wash approximate the
+    // adaptive regular material; Clear keeps its transparency and dims only
+    // bright content like the HIG 35% dimming layer.
+    float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    if (u_flags.w > 1.5) {
+      color = mix(vec3(luma), color, 1.05);
+      color *= 1.0 - 0.32 * smoothstep(0.45, 0.9, luma);
+    } else {
+      color = mix(vec3(luma), color, 1.1);
+      float bright = smoothstep(0.35, 0.95, luma);
+      color = mix(color, vec3(1.0), 0.05 * bright);
+      color = mix(color, vec3(0.015, 0.02, 0.03), 0.05 * (1.0 - bright));
+    }
+    float reach = max(band * 2.2, 6.0);
+    if (depth < reach) {
+      float inset = max(depth, 0.0);
+      float specStrength = clamp(
+        clamp(u_fresnel.z / 0.2, 0.0, 2.0) *
+        (0.35 + 0.65 * clamp(u_glare.z / 0.9, 0.0, 1.5)),
+        0.0,
+        1.8
+      );
+      vec2 lightDir = vec2(cos(PI + u_glareDirection.y), sin(PI + u_glareDirection.y));
+      float ndl = dot(nn, lightDir);
+      float lit = max(ndl, 0.0);
+      float shade = max(-ndl, 0.0);
+      float lightMix = clamp(pow(lit, 1.6) + 0.18 * max(nn.y, 0.0), 0.0, 1.0);
+      float darkMix = clamp(pow(shade, 1.3) + 0.22 * max(-nn.y, 0.0), 0.0, 1.0);
+      float softWidth = clamp(band * 0.3, 1.5, 7.0);
+      float innerShade = exp(-inset / max(softWidth * 1.5, 2.5)) * (0.05 + 0.26 * darkMix);
+      float trough = smoothstep(0.9, 1.8, inset) * (1.0 - smoothstep(1.8, 3.6, inset));
+      float edgeDark = exp(-inset / 1.0) * (0.05 + 0.22 * darkMix);
+      color *= 1.0 - innerShade - trough * (0.08 + 0.12 * darkMix) - edgeDark;
+      float rim = 0.14 + 0.86 * lightMix;
+      float hair = exp(-abs(inset - 0.8) / 0.55) * rim;
+      float bloom = exp(-inset / softWidth) * (0.1 + 0.5 * lightMix);
+      float inner = exp(-abs(inset - 2.4) / 0.9) * (0.05 + 0.22 * lightMix);
+      float spec = clamp((hair * 0.95 + bloom * 0.55 + inner) * specStrength, 0.0, 1.0);
+      vec3 specColor = mix(vec3(1.0), vec3(0.82, 0.94, 1.0), 0.16);
+      specColor = mix(specColor, u_tint.rgb, u_tint.a * 0.18);
+      color = mix(color, specColor, spec);
+    }
+  } else if (edgeFactor <= 0.0) {
+    color = sampleBlurred(uv + bodyUv).rgb;
     color = mix(color, u_tint.rgb, u_tint.a * 0.8);
   } else {
+    vec2 normal = normalAt(v_screen);
+    float normalLen = length(normal);
+    vec2 nnStudio = normalLen > 0.000001 ? normal / normalLen : vec2(0.0, -1.0);
     float peak = min(0.5 * paneH, 60.0) * (u_refraction.z / 1.4) * (u_refraction.y / 0.05);
-    vec2 offset = -nn * peak * edgeFactor * u_referenceDpr * vec2(1.0 / u_viewport.x, 1.0 / u_viewport.y);
+    vec2 offset = -nnStudio * peak * edgeFactor * u_referenceDpr * vec2(1.0 / u_viewport.x, 1.0 / u_viewport.y);
     float edgeHeight = band > 0.0 ? clamp(depth / band, 0.0, 1.0) : 0.0;
-    float gate = u_flags.w > 0.5 ? 0.8 * smoothstep(0.3, 0.96, rimT) : smoothstep(0.6, 1.0, rimT);
+    float gate = smoothstep(0.6, 1.0, rimT);
     vec3 blurredPixel = dispersed(uv + bodyUv, offset, u_blurEdge ? 1.0 : edgeHeight, gate);
     color = mix(blurredPixel, u_tint.rgb, u_tint.a * 0.8);
-    if (u_flags.w < 0.5) {
-      float luma = dot(color, vec3(0.299, 0.587, 0.114));
-      float lobe = pow(abs(nn.y), 2.0 + u_fresnel.y * 4.0);
-      float inset = max(depth - 1.0, 0.0);
-      float tail = max(u_fresnel.x * 0.27, 1.0);
-      float rimLight = lobe * (0.7 * exp(-inset / (tail * 0.19)) + 0.3 * exp(-inset / tail));
-      color += vec3(1.0) * rimLight * u_fresnel.z * pow(clamp(1.0 - luma, 0.0, 1.0), 0.3);
-      float hair = smoothstep(1.2, 0.0, depth) * (1.0 - abs(nn.y));
-      color = max(color - vec3(1.0) * hair * u_fresnel.z * 0.6, 0.0);
-    }
+    float luma = dot(color, vec3(0.299, 0.587, 0.114));
+    float lobe = pow(abs(nnStudio.y), 2.0 + u_fresnel.y * 4.0);
+    float inset = max(depth - 1.0, 0.0);
+    float tail = max(u_fresnel.x * 0.27, 1.0);
+    float rimLight = lobe * (0.7 * exp(-inset / (tail * 0.19)) + 0.3 * exp(-inset / tail));
+    color += vec3(1.0) * rimLight * u_fresnel.z * pow(clamp(1.0 - luma, 0.0, 1.0), 0.3);
+    float hair = smoothstep(1.2, 0.0, depth) * (1.0 - abs(nnStudio.y));
+    color = max(color - vec3(1.0) * hair * u_fresnel.z * 0.6, 0.0);
     float glareGeometry = edgeHighlight(depth, u_glare.x, u_glare.y);
     vec2 direction = normalLen > 0.000001 ? normalize(normal) : vec2(1.0, 0.0);
     float angle = atan(direction.y, direction.x);
@@ -327,32 +456,14 @@ void main() {
     glareLch.y += 30.0 * glareAngle * glareGeometry;
     color = mix(color, LCH_TO_SRGB(glareLch), glareAngle * glareGeometry * normalLen);
   }
-  if (u_flags.w > 0.5 && depth < 64.0) {
-    float luma = dot(color, vec3(0.299, 0.587, 0.114));
-    float vertical = abs(nn.y);
-    float arc = vertical * vertical;
-    float side = 1.0 - vertical;
-    float inset = max(depth, 0.0);
-    float line = exp(-abs(inset - 0.7) / 0.9);
-    float soft = max(u_fresnel.x * 0.18, 1.6);
-    float glow = exp(-inset / soft) * (arc + side * 0.68);
-    float inner = exp(-inset / (soft * 1.9)) * (arc * 0.24 + side * 0.16);
-    float trough = smoothstep(1.1, 2.0, inset) * (1.0 - smoothstep(2.0, 3.8, inset));
-    color *= 1.0 - trough * (0.14 + 0.14 * arc) * (0.35 + 0.65 * u_fresnel.z);
-    vec3 specColor = mix(vec3(1.0), u_tint.rgb, 0.14);
-    specColor = mix(specColor, vec3(0.8, 0.95, 1.0), side * 0.22);
-    float spec = clamp((line * (0.55 + 0.45 * arc) + glow * 0.55 + inner * 0.45) * u_fresnel.z * pow(clamp(1.0 - luma, 0.0, 1.0), 0.25), 0.0, 1.0);
-    color = mix(color, specColor, spec);
-    color *= 1.0 - 0.08 * exp(-inset / 0.9);
-  }
   // Blend the optical edge in the shader, before the fixed-point framebuffer
   // clamps wide-gamut LCH highlights, matching the reference's final mix.
   color = mix(texture2D(u_source, uv).rgb, color, coverage);
   gl_FragColor = vec4(color * clipCoverage, clipCoverage);
 }
-`
+`)
 
-export const studioBlurFragmentSource = `
+export const studioBlurFragmentSource = compactShader(`
 precision highp float;
 uniform sampler2D u_source;
 uniform sampler2D u_kernelTexture;
@@ -390,4 +501,4 @@ void main() {
   }
   gl_FragColor = value * u_normalization;
 }
-`
+`)

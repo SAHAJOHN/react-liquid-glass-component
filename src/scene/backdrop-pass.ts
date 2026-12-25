@@ -1,6 +1,7 @@
 import type { SceneClip, SceneFrame, SceneRect } from './types'
 import { MAX_SCENE_CLIPS, packSceneClips } from './clip-stack'
 import { studioSdfSource, studioVertexSource } from './studio-shader'
+import { compactShader } from '../shader-source'
 
 interface Program {
   value: WebGLProgram
@@ -56,7 +57,8 @@ export interface BackdropPassInput {
   exactStorage?: boolean
 }
 
-const blurFragment = (capacity: boolean) => `
+const blurFragment = (capacity: boolean) =>
+  compactShader(`
 precision highp float;
 uniform sampler2D u_source;
 uniform sampler2D u_kernel;
@@ -91,9 +93,10 @@ void main() {
   }
   gl_FragColor = color * u_normalization;
 }
-`
+`)
 
-const compositeFragment = (capacity: boolean) => `
+const compositeFragment = (capacity: boolean) =>
+  compactShader(`
 precision highp float;
 uniform sampler2D u_original;
 uniform sampler2D u_blurred;
@@ -136,7 +139,7 @@ void main() {
   vec4 foreground = blurred * amount;
   gl_FragColor = u_foregroundOnly ? foreground : foreground + original * (1.0 - foreground.a);
 }
-`
+`)
 
 class BackdropShaderError extends Error {}
 

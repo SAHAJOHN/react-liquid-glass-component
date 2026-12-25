@@ -22,6 +22,24 @@ export function blurRadius(value: number) {
   return Number.isFinite(value) ? Math.max(0, Math.min(200, Math.round(value))) : 1
 }
 
+/**
+ * Kernel radius for a managed pane. The iOS Regular material adds a
+ * size-scaled baseline frost; Clear and explicit larger radii stay as authored.
+ */
+export function effectiveStudioBlurRadius(
+  value: number,
+  lensProfile: 'studio' | 'ios' | undefined,
+  lensMaterial: 'regular' | 'clear' | undefined,
+  width: number,
+  height: number
+) {
+  const requested = blurRadius(value)
+  if (lensProfile !== 'ios' || lensMaterial === 'clear') return requested
+  const minSide = Math.min(width, height)
+  const baseline = Math.max(3, Math.min(10, Math.round(minSide * 0.07)))
+  return Math.max(requested, baseline)
+}
+
 /** Paired taps are identical in the WebGL and WebGPU blur passes. */
 export function kernel(radius: number) {
   const weights: number[] = []

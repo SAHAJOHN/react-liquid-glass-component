@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createStudioPass } from '../scene/studio-pass'
+import { effectiveStudioBlurRadius } from '../scene/studio-kernel'
 import { studioFragmentSource } from '../scene/studio-shader'
 import { webGpuStudioShader } from '../scene/webgpu-studio-shader'
 import { GLASS_STUDIO_DEFAULTS } from '../studio-props'
@@ -106,7 +107,7 @@ function fixture() {
   const rect: SceneRect = { x: 10, y: 20, width: 154, height: 79 }
   const frame: SceneFrame = { width: 390, height: 844, pixelRatio: 1, scrollX: 0, scrollY: 0 }
   const studio = { ...GLASS_STUDIO_DEFAULTS, shadowFactor: 0 }
-  const run = (lensProfile?: 'studio' | 'ios') => {
+  const run = (lensProfile?: 'studio' | 'ios', lensMaterial?: 'regular' | 'clear') => {
     const item = {
       kind: 'glass',
       rect,
@@ -118,6 +119,7 @@ function fixture() {
       saturation: 1,
       tint: [0, 0, 0, 0],
       ...(lensProfile ? { lensProfile } : {}),
+      ...(lensMaterial ? { lensMaterial } : {}),
       studio,
     } satisfies Extract<SceneItem, { kind: 'glass' }> & { studio: typeof studio }
     expect(pass.render(item, rect, frame, make() as WebGLFramebuffer, 390, 844)).toBe(true)
@@ -130,24 +132,66 @@ function fixture() {
   return { gl, pass, run }
 }
 
+const tight = (value: string) => value.replace(/\s+/g, '')
+
 describe('Studio iOS lens profile', () => {
-  it('draws the iOS rim inside both shader backends and keeps the studio branch opt-out', () => {
+  it('uses the analytic iOS surface, clamped bezel lens, and directional rim in both backends', () => {
     expect(studioFragmentSource).toContain('uniform vec4 u_flags;')
-    expect(studioFragmentSource).toContain('if (u_flags.w > 0.5 && depth < 64.0)')
-    expect(studioFragmentSource).toContain('if (u_flags.w < 0.5)')
-    expect(studioFragmentSource).toContain('sampleBlurred(uv + bodyUv * (1.0 + spread)).r')
-    expect(studioFragmentSource).toContain('0.8 * smoothstep(0.3, 0.96, rimT)')
-    expect(webGpuStudioShader).toContain('if (params.flags.w > 0.5 && depth < 64.0)')
-    expect(webGpuStudioShader).toContain('if (params.flags.w < 0.5)')
-    expect(webGpuStudioShader).toContain('sampleBlurred(uv + bodyUv * (1.0 + spread)).r')
-    expect(webGpuStudioShader).toContain('0.8 * smoothstep(0.3, 0.96, rimT)')
+    const glsl = tight(studioFragmentSource)
+    const wgsl = tight(webGpuStudioShader)
+    expect(glsl).toContain(tight('vec3 iosSurface(vec2 point)'))
+    expect(glsl).toContain(
+      tight('vec3 iosRefract(vec2 center, vec2 offset, float blurMix, float gate)')
+    )
+    expect(glsl).toContain(tight('edgeFactor = isIos ? rimT * rimT :'))
+    expect(glsl).toContain(
+      tight('vec2 lightDir = vec2(cos(PI + u_glareDirection.y), sin(PI + u_glareDirection.y));')
+    )
+    expect(glsl).toContain(
+      tight('vec2 offset = -nn * peak * edgeFactor * vec2(1.0 / u_viewport.x, 1.0 / u_viewport.y);')
+    )
+    expect(glsl).toContain(tight('if (blurMix > 0.999) return soft;'))
+    expect(glsl).toContain(
+      tight('if (u_refraction.w > 0.001 && dot(offset, offset) > 0.0000000001)')
+    )
+    expect(glsl).toContain(tight('if (u_flags.w > 0.5) { float away'))
+    expect(glsl).toContain(tight('if (u_flags.w > 1.5)'))
+    expect(wgsl).toContain(tight('fn iosSurface(point: vec2f) -> vec3f'))
+    expect(wgsl).toContain(
+      tight('fn iosRefract(centerPoint: vec2f, offset: vec2f, blurMix: f32, gate: f32) -> vec3f')
+    )
+    expect(wgsl).toContain(tight('rimT * rimT,'))
+    expect(wgsl).toContain(
+      tight(
+        'let lightDir = vec2f(cos(PI + params.glareDirection.y), sin(PI + params.glareDirection.y));'
+      )
+    )
+    expect(wgsl).toContain(tight('let offset = -nn * peak * edgeFactor *'))
+    expect(wgsl).toContain(tight('vec2f(1.0 / params.viewport.x, -1.0 / params.viewport.y);'))
+    expect(wgsl).toContain(tight('if (blurMix > 0.999) { return soft; }'))
+    expect(wgsl).toContain(
+      tight('if (params.refraction.w > 0.001 && dot(offset, offset) > 0.0000000001)')
+    )
+    expect(wgsl).toContain(tight('if (params.flags.w > 1.5)'))
   })
 
-  it('sets the profile flag only for the ios pane', () => {
+  it('keeps the iOS profile opt-in and the studio branch its default', () => {
     const { pass, run } = fixture()
     expect(run('ios')).toEqual([1, 0, 0, 1])
+    expect(run('ios', 'clear')).toEqual([1, 0, 0, 2])
+    expect(run('ios', 'regular')).toEqual([1, 0, 0, 1])
     expect(run('studio')).toEqual([1, 0, 0, 0])
     expect(run()).toEqual([1, 0, 0, 0])
     pass.dispose()
+  })
+
+  it('adds a size-scaled Regular baseline blur only to the iOS profile', () => {
+    const studio = { ...GLASS_STUDIO_DEFAULTS, blurRadius: 1 }
+    expect(effectiveStudioBlurRadius(1, undefined, undefined, 320, 120)).toBe(1)
+    expect(effectiveStudioBlurRadius(1, 'studio', 'regular', 320, 120)).toBe(1)
+    expect(effectiveStudioBlurRadius(1, 'ios', 'clear', 320, 120)).toBe(1)
+    expect(effectiveStudioBlurRadius(1, 'ios', 'regular', 44, 28)).toBe(3)
+    expect(effectiveStudioBlurRadius(studio.blurRadius, 'ios', 'regular', 200, 200)).toBe(10)
+    expect(effectiveStudioBlurRadius(20, 'ios', 'regular', 200, 200)).toBe(20)
   })
 })

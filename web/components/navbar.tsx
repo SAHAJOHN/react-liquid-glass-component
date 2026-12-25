@@ -168,6 +168,8 @@ interface NavbarProps {
   settings?: GlassStudioProps
   convexity?: number
   glareAngleMode?: 'manual' | 'interactive'
+  lensProfile?: 'studio' | 'ios'
+  lensMaterial?: 'regular' | 'clear'
   onMenuOpenChange?: (open: boolean) => void
 }
 
@@ -380,10 +382,14 @@ function BottomTabBar({
   current,
   settings,
   glareAngleMode,
+  lensProfile,
+  lensMaterial,
 }: {
   current: NavbarPage
   settings: GlassStudioProps
   glareAngleMode: 'manual' | 'interactive'
+  lensProfile: 'studio' | 'ios'
+  lensMaterial: 'regular' | 'clear'
 }) {
   const tabCount = bottomTabs.length
   const initialIndex = Math.max(
@@ -511,6 +517,8 @@ function BottomTabBar({
       <div className="bottom-tab__scale" style={{ transform: `scale(${flex})` }}>
       <LiquidGlass
         {...settings}
+        lensProfile={lensProfile}
+        lensMaterial={lensMaterial}
         shapeRadius={100}
         shapeRoundness={2}
         glareAngleMode={glareAngleMode}
@@ -599,6 +607,8 @@ function BottomTabBar({
         >
           <LiquidGlass
             {...settings}
+            lensProfile={lensProfile}
+            lensMaterial="clear"
             tint={{ r: 255, g: 255, b: 255, a: 0.35 - 0.3 * lift }}
             refThickness={16 * lift}
             refDispersion={14 * lift}
@@ -621,6 +631,8 @@ function BottomTabBar({
       </div>
       <LiquidGlass
         {...settings}
+        lensProfile={lensProfile}
+        lensMaterial={lensMaterial}
         shapeRadius={100}
         shapeRoundness={2}
         glareAngleMode={glareAngleMode}
@@ -645,6 +657,8 @@ export default function Navbar({
   settings = GLASS_STUDIO_DEFAULTS,
   convexity = 0,
   glareAngleMode = 'manual',
+  lensProfile = 'ios',
+  lensMaterial = 'regular',
   onMenuOpenChange,
 }: NavbarProps) {
   const rootRef = useRef<HTMLDivElement>(null)
@@ -716,6 +730,8 @@ export default function Navbar({
     <>
     <NavbarStyled
       {...settings}
+      lensProfile={lensProfile}
+      lensMaterial={lensMaterial}
       convexity={convexity}
       glareAngleMode={glareAngleMode}
       ref={rootRef}
@@ -745,7 +761,13 @@ export default function Navbar({
         </div>
       )}
     </NavbarStyled>
-    <BottomTabBar current={current} settings={settings} glareAngleMode={glareAngleMode} />
+    <BottomTabBar
+      current={current}
+      settings={settings}
+      glareAngleMode={glareAngleMode}
+      lensProfile={lensProfile}
+      lensMaterial={lensMaterial}
+    />
     </>
   )
 }

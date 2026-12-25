@@ -20,8 +20,9 @@ import { samplingRelationToRegions, validSamplingRegion } from './sampling-bound
 import { studioSdfSource } from './studio-shader'
 import { MAX_SCENE_CLIPS, packSceneClips, sceneClips } from './clip-stack'
 import { copyLayerSnapshot, planLayerAtlas, type LayerAtlasSlot } from './layered-snapshot'
+import { compactShader } from '../shader-source'
 
-const vertexSource = `
+const vertexSource = compactShader(`
 attribute vec2 a_position;
 uniform vec2 u_viewport;
 uniform vec4 u_rect;
@@ -31,9 +32,9 @@ void main() {
   vec2 position = (u_rect.xy + a_position * u_rect.zw) / u_viewport;
   gl_Position = vec4(position.x * 2.0 - 1.0, 1.0 - position.y * 2.0, 0.0, 1.0);
 }
-`
+`)
 
-const fragmentSource = `
+const fragmentSource = compactShader(`
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
@@ -194,7 +195,7 @@ void main() {
   color = mix(color, u_color.rgb, u_color.a);
   gl_FragColor = vec4(color * coverage, coverage);
 }
-`
+`)
 
 interface MediaTexture {
   texture: WebGLTexture
@@ -2044,8 +2045,7 @@ export function createSceneRenderer(
             }
           }
           let layerSlots:
-            | Map<SceneGlass, { slot: LayerAtlasSlot; rect: SceneRect; copied: boolean }>
-            | undefined
+            Map<SceneGlass, { slot: LayerAtlasSlot; rect: SceneRect; copied: boolean }> | undefined
           if (batchLayers && plan) {
             layerSlots = new Map()
             for (let index = 0; index < layeredItems.length; index += 1) {

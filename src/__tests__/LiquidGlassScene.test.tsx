@@ -348,14 +348,17 @@ describe('LiquidGlassScene', () => {
   it('registers the iOS lens profile without forwarding it as a DOM attribute', () => {
     const { container } = render(
       <LiquidGlassScene>
-        <LiquidGlass lensProfile="ios">Lens</LiquidGlass>
+        <LiquidGlass lensProfile="ios" lensMaterial="clear">
+          Lens
+        </LiquidGlass>
       </LiquidGlassScene>
     )
     tick()
     const pane = container.querySelector('.liquid-glass')
     expect(pane).not.toHaveAttribute('lensProfile')
+    expect(pane).not.toHaveAttribute('lensMaterial')
     expect([...registrations.values()][0]).toEqual(
-      expect.objectContaining({ lensProfile: 'ios' })
+      expect.objectContaining({ lensProfile: 'ios', lensMaterial: 'clear' })
     )
   })
 

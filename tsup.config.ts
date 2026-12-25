@@ -1,5 +1,27 @@
 import { readFile, mkdir, writeFile } from 'node:fs/promises'
 import { defineConfig } from 'tsup'
+import { compactShader } from './src/shader-source'
+
+const shaderFile =
+  /src[\\/](?:scene[\\/])?(?:studio-shader|webgpu-studio-shader|renderer|backdrop-pass|sprite-blur-pass|webgpu-paint|webgl-refraction)\.ts$/
+
+const shaderCompactPlugin = {
+  name: 'compact-shaders',
+  setup(build: {
+    onLoad: (
+      options: { filter: RegExp },
+      callback: (args: { path: string }) => Promise<{ contents: string; loader: 'ts' }>
+    ) => void
+  }) {
+    build.onLoad({ filter: shaderFile }, async (args) => {
+      const source = await readFile(args.path, 'utf8')
+      const contents = source.replace(/compactShader\((`[\s\S]*?`)\)/g, (_, literal) => {
+        return `\`${compactShader(literal.slice(1, -1))}\``
+      })
+      return { contents, loader: 'ts' }
+    })
+  },
+}
 
 export default defineConfig({
   entry: ['src/index.ts', 'src/scroll-edge.ts'],
@@ -12,6 +34,7 @@ export default defineConfig({
   external: ['react', 'react-dom', 'html2canvas'],
   treeshake: true,
   loader: { '.css': 'text' },
+  esbuildPlugins: [shaderCompactPlugin],
   async onSuccess() {
     const files = ['src/styles/glass.css', 'src/styles/scene.css', 'src/styles/scroll-edge.css']
     const styles = await Promise.all(files.map((file) => readFile(file, 'utf8')))
