@@ -266,7 +266,7 @@ vec3 dispersed(vec2 center, vec2 offset, float mixRate, float gate) {
 // needed, and skips channel splitting when dispersion or displacement is zero.
 vec3 iosRefract(vec2 center, vec2 offset, float blurMix, float gate) {
   if (u_refraction.w > 0.001 && dot(offset, offset) > 0.0000000001) {
-    float spread = u_refraction.w * 0.0012 * gate;
+    float spread = u_refraction.w * 0.0085 * gate;
     vec3 soft = vec3(
       sampleBlurred(center + offset * (1.0 + spread)).r,
       sampleBlurred(center + offset).g,
@@ -349,11 +349,11 @@ void main() {
     body = -p * (1.0 - 1.0 / u_magnification) * rimFade;
   } else if (isIos) {
     if (u_magnification > 1.0) {
-      // The iOS body stays untouched in the center and bulges toward the rim.
+      // iOS loupe: magnify the body and swell toward the rim.
       float rimFade = smoothstep(0.0, 1.5, max(depth, 0.0));
       float halfMin = 0.5 * paneH;
       float radial = halfMin > 0.0 ? clamp(length(p) / halfMin, 0.0, 1.0) : 0.0;
-      float local = 1.0 + (u_magnification - 1.0) * radial * radial * radial;
+      float local = u_magnification * (1.0 + 0.16 * radial * radial);
       body = p * (1.0 / local - 1.0) * rimFade;
     }
   } else {

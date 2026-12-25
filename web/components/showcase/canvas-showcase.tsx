@@ -243,22 +243,17 @@ const CanvasShowcaseStyled = styled(LiquidGlassScene)`
 
   .canvas-showcase__segmented-pane {
     width: 180px;
-    height: 44px;
-    padding: 0;
+    padding: 3px;
   }
 
   .canvas-showcase__segmented-pane > .liquid-glass__content {
     display: block;
-    height: 100%;
   }
 
   .canvas-showcase__segmented {
-    position: absolute;
-    top: 3px;
-    left: 3px;
+    position: relative;
     display: inline-flex;
-    width: calc(100% - 6px);
-    height: 38px;
+    width: 100%;
   }
 
   .canvas-showcase__segmented-pill {
@@ -963,7 +958,62 @@ export default function CanvasShowcase() {
                   shapeRadius={100} shapeRoundness={2}
                   glareAngleMode={glareAngleMode}
                   className="canvas-showcase__segmented-pane"
-                />
+                >
+                  <div
+                    ref={segmentedRef}
+                    className="canvas-showcase__segmented"
+                    role="radiogroup"
+                    aria-labelledby="edge-label"
+                    onKeyDown={onSegmentedKeyDown}
+                  >
+                    {edgeOptions.map((option, index) => {
+                      const segItemW = segWidthPx / 3
+                      const lensCenterPx =
+                        segItemW / 2 + ((pillX - index * 100) / 100) * segItemW
+                      const lensHalfPx = segItemW / 2 + 8 * segLift
+                      const tintWindowLeftPx = lensCenterPx - lensHalfPx
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={edge === option.id}
+                          tabIndex={edge === option.id ? 0 : -1}
+                          className="canvas-showcase__segmented-option"
+                          onClick={() => setEdge(option.id)}
+                        >
+                          <span
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              height: '100%',
+                              textAlign: 'center',
+                            }}
+                          >
+                            {option.label}
+                          </span>
+                          <span
+                            className="canvas-showcase__segmented-tint"
+                            style={{
+                              left: tintWindowLeftPx,
+                              top: -8 * segLift,
+                              width: segItemW + 16 * segLift,
+                              height: 38 + 16 * segLift,
+                            }}
+                          >
+                            <span
+                              className="canvas-showcase__segmented-tint-inner"
+                              style={{ left: -tintWindowLeftPx, width: segItemW }}
+                            >
+                              {option.label}
+                            </span>
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </LiquidGlass>
                 <div
                   className="canvas-showcase__segmented-pill"
                   aria-hidden="true"
@@ -974,9 +1024,9 @@ export default function CanvasShowcase() {
                     lensProfile="ios"
                     lensMaterial="clear"
                     tint={{ r: 255, g: 255, b: 255, a: 0.35 - 0.3 * segLift }}
-                    refThickness={16 * segLift}
-                    refDispersion={14 * segLift}
-                    magnification={1 - 0.15 * segLift}
+                    refThickness={20 * segLift}
+                    refDispersion={18 * segLift}
+                    magnification={1 + 0.22 * segLift}
                     shapeRadius={100}
                     shapeRoundness={2}
                     glareAngleMode={glareAngleMode}
@@ -990,60 +1040,6 @@ export default function CanvasShowcase() {
                   >
                     <span aria-hidden="true" />
                   </LiquidGlass>
-                </div>
-                <div
-                  ref={segmentedRef}
-                  className="canvas-showcase__segmented"
-                  role="radiogroup"
-                  aria-labelledby="edge-label"
-                  onKeyDown={onSegmentedKeyDown}
-                >
-                  {edgeOptions.map((option, index) => {
-                    const segItemW = segWidthPx / 3
-                    const lensCenterPx =
-                      segItemW / 2 + ((pillX - index * 100) / 100) * segItemW
-                    const lensHalfPx = segItemW / 2 + 8 * segLift
-                    const tintWindowLeftPx = lensCenterPx - lensHalfPx
-                    return (
-                      <button
-                        key={option.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={edge === option.id}
-                        tabIndex={edge === option.id ? 0 : -1}
-                        className="canvas-showcase__segmented-option"
-                        onClick={() => setEdge(option.id)}
-                      >
-                        <span
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            height: '100%',
-                            textAlign: 'center',
-                          }}
-                        >
-                          {option.label}
-                        </span>
-                        <span
-                          className="canvas-showcase__segmented-tint"
-                          style={{
-                            left: tintWindowLeftPx,
-                            top: -8 * segLift,
-                            width: segItemW + 16 * segLift,
-                            height: 38 + 16 * segLift,
-                          }}
-                        >
-                          <span
-                            className="canvas-showcase__segmented-tint-inner"
-                            style={{ left: -tintWindowLeftPx, width: segItemW }}
-                          >
-                            {option.label}
-                          </span>
-                        </span>
-                      </button>
-                    )
-                  })}
                 </div>
               </div>
             </div>

@@ -210,7 +210,7 @@ fn iosSurface(point: vec2f) -> vec3f {
 
 fn iosRefract(centerPoint: vec2f, offset: vec2f, blurMix: f32, gate: f32) -> vec3f {
   if (params.refraction.w > 0.001 && dot(offset, offset) > 0.0000000001) {
-    let spread = params.refraction.w * 0.0012 * gate;
+    let spread = params.refraction.w * 0.0085 * gate;
     let soft = vec3f(
       sampleBlurred(centerPoint + offset * (1.0 + spread)).r,
       sampleBlurred(centerPoint + offset).g,
@@ -277,10 +277,10 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
     body = -p * (1.0 - 1.0 / params.info.z) * rimFade;
   } else if (isIos) {
     if (params.info.z > 1.0) {
-      // The iOS body stays untouched in the center and bulges toward the rim.
+      // iOS loupe: magnify the body and swell toward the rim.
       let rimFade = smoothstep(0.0, 1.5, max(depth, 0.0));
       let radial = select(0.0, clamp(length(p) / (0.5 * paneH), 0.0, 1.0), paneH > 0.0);
-      let local = 1.0 + (params.info.z - 1.0) * radial * radial * radial;
+      let local = params.info.z * (1.0 + 0.16 * radial * radial);
       body = p * (1.0 / local - 1.0) * rimFade;
     }
   } else {
