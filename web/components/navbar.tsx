@@ -192,19 +192,24 @@ const BottomNavStyled = styled.div`
 
   .bottom-tab__bar {
     width: min(274px, calc(100vw - 112px));
+    height: 62px;
+    padding: 0;
     transition: width 0.45s cubic-bezier(0.34, 1.3, 0.5, 1);
     touch-action: none;
   }
 
   .bottom-tab__bar > .liquid-glass__content {
     display: block;
+    height: 100%;
   }
 
   .bottom-tab__row {
-    position: relative;
+    position: absolute;
+    inset: 0;
     display: flex;
     height: 62px;
     padding: 4px;
+    touch-action: none;
   }
 
   .bottom-tab__pill {
@@ -268,6 +273,14 @@ const BottomNavStyled = styled.div`
     align-items: center;
     gap: 2px;
     width: 100%;
+  }
+
+  .bottom-tab__tint {
+    position: absolute;
+    border-radius: 9999px;
+    overflow: hidden;
+    color: #5ac8fa;
+    pointer-events: none;
   }
 
   .bottom-tab__search {
@@ -394,6 +407,7 @@ function BottomTabBar({
   const [settling, setSettling] = useState(false)
   const [scrubTargetX, setScrubTargetX] = useState<number | null>(null)
   const [minimized, setMinimized] = useState(false)
+  const [barWidthPx, setBarWidthPx] = useState(274)
   const barRowRef = useRef<HTMLDivElement>(null)
   const downXRef = useRef(0)
   const downWasMinimizedRef = useRef(false)
@@ -406,6 +420,7 @@ function BottomTabBar({
     initialIndex * 100
   )
   const lift = useSpring(pressed ? 1 : 0, 0.25, 1, 0)
+  const flex = useSpring(pressed ? 1.0488 : 1, pressed ? 0.314 : 0.36, pressed ? 0.625 : 0.6, 1)
 
   useEffect(() => {
     const onScroll = () => {
@@ -418,6 +433,14 @@ function BottomTabBar({
     }
     window.addEventListener('scroll', onScroll, { passive: true })
     return () => window.removeEventListener('scroll', onScroll)
+  }, [])
+
+  useEffect(() => {
+    const el = barRowRef.current
+    if (!el) return
+    const observer = new ResizeObserver(() => setBarWidthPx(el.clientWidth))
+    observer.observe(el)
+    return () => observer.disconnect()
   }, [])
 
   const scrubTargetFor = (clientX: number, rect: DOMRect) => {
@@ -494,13 +517,11 @@ function BottomTabBar({
 
   return (
     <BottomNavStyled>
-      <div className="bottom-tab__scale">
+      <div className="bottom-tab__scale" style={{ transform: `scale(${flex})` }}>
       <LiquidGlass
         {...settings}
         lensProfile={lensProfile}
         lensMaterial={lensMaterial}
-        refFresnelFactor={30}
-        glareFactor={120}
         shapeRadius={100}
         shapeRoundness={2}
         glareAngleMode={glareAngleMode}
@@ -508,41 +529,7 @@ function BottomTabBar({
         style={{
           width: minimized ? 62 : undefined,
         }}
-      >
-        <div
-          ref={barRowRef}
-          className="bottom-tab__row"
-          role="tablist"
-          aria-label="Main navigation"
-          onPointerDown={onBarPointerDown}
-          onPointerMove={onBarPointerMove}
-          onPointerUp={endBarScrub}
-          onPointerCancel={endBarScrub}
-        >
-          {bottomTabs.map((page, index) => {
-            if (minimized && index !== selectedIndex) return null
-            const activeIndex = pressed
-              ? Math.min(tabCount - 1, Math.max(0, Math.round(pillX / 100)))
-              : selectedIndex
-            return (
-              <button
-                type="button"
-                key={page.id}
-                role="tab"
-                aria-selected={index === selectedIndex}
-                className="bottom-tab__item"
-                style={{ color: index === activeIndex ? '#5ac8fa' : undefined }}
-                onClick={() => setSelectedIndex(index)}
-              >
-                <span className="bottom-tab__stack">
-                  <span className="bottom-tab__icon"><page.Icon size={26} strokeWidth={2} /></span>
-                  {!minimized && <span className="bottom-tab__label">{page.label}</span>}
-                </span>
-              </button>
-            )
-          })}
-        </div>
-      </LiquidGlass>
+      />
       {!minimized && (
         <div
           className="bottom-tab__pill"
@@ -556,11 +543,9 @@ function BottomTabBar({
             lensProfile={lensProfile}
             lensMaterial="clear"
             tint={{ r: 255, g: 255, b: 255, a: 0.35 - 0.3 * lift }}
-            refThickness={10 * lift}
-            refDispersion={10 * lift}
-            magnification={1 - 0.25 * lift}
-            refFresnelFactor={14}
-            glareFactor={60}
+            refThickness={16 * lift}
+            refDispersion={14 * lift}
+            magnification={1 - 0.15 * lift}
             shapeRadius={100}
             shapeRoundness={2}
             glareAngleMode={glareAngleMode}
@@ -576,6 +561,67 @@ function BottomTabBar({
           </LiquidGlass>
         </div>
       )}
+      <div
+        ref={barRowRef}
+        className="bottom-tab__row"
+        role="tablist"
+        aria-label="Main navigation"
+        onPointerDown={onBarPointerDown}
+        onPointerMove={onBarPointerMove}
+        onPointerUp={endBarScrub}
+        onPointerCancel={endBarScrub}
+      >
+        {bottomTabs.map((page, index) => {
+          if (minimized && index !== selectedIndex) return null
+          const itemWidthPx = (barWidthPx - 8) / tabCount
+          const lensOffsetPx = ((pillX - index * 100) / 100) * itemWidthPx
+          const tintWindowLeftPx = lensOffsetPx - 8 * lift
+          return (
+            <button
+              type="button"
+              key={page.id}
+              role="tab"
+              aria-selected={index === selectedIndex}
+              className="bottom-tab__item"
+              onClick={() => setSelectedIndex(index)}
+            >
+              <span className="bottom-tab__stack">
+                <span className="bottom-tab__icon">
+                  <page.Icon size={26} strokeWidth={2} />
+                </span>
+                {!minimized && <span className="bottom-tab__label">{page.label}</span>}
+              </span>
+              {!minimized && (
+                <span
+                  className="bottom-tab__tint"
+                  style={{
+                    left: tintWindowLeftPx,
+                    top: -8 * lift,
+                    width: itemWidthPx + 16 * lift,
+                    height: 54 + 16 * lift,
+                  }}
+                >
+                  <span
+                    className="bottom-tab__stack"
+                    style={{
+                      position: 'absolute',
+                      left: -tintWindowLeftPx,
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      width: itemWidthPx,
+                    }}
+                  >
+                    <span className="bottom-tab__icon">
+                      <page.Icon size={26} strokeWidth={2} />
+                    </span>
+                    <span className="bottom-tab__label">{page.label}</span>
+                  </span>
+                </span>
+              )}
+            </button>
+          )
+        })}
+      </div>
       </div>
       <LiquidGlass
         {...settings}

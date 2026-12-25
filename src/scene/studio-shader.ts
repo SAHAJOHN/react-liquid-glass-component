@@ -343,26 +343,17 @@ void main() {
   vec2 p = v_screen - u_lens.xy - u_lens.zw * 0.5;
   vec2 body = vec2(0.0);
   if (u_magnification < 1.0) {
+    // A demagnifying lens scales the whole body uniformly so straight scene
+    // edges stay straight. Only the outermost ring fades to avoid a hard seam.
     float rimFade = smoothstep(0.0, 1.5, max(depth, 0.0));
-    if (isIos) {
-      // Keep the center at native scale and bend toward the rim so icons and
-      // labels under the glass stay crisp while edge text refracts.
-      float halfMin = 0.5 * paneH;
-      float radial = halfMin > 0.0 ? clamp(length(p) / halfMin, 0.0, 1.0) : 0.0;
-      float local = 1.0 + (u_magnification - 1.0) * radial * radial;
-      body = p * (1.0 / local - 1.0) * rimFade;
-    } else {
-      // A demagnifying lens scales the whole body uniformly so straight scene
-      // edges stay straight. Only the outermost ring fades to avoid a hard seam.
-      body = -p * (1.0 - 1.0 / u_magnification) * rimFade;
-    }
+    body = -p * (1.0 - 1.0 / u_magnification) * rimFade;
   } else if (isIos) {
     if (u_magnification > 1.0) {
       // The iOS body stays untouched in the center and bulges toward the rim.
       float rimFade = smoothstep(0.0, 1.5, max(depth, 0.0));
       float halfMin = 0.5 * paneH;
       float radial = halfMin > 0.0 ? clamp(length(p) / halfMin, 0.0, 1.0) : 0.0;
-      float local = 1.0 + (u_magnification - 1.0) * radial * radial;
+      float local = 1.0 + (u_magnification - 1.0) * radial * radial * radial;
       body = p * (1.0 / local - 1.0) * rimFade;
     }
   } else {

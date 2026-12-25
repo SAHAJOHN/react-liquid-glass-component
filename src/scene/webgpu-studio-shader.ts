@@ -271,20 +271,16 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
   let p = point - params.rect.xy - params.rect.zw * 0.5;
   var body = vec2f(0.0);
   if (params.info.z < 1.0) {
+    // A demagnifying lens scales the whole body uniformly so straight scene
+    // edges stay straight. Only the outermost ring fades to avoid a hard seam.
     let rimFade = smoothstep(0.0, 1.5, max(depth, 0.0));
-    if (isIos) {
-      let radial = select(0.0, clamp(length(p) / (0.5 * paneH), 0.0, 1.0), paneH > 0.0);
-      let local = 1.0 + (params.info.z - 1.0) * radial * radial;
-      body = p * (1.0 / local - 1.0) * rimFade;
-    } else {
-      body = -p * (1.0 - 1.0 / params.info.z) * rimFade;
-    }
+    body = -p * (1.0 - 1.0 / params.info.z) * rimFade;
   } else if (isIos) {
     if (params.info.z > 1.0) {
       // The iOS body stays untouched in the center and bulges toward the rim.
       let rimFade = smoothstep(0.0, 1.5, max(depth, 0.0));
       let radial = select(0.0, clamp(length(p) / (0.5 * paneH), 0.0, 1.0), paneH > 0.0);
-      let local = 1.0 + (params.info.z - 1.0) * radial * radial;
+      let local = 1.0 + (params.info.z - 1.0) * radial * radial * radial;
       body = p * (1.0 / local - 1.0) * rimFade;
     }
   } else {

@@ -243,17 +243,22 @@ const CanvasShowcaseStyled = styled(LiquidGlassScene)`
 
   .canvas-showcase__segmented-pane {
     width: 180px;
-    padding: 3px;
+    height: 44px;
+    padding: 0;
   }
 
   .canvas-showcase__segmented-pane > .liquid-glass__content {
     display: block;
+    height: 100%;
   }
 
   .canvas-showcase__segmented {
-    position: relative;
+    position: absolute;
+    top: 3px;
+    left: 3px;
     display: inline-flex;
-    width: 100%;
+    width: calc(100% - 6px);
+    height: 38px;
   }
 
   .canvas-showcase__segmented-pill {
@@ -275,6 +280,21 @@ const CanvasShowcaseStyled = styled(LiquidGlassScene)`
     height: 100%;
   }
 
+  .canvas-showcase__segmented-tint {
+    position: absolute;
+    border-radius: 9999px;
+    overflow: hidden;
+    color: #5ac8fa;
+    pointer-events: none;
+  }
+
+  .canvas-showcase__segmented-tint-inner {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    text-align: center;
+  }
+
   .canvas-showcase__segmented-option {
     position: relative;
     z-index: 1;
@@ -290,7 +310,6 @@ const CanvasShowcaseStyled = styled(LiquidGlassScene)`
     font-size: ${fontSize.sm};
     font-weight: ${fontWeight.semibold};
     cursor: pointer;
-    transition: color 0.14s linear;
     -webkit-tap-highlight-color: transparent;
     &:focus-visible {
       outline: 2px solid ${colors.ice};
@@ -798,6 +817,7 @@ export default function CanvasShowcase() {
   const [settling, setSettling] = useState(false)
   const downXRef = useRef(0)
   const segmentedRef = useRef<HTMLDivElement>(null)
+  const [segWidthPx, setSegWidthPx] = useState(180)
   const pillX = useSpring(
     scrubTargetX ?? edgeIndex * 100,
     scrubbing ? 0.15 : settling ? 0.5 : 0.4,
@@ -805,10 +825,16 @@ export default function CanvasShowcase() {
     100
   )
   const pillScale = useSpring(segPressed ? 1.42 : 1, 0.25, 1, 1)
+  const segFlex = useSpring(segPressed ? 1.0488 : 1, segPressed ? 0.314 : 0.36, segPressed ? 0.625 : 0.6, 1)
   const segLift = Math.min(1, Math.max(0, (pillScale - 1) / 0.42))
-  const activeEdgeIndex = segPressed
-    ? Math.min(2, Math.max(0, Math.round(pillX / 100)))
-    : edgeIndex
+
+  useEffect(() => {
+    const el = segmentedRef.current
+    if (!el) return
+    const observer = new ResizeObserver(() => setSegWidthPx(el.clientWidth))
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
   const iconScale = useSpring(iconPressed ? 1.386 : 1, iconPressed ? 0.25 : 0.45, iconPressed ? 0.7 : 0.4, 1)
 
   const onSegmentedKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -929,50 +955,15 @@ export default function CanvasShowcase() {
               <span className="canvas-showcase__control-label" id="edge-label">
                 Edge
               </span>
-              <div style={{ position: 'relative' }}>
+              <div style={{ position: 'relative', transform: `scale(${segFlex})` }}>
                 <LiquidGlass
                   {...GLASS_STUDIO_DEFAULTS}
                   lensProfile="ios"
                   refThickness={6}
-                  refFresnelFactor={30}
-                  glareFactor={120}
                   shapeRadius={100} shapeRoundness={2}
                   glareAngleMode={glareAngleMode}
                   className="canvas-showcase__segmented-pane"
-                >
-                  <div
-                    ref={segmentedRef}
-                    className="canvas-showcase__segmented"
-                    role="radiogroup"
-                    aria-labelledby="edge-label"
-                    onKeyDown={onSegmentedKeyDown}
-                  >
-                    {edgeOptions.map((option, index) => (
-                      <button
-                        key={option.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={edge === option.id}
-                        tabIndex={edge === option.id ? 0 : -1}
-                        className="canvas-showcase__segmented-option"
-                        style={{ color: index === activeEdgeIndex ? '#5ac8fa' : undefined }}
-                        onClick={() => setEdge(option.id)}
-                      >
-                        <span
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            height: '100%',
-                            textAlign: 'center',
-                          }}
-                        >
-                          {option.label}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </LiquidGlass>
+                />
                 <div
                   className="canvas-showcase__segmented-pill"
                   aria-hidden="true"
@@ -983,11 +974,9 @@ export default function CanvasShowcase() {
                     lensProfile="ios"
                     lensMaterial="clear"
                     tint={{ r: 255, g: 255, b: 255, a: 0.35 - 0.3 * segLift }}
-                    refThickness={10 * segLift}
-                    refDispersion={10 * segLift}
-                    magnification={1 - 0.25 * segLift}
-                    refFresnelFactor={14}
-                    glareFactor={60}
+                    refThickness={16 * segLift}
+                    refDispersion={14 * segLift}
+                    magnification={1 - 0.15 * segLift}
                     shapeRadius={100}
                     shapeRoundness={2}
                     glareAngleMode={glareAngleMode}
@@ -1001,6 +990,60 @@ export default function CanvasShowcase() {
                   >
                     <span aria-hidden="true" />
                   </LiquidGlass>
+                </div>
+                <div
+                  ref={segmentedRef}
+                  className="canvas-showcase__segmented"
+                  role="radiogroup"
+                  aria-labelledby="edge-label"
+                  onKeyDown={onSegmentedKeyDown}
+                >
+                  {edgeOptions.map((option, index) => {
+                    const segItemW = segWidthPx / 3
+                    const lensCenterPx =
+                      segItemW / 2 + ((pillX - index * 100) / 100) * segItemW
+                    const lensHalfPx = segItemW / 2 + 8 * segLift
+                    const tintWindowLeftPx = lensCenterPx - lensHalfPx
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={edge === option.id}
+                        tabIndex={edge === option.id ? 0 : -1}
+                        className="canvas-showcase__segmented-option"
+                        onClick={() => setEdge(option.id)}
+                      >
+                        <span
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            height: '100%',
+                            textAlign: 'center',
+                          }}
+                        >
+                          {option.label}
+                        </span>
+                        <span
+                          className="canvas-showcase__segmented-tint"
+                          style={{
+                            left: tintWindowLeftPx,
+                            top: -8 * segLift,
+                            width: segItemW + 16 * segLift,
+                            height: 38 + 16 * segLift,
+                          }}
+                        >
+                          <span
+                            className="canvas-showcase__segmented-tint-inner"
+                            style={{ left: -tintWindowLeftPx, width: segItemW }}
+                          >
+                            {option.label}
+                          </span>
+                        </span>
+                      </button>
+                    )
+                  })}
                 </div>
               </div>
             </div>
