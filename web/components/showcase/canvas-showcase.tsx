@@ -1024,9 +1024,9 @@ export default function CanvasShowcase() {
                     lensProfile="ios"
                     lensMaterial="clear"
                     tint={{ r: 255, g: 255, b: 255, a: 0.35 - 0.3 * segLift }}
-                    refThickness={20 * segLift}
-                    refDispersion={18 * segLift}
-                    magnification={1 + 0.22 * segLift}
+                    refThickness={16 * segLift}
+                    refDispersion={14 * segLift}
+                    magnification={1 + 0.32 * segLift}
                     shapeRadius={100}
                     shapeRoundness={2}
                     glareAngleMode={glareAngleMode}
