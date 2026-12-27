@@ -2784,10 +2784,10 @@ react-is@^16.13.1, react-is@^16.7.0:
   resolved "https://registry.yarnpkg.com/react-is/-/react-is-16.13.1.tgz#789729a4dc36de2999dc156dd6c1d9c18cea56a4"
   integrity sha512-24e6ynE2H+OKt4kqsOvNd8kBpV65zoxbA4BVsEOB3ARVWQki/DHzaUoC5KuON/BiccDaCCTZBuOcfZs70kR8bQ==
 
-react-liquid-glass-component@0.4.24:
-  version "0.4.24"
-  resolved "https://registry.yarnpkg.com/react-liquid-glass-component/-/react-liquid-glass-component-0.4.24.tgz#3346694f0954faae397974dbde6840321e9aecae"
-  integrity sha512-iRDLASytfwiOsZPL90CMmgyRolxg7bI4LiXStwuFeJG8T+wu2HBZb69FwCv3mD1NLY/+3yq+bdnsCT/8UVRSEw==
+react-liquid-glass-component@0.4.25:
+  version "0.4.25"
+  resolved "https://registry.yarnpkg.com/react-liquid-glass-component/-/react-liquid-glass-component-0.4.25.tgz#5e431d874aa9a672e0d21a1d91d3047518d57421"
+  integrity sha512-AxGgciPSqwxMv62UBShDu65/zzqqmmqjYeCHJ1ejyWkLyxV7QAkHLPMA64hnYl7wRFRxCBkrNtgC4IAlmY/1Gg==
   dependencies:
     html2canvas "^1.4.1"
 
