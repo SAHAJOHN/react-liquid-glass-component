@@ -227,8 +227,8 @@ const CanvasShowcaseStyled = styled(LiquidGlassScene)`
     width: 37px;
     height: 24px;
     padding: 0;
+    transform: translateX(22px);
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
-    transition: box-shadow 0.23s ease;
   }
 
   .canvas-showcase__switch-knob-pane > .liquid-glass__content {
@@ -464,7 +464,14 @@ const edgeOptions: { id: EdgeOption; label: string }[] = [
 ]
 
 // Spring parameters are response/damping pairs measured from iOS 26 (see research notes in git history).
-function useSpring(targetValue: number, response: number, dampingRatio: number, initialValue = targetValue) {
+function useSpring(
+  targetValue: number,
+  response: number,
+  dampingRatio: number,
+  initialValue = targetValue,
+  onValue?: (value: number) => void,
+  refOnly = false
+) {
   const [value, setValue] = useState(() =>
     typeof window !== 'undefined' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -495,6 +502,7 @@ function useSpring(targetValue: number, response: number, dampingRatio: number, 
       if (frameRef.current === null) {
         frameRef.current = requestAnimationFrame(() => {
           frameRef.current = null
+          onValue?.(springRef.current.target)
           setValue(springRef.current.target)
         })
       }
@@ -518,16 +526,48 @@ function useSpring(targetValue: number, response: number, dampingRatio: number, 
         current.value = current.target
         current.velocity = 0
         frameRef.current = null
+        onValue?.(current.target)
         setValue(current.target)
         return
       }
-      setValue(current.value)
+      if (onValue) onValue(current.value)
+      if (!refOnly) setValue(current.value)
       frameRef.current = requestAnimationFrame(tick)
     }
     frameRef.current = requestAnimationFrame(tick)
   }, [targetValue, response, dampingRatio])
 
   return value
+}
+
+function useThrottledValue<T>(value: T, wait = 150) {
+  const [throttled, setThrottled] = useState(value)
+  const lastRef = useRef(0)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) clearTimeout(timerRef.current)
+    },
+    []
+  )
+
+  useEffect(() => {
+    const now = performance.now()
+    const remaining = wait - (now - lastRef.current)
+    if (remaining <= 0) {
+      lastRef.current = now
+      setThrottled(value)
+      return
+    }
+    if (timerRef.current) clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(() => {
+      lastRef.current = performance.now()
+      setThrottled(value)
+    }, remaining)
+  }, [value, wait])
+
+  return throttled
 }
 
 function CopyControl({
@@ -541,8 +581,19 @@ function CopyControl({
 }) {
   const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle')
   const [pressed, setPressed] = useState(false)
-  const paneScale = useSpring(pressed ? 1.15 : 1, pressed ? 0.25 : 0.45, pressed ? 0.7 : 0.4, 1)
+  useSpring(
+    pressed ? 1.15 : 1,
+    pressed ? 0.25 : 0.45,
+    pressed ? 0.7 : 0.4,
+    1,
+    (value) => {
+      const el = paneRef.current
+      if (el) el.style.transform = `scale(${value})`
+    },
+    true
+  )
   const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const paneRef = useRef<HTMLDivElement>(null)
 
   useEffect(
     () => () => {
@@ -569,8 +620,8 @@ function CopyControl({
       shapeRadius={100}
       shapeRoundness={2}
       glareAngleMode={glareAngleMode}
+      ref={paneRef}
       className="canvas-showcase__copy-pane"
-      style={{ transform: `scale(${paneScale})` }}
     >
       <button
         type="button"
@@ -626,13 +677,31 @@ function SwitchControl({
   const liftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pendingDragXRef = useRef<number | null>(null)
   const dragFrameRef = useRef<number | null>(null)
-  const knobX = useSpring(
+  const knobPaneRef = useRef<HTMLDivElement>(null)
+  const knobXRef = useRef(22)
+  const knobLiftRef = useRef(0)
+  const writeKnobStyle = () => {
+    const el = knobPaneRef.current
+    if (!el) return
+    const lift = knobLiftRef.current
+    el.style.transform = `translateX(${knobXRef.current}px) scale(${1 + 0.5 * lift}, ${1 + 0.64 * lift})`
+    el.style.boxShadow = `0 ${1 + 6 * lift}px ${3 + 3 * lift}px rgba(0, 0, 0, ${0.25 - 0.13 * lift})`
+  }
+  useSpring(
     knobDragX ?? (visualOn ? 22 : 0),
     knobDragX !== null ? 0.36 : 0.3,
     1,
-    22
+    22,
+    (value) => {
+      knobXRef.current = value
+      writeKnobStyle()
+    },
+    true
   )
-  const knobLift = useSpring(lensOn ? 1 : 0, lensOn ? 0.23 : 0.5, lensOn ? 0.55 : 0.7, 0)
+  const knobLift = useSpring(lensOn ? 1 : 0, lensOn ? 0.23 : 0.5, lensOn ? 0.55 : 0.7, 0, (value) => {
+    knobLiftRef.current = value
+    writeKnobStyle()
+  })
 
   useEffect(
     () => () => {
@@ -774,11 +843,8 @@ function SwitchControl({
           shapeRadius={100}
           shapeRoundness={2}
           glareAngleMode={glareAngleMode}
+          ref={knobPaneRef}
           className="canvas-showcase__switch-knob-pane"
-          style={{
-            transform: `translateX(${knobX}px) scale(${1 + 0.5 * knobLift}, ${1 + 0.64 * knobLift})`,
-            boxShadow: `0 ${1 + 6 * knobLift}px ${3 + 3 * knobLift}px rgba(0, 0, 0, ${0.25 - 0.13 * knobLift})`,
-          }}
         >
           <span aria-hidden="true" />
         </LiquidGlass>
@@ -799,7 +865,10 @@ export default function CanvasShowcase() {
   const [glareFollowsMouse, setGlareFollowsMouse] = useState(true)
   const [edge, setEdge] = useState<EdgeOption>('bold')
   const [motionPaused, setMotionPaused] = useState(false)
-  const glareAngleMode = glareFollowsMouse ? 'interactive' : 'manual'
+  const sceneMotionPaused = useThrottledValue(motionPaused)
+  const glareFollowsScene = useThrottledValue(glareFollowsMouse)
+  const sceneEdge = useThrottledValue(edge)
+  const glareAngleMode = glareFollowsScene ? 'interactive' : 'manual'
   const edgeIndex = edgeOptions.findIndex((option) => option.id === edge)
   const [segPressed, setSegPressed] = useState(false)
   const [segLiftOn, setSegLiftOn] = useState(false)
@@ -838,7 +907,18 @@ export default function CanvasShowcase() {
     },
     []
   )
-  const iconScale = useSpring(iconPressed ? 1.386 : 1, iconPressed ? 0.25 : 0.45, iconPressed ? 0.7 : 0.4, 1)
+  const iconPaneRef = useRef<HTMLDivElement>(null)
+  useSpring(
+    iconPressed ? 1.386 : 1,
+    iconPressed ? 0.25 : 0.45,
+    iconPressed ? 0.7 : 0.4,
+    1,
+    (value) => {
+      const el = iconPaneRef.current
+      if (el) el.style.transform = `scale(${value})`
+    },
+    true
+  )
 
   const onSegmentedKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const keys = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End']
@@ -921,11 +1001,11 @@ export default function CanvasShowcase() {
 
   return (
     <CanvasShowcaseStyled background="#101c2b" maxPixelRatio={2} maxCanvasPixels={4_000_000}>
-      <AnimatedBackground paused={motionPaused} />
+      <AnimatedBackground paused={sceneMotionPaused} />
       <main className="canvas-showcase__main">
         <LiquidGlass
           {...GLASS_STUDIO_DEFAULTS}
-          refThickness={EDGE_THICKNESS[edge]}
+          refThickness={EDGE_THICKNESS[sceneEdge]}
           glareAngleMode={glareAngleMode}
           className="canvas-showcase__hero"
           aria-labelledby="showcase-title"
@@ -1065,8 +1145,8 @@ export default function CanvasShowcase() {
                 refThickness={6}
                 shapeRadius={100} shapeRoundness={2}
                 glareAngleMode={glareAngleMode}
+                ref={iconPaneRef}
                 className="canvas-showcase__icon-pane"
-                style={{ transform: `scale(${iconScale})` }}
               >
                 <button
                   type="button"

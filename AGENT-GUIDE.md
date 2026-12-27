@@ -80,6 +80,10 @@ per-frame style write therefore forces a full scene recompile.
   in 20 seconds and flat heap.
 - Do instead:
   - Animate inside a `<canvas>` (live media, sampled without mutations).
+  - Springs that drive transforms should write to element refs, not React
+    state every frame: per-frame renders mutate attributes and recompile the
+    scene for the whole animation. Reserve per-frame state for renderer
+    props that must change.
   - Or use CSS animations the compiler can measure (rule 2).
   - Or write styles only when the value actually changes (epsilon check), from
     one persistent rAF loop that syncs targets instead of restarting per event.

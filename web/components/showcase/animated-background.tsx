@@ -4,24 +4,6 @@ import { useEffect, useRef, useState } from 'react'
 import styled, { keyframes } from 'styled-components'
 import { fontWeight, fonts } from '@/lib/responsive'
 
-const driftB = keyframes`
-  from {
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    transform: translate3d(-96px, 60px, 0);
-  }
-`
-
-const driftC = keyframes`
-  from {
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    transform: translate3d(-130px, -36px, 0);
-  }
-`
-
 const AnimatedBackgroundStyled = styled.div`
   overflow: hidden;
   pointer-events: none;
@@ -65,14 +47,6 @@ const AnimatedBackgroundStyled = styled.div`
   .animated-background__drift {
     position: absolute;
     inset: 0;
-  }
-
-  .animated-background__drift--b {
-    animation: ${driftB} 11s ease-in-out -3s infinite alternate;
-  }
-
-  .animated-background__drift--c {
-    animation: ${driftC} 15s ease-in-out -6s infinite alternate;
   }
 
 
@@ -521,7 +495,7 @@ export default function AnimatedBackground({
         className="animated-background__layer animated-background__layer--grid"
         data-depth="0.45"
       >
-        <div className="animated-background__drift animated-background__drift--b">
+        <div className="animated-background__drift">
           <div
             className="animated-background__grid"
             style={{ backgroundImage: GRID_BACKGROUND }}
@@ -535,7 +509,7 @@ export default function AnimatedBackground({
           className="animated-background__layer animated-background__layer--word"
           data-depth="0.6"
         >
-          <div className="animated-background__drift animated-background__drift--c">
+          <div className="animated-background__drift">
             <canvas ref={snakeRef} className="animated-background__snake" aria-hidden="true" />
           </div>
         </div>
