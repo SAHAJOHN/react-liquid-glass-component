@@ -197,52 +197,16 @@ interface SnakePath {
   total: number
 }
 
-function buildSnakePath(width: number, height: number): SnakePath {
-  const centerX = width * 0.52
-  const centerY = height * 0.47
-  const radiusX = width * 0.58
-  const radiusY = height * 0.3
-  const rotation = -0.3
-  const controlCount = 10
-  const control: Array<{ x: number; y: number }> = []
-  for (let index = 0; index < controlCount; index += 1) {
-    const t = (index / controlCount) * Math.PI * 2
-    const modulation = 1 + 0.14 * Math.sin(3 * t + 1.2) + 0.05 * Math.sin(5 * t)
-    const localX = Math.cos(t) * radiusX * modulation
-    const localY = Math.sin(t) * radiusY * modulation
-    control.push({
-      x: centerX + localX * Math.cos(rotation) - localY * Math.sin(rotation),
-      y: centerY + localX * Math.sin(rotation) + localY * Math.cos(rotation),
-    })
-  }
-  const at = (index: number) =>
-    control[((index % control.length) + control.length) % control.length]
-  const samplesPerSegment = 48
+function buildSnakePath(width: number, height: number, amplitude: number): SnakePath {
+  const wavelength = Math.min(Math.max(width * 0.42, 380), 760)
+  const centerY = height * 0.5
+  const startX = -480
+  const endX = width + 480
+  const step = 6
   const points: Array<{ x: number; y: number }> = []
-  for (let index = 0; index < control.length; index += 1) {
-    const p0 = at(index - 1)
-    const p1 = at(index)
-    const p2 = at(index + 1)
-    const p3 = at(index + 2)
-    for (let step = 0; step < samplesPerSegment; step += 1) {
-      const t = step / samplesPerSegment
-      const t2 = t * t
-      const t3 = t2 * t
-      points.push({
-        x:
-          0.5 *
-          (2 * p1.x +
-            (-p0.x + p2.x) * t +
-            (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
-            (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
-        y:
-          0.5 *
-          (2 * p1.y +
-            (-p0.y + p2.y) * t +
-            (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 +
-            (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3),
-      })
-    }
+  for (let x = startX; x <= endX; x += step) {
+    const t = ((x - startX) / wavelength) * Math.PI * 2
+    points.push({ x, y: centerY + Math.sin(t) * amplitude })
   }
   const cumulative = [0]
   for (let index = 1; index < points.length; index += 1) {
@@ -250,10 +214,7 @@ function buildSnakePath(width: number, height: number): SnakePath {
     const dy = points[index].y - points[index - 1].y
     cumulative.push(cumulative[index - 1] + Math.hypot(dx, dy))
   }
-  const closingDx = points[0].x - points[points.length - 1].x
-  const closingDy = points[0].y - points[points.length - 1].y
-  const total = cumulative[cumulative.length - 1] + Math.hypot(closingDx, closingDy)
-  return { points, cumulative, total }
+  return { points, cumulative, total: cumulative[cumulative.length - 1] }
 }
 
 function snakePointAt(path: SnakePath, distance: number) {
@@ -367,7 +328,7 @@ export default function AnimatedBackground({
       canvas.width = Math.round(cssWidth * dpr)
       canvas.height = Math.round(cssHeight * dpr)
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      fontSize = Math.min(Math.max(cssWidth * 0.055, 30), 92)
+      fontSize = Math.min(Math.max(cssWidth * 0.062, 34), 128)
       ctx.font = `${fontWeight.bold} ${fontSize}px ${fonts.sans}`
       const tracking = fontSize * 0.14
       glyphWidths = []
@@ -377,7 +338,7 @@ export default function AnimatedBackground({
         glyphWidths.push(w)
         cycleWidth += w
       }
-      path = buildSnakePath(cssWidth, cssHeight)
+      path = buildSnakePath(cssWidth, cssHeight, fontSize * 0.85)
     }
 
     const draw = (elapsedMs: number) => {
@@ -387,7 +348,7 @@ export default function AnimatedBackground({
       ctx.fillStyle = SNAKE_FILL
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
-      const speed = Math.min(Math.max(fontSize * 1.15, 42), 110)
+      const speed = Math.min(Math.max(fontSize * 1.3, 48), 170)
       let distance = -(((elapsedMs / 1000) * speed) % cycleWidth)
       while (distance < path.total) {
         for (let index = 0; index < chars.length && distance < path.total; index += 1) {
