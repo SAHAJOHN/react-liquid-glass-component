@@ -191,9 +191,9 @@ const GRID_BACKGROUND = `linear-gradient(90deg, ${gridAxisStops(64)}), linear-gr
 const SNAKE_TEXT = 'GLASS • LIQUID GLASS • '
 
 const SNAKE_ROWS = [
-  { yFraction: 0.3, sizeScale: 0.66, alpha: 0.055, direction: 'left', speedFactor: 0.85, wavelengthScale: 0.92, phase: 1.7 },
-  { yFraction: 0.5, sizeScale: 1, alpha: 0.085, direction: 'right', speedFactor: 1, wavelengthScale: 1, phase: 0 },
-  { yFraction: 0.7, sizeScale: 0.66, alpha: 0.055, direction: 'left', speedFactor: 0.8, wavelengthScale: 1.08, phase: 3.4 },
+  { yFraction: 0.3, sizeScale: 0.66, amplitudeScale: 0.6, trackingScale: 0.22, alpha: 0.055, direction: 'left', speedFactor: 0.85, wavelengthScale: 0.92, phase: 1.7 },
+  { yFraction: 0.5, sizeScale: 0.82, amplitudeScale: 0.38, trackingScale: 0.34, alpha: 0.085, direction: 'right', speedFactor: 1, wavelengthScale: 1.15, phase: 0 },
+  { yFraction: 0.7, sizeScale: 0.66, amplitudeScale: 0.6, trackingScale: 0.22, alpha: 0.055, direction: 'left', speedFactor: 0.8, wavelengthScale: 1.08, phase: 3.4 },
 ] as const
 
 interface SnakePath {
@@ -238,7 +238,8 @@ function buildSnakePath(
 
 function snakePointAt(path: SnakePath, distance: number) {
   const { points, cumulative, total } = path
-  const wrapped = ((distance % total) + total) % total
+  // Open path: clamp instead of wrapping so glyphs outside the span stay offscreen at the ends.
+  const wrapped = Math.min(Math.max(distance, 0), total)
   let low = 0
   let high = cumulative.length - 1
   while (low < high) {
@@ -345,11 +346,11 @@ export default function AnimatedBackground({
       canvas.height = Math.round(cssHeight * dpr)
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       const baseFontSize = Math.min(Math.max(cssWidth * 0.062, 34), 128)
-      const baseWavelength = Math.min(Math.max(cssWidth * 0.5, 420), 900)
+      const baseWavelength = Math.min(Math.max(cssWidth * 0.55, 460), 1050)
       rows = SNAKE_ROWS.map((spec) => {
         const fontSize = baseFontSize * spec.sizeScale
         ctx.font = `${fontWeight.bold} ${fontSize}px ${fonts.sans}`
-        const tracking = fontSize * 0.18
+        const tracking = fontSize * spec.trackingScale
         const glyphWidths: number[] = []
         let cycleWidth = 0
         for (const ch of chars) {
@@ -361,7 +362,7 @@ export default function AnimatedBackground({
           path: buildSnakePath(
             cssWidth,
             cssHeight * spec.yFraction,
-            fontSize * 0.6,
+            fontSize * spec.amplitudeScale,
             baseWavelength * spec.wavelengthScale,
             spec.phase
           ),
