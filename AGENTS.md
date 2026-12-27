@@ -4,7 +4,7 @@
 
 - **Root**: npm library package `react-liquid-glass-component`.
 - **`web/`**: Next.js 16 App Router demo site deployed to Vercel at `https://react-liquid-glass-component.vercel.app`.
-- **`docs/knowledge/`**: agent knowledge docs; excluded from the npm tarball.
+- **`docs/knowledge/`**: agent knowledge docs; excluded from the npm tarball. Start with `docs/knowledge/agent-guide.md` for usage and performance rules before changing scene-related code.
 - The old `examples/` Vite playground was removed and replaced by `web/`.
 
 ## Library package

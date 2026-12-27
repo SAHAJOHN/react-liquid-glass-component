@@ -6,6 +6,7 @@ status: '✅ Active'
 last_updated: '2026-11-08'
 ai_context: 'Entry point for the current API, architecture, setup, and demo notes.'
 related:
+  - 'agent-guide'
   - 'architecture'
   - 'api'
   - 'setup'
@@ -22,6 +23,7 @@ This folder documents the current `0.4.x` package and the Next.js demo in `web/`
 
 ## Start here
 
+- [Agent guide](agent-guide.md): read this first. Minimal usage patterns plus the performance rules that keep managed scenes smooth on real phones.
 - [API reference](api.md): imports, props, defaults, `LiquidGlassScene`, and `ScrollEdge`.
 - [Architecture](architecture.md): standalone rendering, managed scenes, capture, and fallback behavior.
 - [Setup and workflow](setup.md): install, build, test, local demo work, and release checks.
