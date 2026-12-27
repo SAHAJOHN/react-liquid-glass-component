@@ -1039,7 +1039,7 @@ export default function CanvasShowcase() {
                   <LiquidGlass
                     {...GLASS_STUDIO_DEFAULTS}
                     tint={{ r: 255, g: 255, b: 255, a: 0.35 }}
-                    refThickness={3 + 13 * segLift}
+                    refThickness={3 + 5 * segLift}
                     refDistance={0.002 + 0.048 * segLift}
                     shapeRadius={100}
                     shapeRoundness={2}

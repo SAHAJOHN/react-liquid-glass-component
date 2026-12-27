@@ -617,7 +617,7 @@ function BottomTabBar({
             lensProfile={lensProfile}
             lensMaterial="clear"
             tint={{ r: 255, g: 255, b: 255, a: 0.35 }}
-            refThickness={3 + 13 * lift}
+            refThickness={3 + 5 * lift}
             refDistance={0.002 + 0.048 * lift}
             shapeRadius={100}
             shapeRoundness={2}
