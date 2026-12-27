@@ -31,6 +31,26 @@ const driftC = keyframes`
   }
 `
 
+const orbBreathe = keyframes`
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+`
+
+const orbBreatheAttached = keyframes`
+  0%,
+  100% {
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 0.55;
+  }
+`
+
 const AnimatedBackgroundStyled = styled.div`
   overflow: hidden;
   pointer-events: none;
@@ -87,6 +107,7 @@ const AnimatedBackgroundStyled = styled.div`
   .animated-background__orb {
     position: absolute;
     border-radius: 50%;
+    animation: ${orbBreathe} 9s ease-in-out infinite;
   }
 
   .animated-background__orb--amber {
@@ -107,6 +128,7 @@ const AnimatedBackgroundStyled = styled.div`
     bottom: 228px;
     width: 620px;
     height: 620px;
+    animation-duration: 11.5s;
     background: radial-gradient(
       circle,
       rgba(53, 185, 154, 0.5) 0%,
@@ -115,12 +137,14 @@ const AnimatedBackgroundStyled = styled.div`
     );
   }
 
+
   .animated-background--attached .animated-background__orb--amber {
     top: 104px;
     left: -48px;
     width: 420px;
     height: 420px;
     opacity: 0.55;
+    animation-name: ${orbBreatheAttached};
   }
 
   .animated-background__grid {
@@ -158,12 +182,14 @@ const AnimatedBackgroundStyled = styled.div`
     height: 100%;
   }
 
-  &.animated-background--paused .animated-background__drift {
+  &.animated-background--paused .animated-background__drift,
+  &.animated-background--paused .animated-background__orb {
     animation-play-state: paused;
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .animated-background__drift {
+    .animated-background__drift,
+    .animated-background__orb {
       animation: none;
     }
   }
@@ -189,6 +215,19 @@ function gridAxisStops(cells: number): string {
 const GRID_BACKGROUND = `linear-gradient(90deg, ${gridAxisStops(64)}), linear-gradient(0deg, ${gridAxisStops(64)})`
 
 const SNAKE_TEXT = 'GLASS • LIQUID GLASS • '
+
+const ORB_COLORS = {
+  amber: [
+    [232, 163, 61],
+    [232, 93, 61],
+    [196, 78, 143],
+  ],
+  mint: [
+    [53, 185, 154],
+    [46, 168, 196],
+    [111, 143, 216],
+  ],
+} as const
 
 const SNAKE_ROWS = [
   { yFraction: 0.3, sizeScale: 0.66, amplitudeScale: 0.6, trackingScale: 0.22, alpha: 0.055, direction: 'left', speedFactor: 0.85, wavelengthScale: 0.92, phase: 1.7 },
@@ -264,6 +303,12 @@ function snakePointAt(
   return out
 }
 
+function orbWeight(phase: number, center: number) {
+  let distance = Math.abs(phase - center) % 1
+  if (distance > 0.5) distance = 1 - distance
+  return Math.max(0, 1 - distance / (1 / 3))
+}
+
 interface AnimatedBackgroundProps {
   variant?: 'primary' | 'attached'
   paused?: boolean
@@ -332,6 +377,32 @@ export default function AnimatedBackground({
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const animated = !paused && !reducedMotion
     const chars = [...SNAKE_TEXT]
+    interface OrbSpec {
+      el: HTMLElement
+      baseW: number
+      baseLeft: number
+      baseTop: number
+      periodMs: number
+      breathPeriodMs: number
+      colors: readonly (readonly [number, number, number])[]
+      alpha: readonly [number, number]
+    }
+    const orbSpecs: OrbSpec[] = []
+    rootRef.current
+      ?.querySelectorAll<HTMLElement>('.animated-background__orb')
+      .forEach((el) => {
+        const mint = el.classList.contains('animated-background__orb--mint')
+        orbSpecs.push({
+          el,
+          baseW: el.offsetWidth,
+          baseLeft: el.offsetLeft,
+          baseTop: el.offsetTop,
+          periodMs: mint ? 30000 : 24000,
+          breathPeriodMs: mint ? 11500 : 9000,
+          colors: mint ? ORB_COLORS.mint : ORB_COLORS.amber,
+          alpha: mint ? [0.5, 0.2] : [0.6, 0.24],
+        })
+      })
 
     let cssWidth = 0
     let cssHeight = 0
@@ -412,6 +483,31 @@ export default function AnimatedBackground({
       }
     }
 
+    const applyOrbs = (elapsedMs: number) => {
+      for (const spec of orbSpecs) {
+        const phase = (elapsedMs / spec.periodMs) % 1
+        let r = 0
+        let g = 0
+        let b = 0
+        for (let index = 0; index < spec.colors.length; index += 1) {
+          const w = orbWeight(phase, index / 3)
+          const color = spec.colors[index]
+          r += color[0] * w
+          g += color[1] * w
+          b += color[2] * w
+        }
+        const rgb = `${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}`
+        spec.el.style.backgroundImage = `radial-gradient(circle, rgba(${rgb}, ${spec.alpha[0]}) 0%, rgba(${rgb}, ${spec.alpha[1]}) 46%, transparent 70%)`
+        const wave = 0.5 - 0.5 * Math.cos((elapsedMs / spec.breathPeriodMs) * Math.PI * 2)
+        const size = spec.baseW * (1 + 0.15 * wave)
+        const delta = (size - spec.baseW) / 2
+        spec.el.style.width = `${size}px`
+        spec.el.style.height = `${size}px`
+        spec.el.style.left = `${spec.baseLeft - delta}px`
+        spec.el.style.top = `${spec.baseTop - delta}px`
+      }
+    }
+
     const draw = (elapsedMs: number) => {
       if (rows.length === 0) return
       ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
@@ -419,6 +515,7 @@ export default function AnimatedBackground({
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
       for (const row of rows) drawRow(row, elapsedMs)
+      applyOrbs(elapsedMs)
     }
 
     build()
