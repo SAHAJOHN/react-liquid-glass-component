@@ -1040,7 +1040,6 @@ export default function CanvasShowcase() {
                     {...GLASS_STUDIO_DEFAULTS}
                     tint={{ r: 255, g: 255, b: 255, a: 0.35 }}
                     refThickness={16 * segLift}
-                    magnification={1 - 0.15 * segLift}
                     shapeRadius={100}
                     shapeRoundness={2}
                     glareAngleMode={glareAngleMode}
