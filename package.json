@@ -1,6 +1,6 @@
 {
   "name": "react-liquid-glass-component",
-  "version": "0.4.20",
+  "version": "0.4.21",
   "description": "Liquid glass effect for React using SVG filters with chromatic aberration and frosted blur.",
   "type": "module",
   "main": "./dist/index.cjs",
@@ -23,6 +23,7 @@
   "files": [
     "dist",
     "README.md",
+    "AGENT-GUIDE.md",
     "THIRD_PARTY_NOTICES.md",
     "LICENSE"
   ],

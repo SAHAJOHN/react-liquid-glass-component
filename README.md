@@ -15,6 +15,18 @@ React components for glass surfaces, WebGL scenes, and scroll edge effects.
 
 Sites using the library include [KA Technology](https://dev.kacorptech.com/) and [Code Terminal](https://codeterminal.io/).
 
+## For AI agents
+
+If you are an AI coding agent integrating this library, read [AGENT-GUIDE.md](AGENT-GUIDE.md) in the installed package before writing scene code. The non-negotiable rules:
+
+- Background layers that must appear inside glass must live **inside** `LiquidGlassScene`. The scene canvas paints an opaque snapshot, so fixed siblings behind the scene root are covered.
+- Never write DOM styles every frame inside a scene. A `MutationObserver` recompiles the whole scene on any descendant style change. Animate inside a `<canvas>` instead (live media is sampled without mutations), or with compiler-safe CSS animations.
+- CSS animations inside a scene may only use translate transforms and plain-number opacity. `scale()`, `calc(var(...))` in keyframes, filters, masks, and rotated DOM text send the scene to native fallback.
+- Budget live media: one background canvas, DPR at most 1.5 (1.0 on small screens), and lower `maxPixelRatio` / `maxCanvasPixels` on mobile. A live canvas or video keeps the renderer running every frame and heats phones.
+- Honor `prefers-reduced-motion` with a static first frame and stopped loops.
+
+Full guide: [AGENT-GUIDE.md](AGENT-GUIDE.md). Complete API reference: [docs/knowledge/api.md](https://github.com/SAHAJOHN/react-liquid-glass-component/blob/main/docs/knowledge/api.md).
+
 ## Install
 
 Install the package with React 18 or newer and React DOM 18 or newer:
