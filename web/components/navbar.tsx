@@ -416,7 +416,6 @@ function BottomTabBar({
   )
   const lift = useSpring(pressed ? 1 : 0, 0.25, 1, 0)
   const flex = useSpring(pressed ? 1.0488 : 1, pressed ? 0.314 : 0.36, pressed ? 0.625 : 0.6, 1)
-  const dragProfile = lensProfile === 'ios' || pressed || lift > 0.02 ? 'ios' : 'studio'
 
   useEffect(() => {
     const onScroll = () => {
@@ -518,7 +517,7 @@ function BottomTabBar({
       <div className="bottom-tab__scale" style={{ transform: `scale(${flex})` }}>
       <LiquidGlass
         {...settings}
-        lensProfile={dragProfile}
+        lensProfile={lensProfile}
         lensMaterial={lensMaterial}
         shapeRadius={100}
         shapeRoundness={2}
@@ -608,11 +607,10 @@ function BottomTabBar({
         >
           <LiquidGlass
             {...settings}
-            lensProfile={dragProfile}
+            lensProfile={lensProfile}
             lensMaterial="clear"
-            tint={{ r: 255, g: 255, b: 255, a: 0.35 - 0.3 * lift }}
+            tint={{ r: 255, g: 255, b: 255, a: 0.35 }}
             refThickness={16 * lift}
-            refDispersion={14 * lift}
             magnification={1 - 0.15 * lift}
             shapeRadius={100}
             shapeRoundness={2}
