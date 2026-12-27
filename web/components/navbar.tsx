@@ -657,7 +657,7 @@ export default function Navbar({
   settings = GLASS_STUDIO_DEFAULTS,
   convexity = 0,
   glareAngleMode = 'manual',
-  lensProfile = 'ios',
+  lensProfile = 'studio',
   lensMaterial = 'regular',
   onMenuOpenChange,
 }: NavbarProps) {

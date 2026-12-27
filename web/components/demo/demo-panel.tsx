@@ -182,7 +182,10 @@ const DemoStyled = styled.div`
   }
 `
 
-const usageCode = `'use client'
+function buildUsageCode(lensProfile: 'studio' | 'ios', lensMaterial: 'regular' | 'clear') {
+  const lensProps =
+    lensProfile === 'ios' ? ` lensProfile="ios" lensMaterial="${lensMaterial}"` : ''
+  return `'use client'
 
 import { LiquidGlass, LiquidGlassScene } from 'react-liquid-glass-component'
 
@@ -190,18 +193,19 @@ export function GlassExample() {
   return (
     <LiquidGlassScene>
       <main>Background content</main>
-      <LiquidGlass lensProfile="ios" lensMaterial="regular" refThickness={20} blurRadius={1}>
+      <LiquidGlass${lensProps} refThickness={20} blurRadius={1}>
         Your content
       </LiquidGlass>
     </LiquidGlassScene>
   )
 }`
+}
 
 export function DemoPanel() {
   const [settings, setSettings] = useState<GlassStudioProps>(createStudioSettings)
   const [convexity, setConvexity] = useState(0)
   const [interactiveGlare, setInteractiveGlare] = useState(false)
-  const [lensProfile, setLensProfile] = useState<'studio' | 'ios'>('ios')
+  const [lensProfile, setLensProfile] = useState<'studio' | 'ios'>('studio')
   const [lensMaterial, setLensMaterial] = useState<'regular' | 'clear'>('regular')
   const [menuOpen, setMenuOpen] = useState(false)
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle')
@@ -218,9 +222,11 @@ export function DemoPanel() {
 
   const copy = async () => {
     if (copyTimer.current !== undefined) clearTimeout(copyTimer.current)
+    const lensLines =
+      lensProfile === 'ios' ? `  lensProfile="ios"\n  lensMaterial="${lensMaterial}"\n` : ''
     try {
       await navigator.clipboard.writeText(
-        `<LiquidGlass\n  lensProfile="${lensProfile}"\n  lensMaterial="${lensMaterial}"\n  {...${JSON.stringify(settings, null, 2)}}\n  convexity={${convexity}}\n  glareAngleMode="${interactiveGlare ? 'interactive' : 'manual'}"\n/>`
+        `<LiquidGlass\n${lensLines}  {...${JSON.stringify(settings, null, 2)}}\n  convexity={${convexity}}\n  glareAngleMode="${interactiveGlare ? 'interactive' : 'manual'}"\n/>`
       )
       if (mounted.current) setCopyStatus('copied')
     } catch {
@@ -233,7 +239,7 @@ export function DemoPanel() {
     setSettings(createStudioSettings())
     setConvexity(0)
     setInteractiveGlare(false)
-    setLensProfile('ios')
+    setLensProfile('studio')
     setLensMaterial('regular')
   }
 
@@ -269,7 +275,7 @@ export function DemoPanel() {
               scene. Styles are included automatically.
             </p>
             <pre className="demo__code">
-              <code>{usageCode}</code>
+              <code>{buildUsageCode(lensProfile, lensMaterial)}</code>
             </pre>
           </section>
           <LiquidGlass
