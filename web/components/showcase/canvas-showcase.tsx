@@ -799,6 +799,18 @@ export default function CanvasShowcase() {
   const [glareFollowsMouse, setGlareFollowsMouse] = useState(true)
   const [edge, setEdge] = useState<EdgeOption>('bold')
   const [motionPaused, setMotionPaused] = useState(false)
+  const [smallScreen, setSmallScreen] = useState(false)
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 700px)')
+    const update = () => setSmallScreen(mq.matches)
+    const id = requestAnimationFrame(update)
+    mq.addEventListener('change', update)
+    return () => {
+      cancelAnimationFrame(id)
+      mq.removeEventListener('change', update)
+    }
+  }, [])
   const glareAngleMode = glareFollowsMouse ? 'interactive' : 'manual'
   const edgeIndex = edgeOptions.findIndex((option) => option.id === edge)
   const [segPressed, setSegPressed] = useState(false)
@@ -920,7 +932,11 @@ export default function CanvasShowcase() {
   }
 
   return (
-    <CanvasShowcaseStyled background="#101c2b" maxPixelRatio={2} maxCanvasPixels={4_000_000}>
+    <CanvasShowcaseStyled
+      background="#101c2b"
+      maxPixelRatio={smallScreen ? 1.5 : 2}
+      maxCanvasPixels={smallScreen ? 2_000_000 : 4_000_000}
+    >
       <AnimatedBackground paused={motionPaused} />
       <main className="canvas-showcase__main">
         <LiquidGlass

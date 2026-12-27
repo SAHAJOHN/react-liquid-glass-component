@@ -253,6 +253,19 @@ export default function AnimatedBackground({
     return () => cancelAnimationFrame(id)
   }, [])
 
+  const [smallScreen, setSmallScreen] = useState(false)
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 700px)')
+    const update = () => setSmallScreen(mq.matches)
+    const id = requestAnimationFrame(update)
+    mq.addEventListener('change', update)
+    return () => {
+      cancelAnimationFrame(id)
+      mq.removeEventListener('change', update)
+    }
+  }, [])
+
   useEffect(() => {
     if (variant !== 'primary' || paused || bgOff) return
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
@@ -338,10 +351,10 @@ export default function AnimatedBackground({
     const build = () => {
       const rect = canvas.getBoundingClientRect()
       if (rect.width === 0 || rect.height === 0) return
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
-      pixelRatio = dpr
       cssWidth = rect.width
       cssHeight = rect.height
+      const dpr = Math.min(window.devicePixelRatio || 1, cssWidth < 1200 ? 1 : 1.5)
+      pixelRatio = dpr
       canvas.width = Math.round(cssWidth * dpr)
       canvas.height = Math.round(cssHeight * dpr)
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
@@ -470,12 +483,16 @@ export default function AnimatedBackground({
     build()
     let elapsedMs = 0
     let lastTick = 0
+    let lastDrawnMs = -1000
     if (animated) {
       const tick = (now: number) => {
         if (disposed) return
         if (lastTick) elapsedMs += now - lastTick
         lastTick = now
-        draw(elapsedMs)
+        if (!smallScreen || elapsedMs - lastDrawnMs >= 33) {
+          draw(elapsedMs)
+          lastDrawnMs = elapsedMs
+        }
         frame = requestAnimationFrame(tick)
       }
       frame = requestAnimationFrame(tick)
@@ -500,7 +517,7 @@ export default function AnimatedBackground({
       cancelAnimationFrame(frame)
       resizeObserver.disconnect()
     }
-  }, [variant, paused, bgOff])
+  }, [variant, paused, bgOff, smallScreen])
 
   const attached = variant === 'attached'
 
