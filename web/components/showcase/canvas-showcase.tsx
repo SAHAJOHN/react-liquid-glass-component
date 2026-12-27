@@ -275,17 +275,6 @@ const CanvasShowcaseStyled = styled(LiquidGlassScene)`
     height: 100%;
   }
 
-  .canvas-showcase__segmented-lens-rim {
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    pointer-events: none;
-    box-shadow:
-      inset 0 0 0 1px rgba(255, 255, 255, 0.32),
-      inset 0 2px 1.5px rgba(255, 255, 255, 0.68),
-      inset 0 -1.5px 2.5px rgba(120, 190, 255, 0.3);
-  }
-
   .canvas-showcase__segmented-tint {
     position: absolute;
     border-radius: 9999px;
@@ -1050,7 +1039,8 @@ export default function CanvasShowcase() {
                   <LiquidGlass
                     {...GLASS_STUDIO_DEFAULTS}
                     tint={{ r: 255, g: 255, b: 255, a: 0.35 }}
-                    refThickness={16 * segLift}
+                    refThickness={3 + 13 * segLift}
+                    refDistance={0.002 + 0.048 * segLift}
                     shapeRadius={100}
                     shapeRoundness={2}
                     glareAngleMode={glareAngleMode}
@@ -1063,7 +1053,7 @@ export default function CanvasShowcase() {
                       boxShadow: `0 ${1 + 6 * segLift}px ${3 + 3 * segLift}px rgba(0, 0, 0, ${0.25 - 0.13 * segLift})`,
                     }}
                   >
-                    <span aria-hidden="true" className="canvas-showcase__segmented-lens-rim" />
+                    <span aria-hidden="true" />
                   </LiquidGlass>
                 </div>
               </div>
