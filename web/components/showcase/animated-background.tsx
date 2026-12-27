@@ -236,7 +236,11 @@ function buildSnakePath(
   return { points, cumulative, total: cumulative[cumulative.length - 1] }
 }
 
-function snakePointAt(path: SnakePath, distance: number) {
+function snakePointAt(
+  path: SnakePath,
+  distance: number,
+  out: { x: number; y: number; angle: number }
+) {
   const { points, cumulative, total } = path
   // Open path: clamp instead of wrapping so glyphs outside the span stay offscreen at the ends.
   const wrapped = Math.min(Math.max(distance, 0), total)
@@ -254,11 +258,10 @@ function snakePointAt(path: SnakePath, distance: number) {
   const ratio = segmentLength > 0 ? (wrapped - cumulative[index]) / segmentLength : 0
   const from = points[index]
   const to = points[next]
-  return {
-    x: from.x + (to.x - from.x) * ratio,
-    y: from.y + (to.y - from.y) * ratio,
-    angle: Math.atan2(to.y - from.y, to.x - from.x),
-  }
+  out.x = from.x + (to.x - from.x) * ratio
+  out.y = from.y + (to.y - from.y) * ratio
+  out.angle = Math.atan2(to.y - from.y, to.x - from.x)
+  return out
 }
 
 interface AnimatedBackgroundProps {
@@ -332,14 +335,17 @@ export default function AnimatedBackground({
 
     let cssWidth = 0
     let cssHeight = 0
+    let pixelRatio = 1
     let rows: SnakeRow[] = []
     let frame = 0
     let disposed = false
+    const point = { x: 0, y: 0, angle: 0 }
 
     const build = () => {
       const rect = canvas.getBoundingClientRect()
       if (rect.width === 0 || rect.height === 0) return
-      const dpr = Math.min(window.devicePixelRatio || 1, 2)
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
+      pixelRatio = dpr
       cssWidth = rect.width
       cssHeight = rect.height
       canvas.width = Math.round(cssWidth * dpr)
@@ -389,12 +395,18 @@ export default function AnimatedBackground({
       while (distance < row.path.total) {
         for (let index = 0; index < chars.length && distance < row.path.total; index += 1) {
           const glyphWidth = row.glyphWidths[index]
-          const point = snakePointAt(row.path, distance + glyphWidth / 2)
-          ctx.save()
-          ctx.translate(point.x, point.y)
-          ctx.rotate(point.angle)
+          snakePointAt(row.path, distance + glyphWidth / 2, point)
+          const cos = Math.cos(point.angle)
+          const sin = Math.sin(point.angle)
+          ctx.setTransform(
+            pixelRatio * cos,
+            pixelRatio * sin,
+            -pixelRatio * sin,
+            pixelRatio * cos,
+            point.x * pixelRatio,
+            point.y * pixelRatio
+          )
           ctx.fillText(chars[index], 0, 0)
-          ctx.restore()
           distance += glyphWidth
         }
       }
@@ -402,6 +414,7 @@ export default function AnimatedBackground({
 
     const draw = (elapsedMs: number) => {
       if (rows.length === 0) return
+      ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
       ctx.clearRect(0, 0, cssWidth, cssHeight)
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
@@ -409,11 +422,14 @@ export default function AnimatedBackground({
     }
 
     build()
-    let start = performance.now()
+    let elapsedMs = 0
+    let lastTick = 0
     if (animated) {
       const tick = (now: number) => {
         if (disposed) return
-        draw(now - start)
+        if (lastTick) elapsedMs += now - lastTick
+        lastTick = now
+        draw(elapsedMs)
         frame = requestAnimationFrame(tick)
       }
       frame = requestAnimationFrame(tick)
@@ -423,8 +439,7 @@ export default function AnimatedBackground({
 
     const resizeObserver = new ResizeObserver(() => {
       build()
-      if (animated) start = performance.now()
-      else draw(0)
+      if (!animated) draw(0)
     })
     resizeObserver.observe(canvas)
 
