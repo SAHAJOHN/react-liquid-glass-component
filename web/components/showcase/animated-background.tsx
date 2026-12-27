@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import styled, { keyframes } from 'styled-components'
 import { fontWeight, fonts } from '@/lib/responsive'
 
@@ -244,9 +244,17 @@ export default function AnimatedBackground({
 }: AnimatedBackgroundProps) {
   const rootRef = useRef<HTMLDivElement | null>(null)
   const snakeRef = useRef<HTMLCanvasElement | null>(null)
+  const [bgOff, setBgOff] = useState(false)
 
   useEffect(() => {
-    if (variant !== 'primary' || paused) return
+    const id = requestAnimationFrame(() => {
+      setBgOff(new URLSearchParams(window.location.search).get('bg') === 'off')
+    })
+    return () => cancelAnimationFrame(id)
+  }, [])
+
+  useEffect(() => {
+    if (variant !== 'primary' || paused || bgOff) return
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
 
     const layers = Array.from(
@@ -296,11 +304,11 @@ export default function AnimatedBackground({
       window.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('scroll', onScroll)
     }
-  }, [variant, paused])
+  }, [variant, paused, bgOff])
 
   useEffect(() => {
     const canvas = snakeRef.current
-    if (!canvas || variant !== 'primary') return
+    if (!canvas || variant !== 'primary' || bgOff) return
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
@@ -492,7 +500,7 @@ export default function AnimatedBackground({
       cancelAnimationFrame(frame)
       resizeObserver.disconnect()
     }
-  }, [variant, paused])
+  }, [variant, paused, bgOff])
 
   const attached = variant === 'attached'
 
@@ -500,7 +508,7 @@ export default function AnimatedBackground({
     <AnimatedBackgroundStyled
       ref={rootRef}
       aria-hidden="true"
-      className={`animated-background animated-background--${variant} ${paused ? 'animated-background--paused' : ''}`}
+      className={`animated-background animated-background--${variant} ${paused || bgOff ? 'animated-background--paused' : ''}`}
     >
       <div className="animated-background__layer animated-background__layer--base">
         <div className="animated-background__base" />
@@ -518,7 +526,7 @@ export default function AnimatedBackground({
           <div className="animated-background__stroke animated-background__stroke--two" />
         </div>
       </div>
-      {!attached && (
+      {!attached && !bgOff && (
         <div
           className="animated-background__layer animated-background__layer--word"
           data-depth="0.6"
