@@ -618,7 +618,7 @@ function BottomTabBar({
             lensMaterial="clear"
             tint={{ r: 255, g: 255, b: 255, a: 0.35 }}
             refThickness={3 + 5 * lift}
-            refDistance={0.002 + 0.048 * lift}
+            refDistance={0.002 + 0.005 * lift}
             shapeRadius={100}
             shapeRoundness={2}
             glareAngleMode={glareAngleMode}
