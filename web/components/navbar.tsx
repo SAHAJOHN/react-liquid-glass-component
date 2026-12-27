@@ -398,6 +398,7 @@ function BottomTabBar({
   )
   const [selectedIndex, setSelectedIndex] = useState(initialIndex)
   const [pressed, setPressed] = useState(false)
+  const [liftOn, setLiftOn] = useState(false)
   const [scrubbing, setScrubbing] = useState(false)
   const [settling, setSettling] = useState(false)
   const [scrubTargetX, setScrubTargetX] = useState<number | null>(null)
@@ -407,6 +408,8 @@ function BottomTabBar({
   const downXRef = useRef(0)
   const downWasMinimizedRef = useRef(false)
   const lastScrollYRef = useRef(0)
+  const liftStartRef = useRef(0)
+  const liftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const pillX = useSpring(
     scrubTargetX ?? selectedIndex * 100,
@@ -414,8 +417,15 @@ function BottomTabBar({
     scrubbing || settling ? 1 : 0.85,
     initialIndex * 100
   )
-  const lift = useSpring(pressed ? 1 : 0, 0.25, 1, 0)
+  const lift = useSpring(liftOn ? 1 : 0, liftOn ? 0.23 : 0.5, liftOn ? 0.55 : 0.7, 0)
   const flex = useSpring(pressed ? 1.0488 : 1, pressed ? 0.314 : 0.36, pressed ? 0.625 : 0.6, 1)
+
+  useEffect(
+    () => () => {
+      if (liftTimerRef.current !== null) clearTimeout(liftTimerRef.current)
+    },
+    []
+  )
 
   useEffect(() => {
     const onScroll = () => {
@@ -441,10 +451,12 @@ function BottomTabBar({
   const scrubTargetFor = (clientX: number, rect: DOMRect) => {
     const innerWidth = rect.width - 8
     const itemWidth = innerWidth / tabCount
-    const center = Math.min(
-      Math.max(clientX - rect.left - 4, itemWidth / 2 - 11),
-      innerWidth - itemWidth / 2 + 11
-    )
+    const raw = clientX - rect.left - 4
+    const lo = itemWidth / 2
+    const hi = innerWidth - itemWidth / 2
+    const over = raw < lo ? lo - raw : raw > hi ? raw - hi : 0
+    const rubber = 12 * (1 - 1 / ((over * 0.55) / 12 + 1))
+    const center = raw < lo ? lo - rubber : raw > hi ? hi + rubber : raw
     return ((center / itemWidth) - 0.5) * 100
   }
 
@@ -462,6 +474,9 @@ function BottomTabBar({
     const rect = barRowRef.current?.getBoundingClientRect()
     if (!rect) return
     downXRef.current = event.clientX
+    if (liftTimerRef.current !== null) clearTimeout(liftTimerRef.current)
+    liftStartRef.current = performance.now()
+    setLiftOn(true)
     setPressed(true)
     try {
       event.currentTarget.setPointerCapture(event.pointerId)
@@ -492,6 +507,9 @@ function BottomTabBar({
       setScrubTargetX(null)
       return
     }
+    if (liftTimerRef.current !== null) clearTimeout(liftTimerRef.current)
+    const remaining = Math.max(0, liftStartRef.current + 235 - performance.now())
+    liftTimerRef.current = setTimeout(() => setLiftOn(false), remaining)
     if (event.type === 'pointerup') {
       const rect = barRowRef.current?.getBoundingClientRect()
       if (rect) {
@@ -621,6 +639,7 @@ function BottomTabBar({
               top: `${-8 * lift}px`,
               width: `calc(100% + ${16 * lift}px)`,
               height: `${54 + 16 * lift}px`,
+              boxShadow: `0 ${1 + 6 * lift}px ${3 + 3 * lift}px rgba(0, 0, 0, ${0.25 - 0.13 * lift})`,
             }}
           >
             <span aria-hidden="true" />

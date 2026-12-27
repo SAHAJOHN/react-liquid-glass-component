@@ -802,11 +802,14 @@ export default function CanvasShowcase() {
   const glareAngleMode = glareFollowsMouse ? 'interactive' : 'manual'
   const edgeIndex = edgeOptions.findIndex((option) => option.id === edge)
   const [segPressed, setSegPressed] = useState(false)
+  const [segLiftOn, setSegLiftOn] = useState(false)
   const [iconPressed, setIconPressed] = useState(false)
   const [scrubTargetX, setScrubTargetX] = useState<number | null>(null)
   const [scrubbing, setScrubbing] = useState(false)
   const [settling, setSettling] = useState(false)
   const downXRef = useRef(0)
+  const segLiftStartRef = useRef(0)
+  const segLiftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const segmentedRef = useRef<HTMLDivElement>(null)
   const [segWidthPx, setSegWidthPx] = useState(180)
   const pillX = useSpring(
@@ -815,9 +818,13 @@ export default function CanvasShowcase() {
     scrubbing || settling ? 1 : 0.85,
     100
   )
-  const pillScale = useSpring(segPressed ? 1.42 : 1, 0.25, 1, 1)
+  const segLift = useSpring(
+    segLiftOn ? 1 : 0,
+    segLiftOn ? 0.23 : 0.5,
+    segLiftOn ? 0.55 : 0.7,
+    0
+  )
   const segFlex = useSpring(segPressed ? 1.0488 : 1, segPressed ? 0.314 : 0.36, segPressed ? 0.625 : 0.6, 1)
-  const segLift = Math.min(1, Math.max(0, (pillScale - 1) / 0.42))
 
   useEffect(() => {
     const el = segmentedRef.current
@@ -826,6 +833,13 @@ export default function CanvasShowcase() {
     observer.observe(el)
     return () => observer.disconnect()
   }, [])
+
+  useEffect(
+    () => () => {
+      if (segLiftTimerRef.current !== null) clearTimeout(segLiftTimerRef.current)
+    },
+    []
+  )
   const iconScale = useSpring(iconPressed ? 1.386 : 1, iconPressed ? 0.25 : 0.45, iconPressed ? 0.7 : 0.4, 1)
 
   const onSegmentedKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -843,7 +857,12 @@ export default function CanvasShowcase() {
 
   const updateScrub = (clientX: number, rect: DOMRect) => {
     const segW = rect.width / 3
-    const center = Math.min(Math.max(clientX - rect.left, segW / 2 - 11), rect.width - segW / 2 + 11)
+    const raw = clientX - rect.left
+    const lo = segW / 2
+    const hi = rect.width - segW / 2
+    const over = raw < lo ? lo - raw : raw > hi ? raw - hi : 0
+    const rubber = 12 * (1 - 1 / ((over * 0.55) / 12 + 1))
+    const center = raw < lo ? lo - rubber : raw > hi ? hi + rubber : raw
     setScrubTargetX(((center / segW) - 0.5) * 100)
   }
 
@@ -852,6 +871,9 @@ export default function CanvasShowcase() {
     const rect = segmentedRef.current?.getBoundingClientRect()
     if (!rect) return
     downXRef.current = event.clientX
+    if (segLiftTimerRef.current !== null) clearTimeout(segLiftTimerRef.current)
+    segLiftStartRef.current = performance.now()
+    setSegLiftOn(true)
     setSegPressed(true)
     setSettling(false)
     try {
@@ -878,6 +900,9 @@ export default function CanvasShowcase() {
   const endSegmentedScrub = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!segPressed) return
     setSegPressed(false)
+    if (segLiftTimerRef.current !== null) clearTimeout(segLiftTimerRef.current)
+    const remaining = Math.max(0, segLiftStartRef.current + 235 - performance.now())
+    segLiftTimerRef.current = setTimeout(() => setSegLiftOn(false), remaining)
     if (event.type === 'pointerup') {
       const rect = segmentedRef.current?.getBoundingClientRect()
       if (rect) {
@@ -1027,6 +1052,7 @@ export default function CanvasShowcase() {
                       top: `${-8 * segLift}px`,
                       width: `calc(100% + ${16 * segLift}px)`,
                       height: `${38 + 16 * segLift}px`,
+                      boxShadow: `0 ${1 + 6 * segLift}px ${3 + 3 * segLift}px rgba(0, 0, 0, ${0.25 - 0.13 * segLift})`,
                     }}
                   >
                     <span aria-hidden="true" />
