@@ -146,8 +146,25 @@ Controls that work:
   per-frame upload.
 - Cap the scene backing store with `maxPixelRatio` / `maxCanvasPixels`
   (defaults 2 / 2,000,000 in `src/LiquidGlassScene.tsx`; demo uses
-  2 / 4,000,000 on all form factors). Lower them on mobile only when
-  measurements demand it; they trade image sharpness for frame cost.
+  2 / 4,000,000 on all form factors). The scene backing resolution is the
+  "glass DPR": it sets how sharp pane edges and the through-glass backdrop
+  render, while foreground DOM text above the glass stays at device
+  resolution regardless. Lower it only with measurements in hand.
+
+Tune the caps to your content, not by habit:
+
+- Foreground text and UI above the glass are native DOM layers. They render
+  at device resolution regardless of these caps; never trade them away, and
+  do not debug their sharpness by raising caps.
+- Canvas-drawn text users must read needs DPR 2. Large, faint, decorative
+  glyphs tolerate 1.5 (the demo). The bigger the glyph on screen, the less a
+  lower cap shows.
+- Through-glass backdrop detail sets the scene caps: photos or fine texture
+  behind panes want 2 / 4,000,000; flat color or soft gradients tolerate
+  lower caps.
+- Re-measure after every change on the weakest target device (see Measuring
+  correctly). A setting that is sharp and smooth on desktop can still melt a
+  phone over minutes.
 
 ### 6. Keep the scene subtree small and mostly static
 
