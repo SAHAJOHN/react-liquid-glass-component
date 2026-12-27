@@ -47,6 +47,10 @@ const AnimatedBackgroundStyled = styled.div`
     inset: -320px;
   }
 
+  .animated-background--primary .animated-background__layer--word {
+    inset: -220px;
+  }
+
   .animated-background__base {
     position: absolute;
     inset: 0;
