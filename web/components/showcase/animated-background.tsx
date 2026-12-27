@@ -189,7 +189,12 @@ function gridAxisStops(cells: number): string {
 const GRID_BACKGROUND = `linear-gradient(90deg, ${gridAxisStops(64)}), linear-gradient(0deg, ${gridAxisStops(64)})`
 
 const SNAKE_TEXT = 'GLASS • LIQUID GLASS • '
-const SNAKE_FILL = 'rgba(210, 231, 242, 0.08)'
+
+const SNAKE_ROWS = [
+  { yFraction: 0.3, sizeScale: 0.66, alpha: 0.055, direction: 'left', speedFactor: 0.85, wavelengthScale: 0.92, phase: 1.7 },
+  { yFraction: 0.5, sizeScale: 1, alpha: 0.085, direction: 'right', speedFactor: 1, wavelengthScale: 1, phase: 0 },
+  { yFraction: 0.7, sizeScale: 0.66, alpha: 0.055, direction: 'left', speedFactor: 0.8, wavelengthScale: 1.08, phase: 3.4 },
+] as const
 
 interface SnakePath {
   points: Array<{ x: number; y: number }>
@@ -197,15 +202,29 @@ interface SnakePath {
   total: number
 }
 
-function buildSnakePath(width: number, height: number, amplitude: number): SnakePath {
-  const wavelength = Math.min(Math.max(width * 0.42, 380), 760)
-  const centerY = height * 0.5
+interface SnakeRow {
+  path: SnakePath
+  fontSize: number
+  glyphWidths: number[]
+  cycleWidth: number
+  direction: 'left' | 'right'
+  speedFactor: number
+  fill: string
+}
+
+function buildSnakePath(
+  width: number,
+  centerY: number,
+  amplitude: number,
+  wavelength: number,
+  phase: number
+): SnakePath {
   const startX = -480
   const endX = width + 480
   const step = 6
   const points: Array<{ x: number; y: number }> = []
   for (let x = startX; x <= endX; x += step) {
-    const t = ((x - startX) / wavelength) * Math.PI * 2
+    const t = ((x - startX) / wavelength) * Math.PI * 2 + phase
     points.push({ x, y: centerY + Math.sin(t) * amplitude })
   }
   const cumulative = [0]
@@ -312,10 +331,7 @@ export default function AnimatedBackground({
 
     let cssWidth = 0
     let cssHeight = 0
-    let fontSize = 0
-    let path: SnakePath | null = null
-    let glyphWidths: number[] = []
-    let cycleWidth = 0
+    let rows: SnakeRow[] = []
     let frame = 0
     let disposed = false
 
@@ -328,32 +344,51 @@ export default function AnimatedBackground({
       canvas.width = Math.round(cssWidth * dpr)
       canvas.height = Math.round(cssHeight * dpr)
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      fontSize = Math.min(Math.max(cssWidth * 0.062, 34), 128)
-      ctx.font = `${fontWeight.bold} ${fontSize}px ${fonts.sans}`
-      const tracking = fontSize * 0.14
-      glyphWidths = []
-      cycleWidth = 0
-      for (const ch of chars) {
-        const w = ctx.measureText(ch).width + tracking
-        glyphWidths.push(w)
-        cycleWidth += w
-      }
-      path = buildSnakePath(cssWidth, cssHeight, fontSize * 0.85)
+      const baseFontSize = Math.min(Math.max(cssWidth * 0.062, 34), 128)
+      const baseWavelength = Math.min(Math.max(cssWidth * 0.5, 420), 900)
+      rows = SNAKE_ROWS.map((spec) => {
+        const fontSize = baseFontSize * spec.sizeScale
+        ctx.font = `${fontWeight.bold} ${fontSize}px ${fonts.sans}`
+        const tracking = fontSize * 0.18
+        const glyphWidths: number[] = []
+        let cycleWidth = 0
+        for (const ch of chars) {
+          const w = ctx.measureText(ch).width + tracking
+          glyphWidths.push(w)
+          cycleWidth += w
+        }
+        return {
+          path: buildSnakePath(
+            cssWidth,
+            cssHeight * spec.yFraction,
+            fontSize * 0.6,
+            baseWavelength * spec.wavelengthScale,
+            spec.phase
+          ),
+          fontSize,
+          glyphWidths,
+          cycleWidth,
+          direction: spec.direction,
+          speedFactor: spec.speedFactor,
+          fill: `rgba(210, 231, 242, ${spec.alpha})`,
+        }
+      })
     }
 
-    const draw = (elapsedMs: number) => {
-      if (!path || cycleWidth === 0) return
-      ctx.clearRect(0, 0, cssWidth, cssHeight)
-      ctx.font = `${fontWeight.bold} ${fontSize}px ${fonts.sans}`
-      ctx.fillStyle = SNAKE_FILL
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      const speed = Math.min(Math.max(fontSize * 1.3, 48), 170)
-      let distance = -(((elapsedMs / 1000) * speed) % cycleWidth)
-      while (distance < path.total) {
-        for (let index = 0; index < chars.length && distance < path.total; index += 1) {
-          const glyphWidth = glyphWidths[index]
-          const point = snakePointAt(path, distance + glyphWidth / 2)
+    const drawRow = (row: SnakeRow, elapsedMs: number) => {
+      if (row.cycleWidth === 0) return
+      const speed = Math.min(Math.max(row.fontSize * 1.3, 48), 170) * row.speedFactor
+      const travel = (elapsedMs / 1000) * speed
+      let distance =
+        row.direction === 'left'
+          ? -(travel % row.cycleWidth)
+          : (travel % row.cycleWidth) - row.cycleWidth
+      ctx.font = `${fontWeight.bold} ${row.fontSize}px ${fonts.sans}`
+      ctx.fillStyle = row.fill
+      while (distance < row.path.total) {
+        for (let index = 0; index < chars.length && distance < row.path.total; index += 1) {
+          const glyphWidth = row.glyphWidths[index]
+          const point = snakePointAt(row.path, distance + glyphWidth / 2)
           ctx.save()
           ctx.translate(point.x, point.y)
           ctx.rotate(point.angle)
@@ -362,6 +397,14 @@ export default function AnimatedBackground({
           distance += glyphWidth
         }
       }
+    }
+
+    const draw = (elapsedMs: number) => {
+      if (rows.length === 0) return
+      ctx.clearRect(0, 0, cssWidth, cssHeight)
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      for (const row of rows) drawRow(row, elapsedMs)
     }
 
     build()
