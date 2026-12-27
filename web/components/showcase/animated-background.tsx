@@ -4,15 +4,6 @@ import { useEffect, useRef } from 'react'
 import styled, { keyframes } from 'styled-components'
 import { fontWeight, fonts } from '@/lib/responsive'
 
-const driftA = keyframes`
-  from {
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    transform: translate3d(150px, 64px, 0);
-  }
-`
-
 const driftB = keyframes`
   from {
     transform: translate3d(0, 0, 0);
@@ -28,26 +19,6 @@ const driftC = keyframes`
   }
   to {
     transform: translate3d(-130px, -36px, 0);
-  }
-`
-
-const orbBreathe = keyframes`
-  0%,
-  100% {
-    opacity: 0.8;
-  }
-  50% {
-    opacity: 1;
-  }
-`
-
-const orbBreatheAttached = keyframes`
-  0%,
-  100% {
-    opacity: 0.4;
-  }
-  50% {
-    opacity: 0.55;
   }
 `
 
@@ -92,10 +63,6 @@ const AnimatedBackgroundStyled = styled.div`
     inset: 0;
   }
 
-  .animated-background__drift--a {
-    animation: ${driftA} 13s ease-in-out -4s infinite alternate;
-  }
-
   .animated-background__drift--b {
     animation: ${driftB} 11s ease-in-out -3s infinite alternate;
   }
@@ -104,50 +71,7 @@ const AnimatedBackgroundStyled = styled.div`
     animation: ${driftC} 15s ease-in-out -6s infinite alternate;
   }
 
-  .animated-background__orb {
-    position: absolute;
-    border-radius: 50%;
-    animation: ${orbBreathe} 12s ease-in-out infinite;
-  }
 
-  .animated-background__orb--amber {
-    top: 178px;
-    left: 112px;
-    width: 680px;
-    height: 680px;
-    background: radial-gradient(
-      circle closest-side,
-      rgba(238, 158, 48, 0.5) 0%,
-      rgba(238, 158, 48, 0.18) 45%,
-      rgba(238, 158, 48, 0.07) 78%,
-      transparent 100%
-    );
-  }
-
-  .animated-background__orb--mint {
-    right: 30px;
-    bottom: 140px;
-    width: 740px;
-    height: 740px;
-    animation-duration: 15s;
-    background: radial-gradient(
-      circle closest-side,
-      rgba(38, 190, 158, 0.46) 0%,
-      rgba(38, 190, 158, 0.18) 45%,
-      rgba(38, 190, 158, 0.072) 78%,
-      transparent 100%
-    );
-  }
-
-
-  .animated-background--attached .animated-background__orb--amber {
-    top: 74px;
-    left: -78px;
-    width: 480px;
-    height: 480px;
-    opacity: 0.55;
-    animation-name: ${orbBreatheAttached};
-  }
 
   .animated-background__grid {
     position: absolute;
@@ -184,14 +108,12 @@ const AnimatedBackgroundStyled = styled.div`
     height: 100%;
   }
 
-  &.animated-background--paused .animated-background__drift,
-  &.animated-background--paused .animated-background__orb {
+  &.animated-background--paused .animated-background__drift {
     animation-play-state: paused;
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .animated-background__drift,
-    .animated-background__orb {
+    .animated-background__drift {
       animation: none;
     }
   }
@@ -347,15 +269,21 @@ export default function AnimatedBackground({
       target.scroll = window.scrollY
     }
 
+    const applied = layers.map(() => ({ x: Number.NaN, y: Number.NaN }))
     const tick = () => {
       current.x += (target.x - current.x) * 0.1
       current.y += (target.y - current.y) * 0.1
       current.scroll += (target.scroll - current.scroll) * 0.1
-      for (const { element, depth } of layers) {
+      layers.forEach(({ element, depth }, index) => {
         const x = current.x * depth * 28
         const y = current.y * 18 + current.scroll * depth * -0.15
-        element.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0)`
-      }
+        const prev = applied[index]
+        if (Math.abs(x - prev.x) > 0.01 || Math.abs(y - prev.y) > 0.01) {
+          element.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0)`
+          prev.x = x
+          prev.y = y
+        }
+      })
       frame = requestAnimationFrame(tick)
     }
 
@@ -379,34 +307,17 @@ export default function AnimatedBackground({
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const animated = !paused && !reducedMotion
     const chars = [...SNAKE_TEXT]
-    interface OrbSpec {
-      el: HTMLElement
-      baseW: number
-      baseLeft: number
-      baseTop: number
+    interface OrbPaint {
+      cx: number
+      cy: number
+      radius: number
       periodMs: number
       breathPeriodMs: number
       phaseOffset: number
       colors: readonly (readonly [number, number, number])[]
       alpha: readonly [number, number]
     }
-    const orbSpecs: OrbSpec[] = []
-    rootRef.current
-      ?.querySelectorAll<HTMLElement>('.animated-background__orb')
-      .forEach((el) => {
-        const mint = el.classList.contains('animated-background__orb--mint')
-        orbSpecs.push({
-          el,
-          baseW: el.offsetWidth,
-          baseLeft: el.offsetLeft,
-          baseTop: el.offsetTop,
-          periodMs: mint ? 28000 : 24000,
-          breathPeriodMs: mint ? 15000 : 12000,
-          phaseOffset: mint ? 0.22 : 0,
-          colors: mint ? ORB_COLORS.mint : ORB_COLORS.amber,
-          alpha: mint ? [0.46, 0.18] : [0.5, 0.18],
-        })
-      })
+    let orbPaints: OrbPaint[] = []
 
     let cssWidth = 0
     let cssHeight = 0
@@ -455,6 +366,28 @@ export default function AnimatedBackground({
           fill: `rgba(210, 231, 242, ${spec.alpha})`,
         }
       })
+      orbPaints = [
+        {
+          cx: cssWidth * 0.4,
+          cy: cssHeight * 0.583,
+          radius: Math.min(Math.max(cssWidth * 0.163, 240), 420),
+          periodMs: 24000,
+          breathPeriodMs: 12000,
+          phaseOffset: 0,
+          colors: ORB_COLORS.amber,
+          alpha: [0.5, 0.18],
+        },
+        {
+          cx: cssWidth * 0.654,
+          cy: cssHeight * 0.461,
+          radius: Math.min(Math.max(cssWidth * 0.178, 260), 440),
+          periodMs: 28000,
+          breathPeriodMs: 15000,
+          phaseOffset: 0.22,
+          colors: ORB_COLORS.mint,
+          alpha: [0.46, 0.18],
+        },
+      ]
     }
 
     const drawRow = (row: SnakeRow, elapsedMs: number) => {
@@ -487,8 +420,8 @@ export default function AnimatedBackground({
       }
     }
 
-    const applyOrbs = (elapsedMs: number) => {
-      for (const spec of orbSpecs) {
+    const drawOrbs = (elapsedMs: number) => {
+      for (const spec of orbPaints) {
         const phase = (elapsedMs / spec.periodMs + spec.phaseOffset) % 1
         let r = 0
         let g = 0
@@ -500,15 +433,19 @@ export default function AnimatedBackground({
           g += color[1] * w
           b += color[2] * w
         }
-        const rgb = `${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}`
-        spec.el.style.backgroundImage = `radial-gradient(circle closest-side, rgba(${rgb}, ${spec.alpha[0]}) 0%, rgba(${rgb}, ${spec.alpha[1]}) 45%, rgba(${rgb}, ${(spec.alpha[1] * 0.4).toFixed(3)}) 78%, transparent 100%)`
         const wave = 0.5 - 0.5 * Math.cos((elapsedMs / spec.breathPeriodMs) * Math.PI * 2)
-        const size = spec.baseW * (1 + 0.11 * wave)
-        const delta = (size - spec.baseW) / 2
-        spec.el.style.width = `${size}px`
-        spec.el.style.height = `${size}px`
-        spec.el.style.left = `${spec.baseLeft - delta}px`
-        spec.el.style.top = `${spec.baseTop - delta}px`
+        const radius = spec.radius * (1 + 0.11 * wave)
+        const pulse = 0.8 + 0.2 * wave
+        const rgb = `${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}`
+        const gradient = ctx.createRadialGradient(spec.cx, spec.cy, 0, spec.cx, spec.cy, radius)
+        gradient.addColorStop(0, `rgba(${rgb}, ${(spec.alpha[0] * pulse).toFixed(3)})`)
+        gradient.addColorStop(0.45, `rgba(${rgb}, ${(spec.alpha[1] * pulse).toFixed(3)})`)
+        gradient.addColorStop(0.78, `rgba(${rgb}, ${(spec.alpha[1] * 0.4 * pulse).toFixed(3)})`)
+        gradient.addColorStop(1, 'rgba(0, 0, 0, 0)')
+        ctx.fillStyle = gradient
+        ctx.beginPath()
+        ctx.arc(spec.cx, spec.cy, radius, 0, Math.PI * 2)
+        ctx.fill()
       }
     }
 
@@ -518,8 +455,8 @@ export default function AnimatedBackground({
       ctx.clearRect(0, 0, cssWidth, cssHeight)
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
+      drawOrbs(elapsedMs)
       for (const row of rows) drawRow(row, elapsedMs)
-      applyOrbs(elapsedMs)
     }
 
     build()
@@ -567,15 +504,6 @@ export default function AnimatedBackground({
     >
       <div className="animated-background__layer animated-background__layer--base">
         <div className="animated-background__base" />
-      </div>
-      <div
-        className="animated-background__layer animated-background__layer--orbs"
-        data-depth="0.15"
-      >
-        <div className="animated-background__drift animated-background__drift--a">
-          <div className="animated-background__orb animated-background__orb--amber" />
-          {!attached && <div className="animated-background__orb animated-background__orb--mint" />}
-        </div>
       </div>
       <div
         className="animated-background__layer animated-background__layer--grid"
