@@ -818,6 +818,7 @@ export default function CanvasShowcase() {
   const pillScale = useSpring(segPressed ? 1.42 : 1, 0.25, 1, 1)
   const segFlex = useSpring(segPressed ? 1.0488 : 1, segPressed ? 0.314 : 0.36, segPressed ? 0.625 : 0.6, 1)
   const segLift = Math.min(1, Math.max(0, (pillScale - 1) / 0.42))
+  const segDragProfile = segPressed || segLift > 0.02 ? 'ios' : 'studio'
 
   useEffect(() => {
     const el = segmentedRef.current
@@ -948,6 +949,7 @@ export default function CanvasShowcase() {
               <div style={{ position: 'relative', transform: `scale(${segFlex})` }}>
                 <LiquidGlass
                   {...GLASS_STUDIO_DEFAULTS}
+                  lensProfile={segDragProfile}
                   refThickness={6}
                   shapeRadius={100} shapeRoundness={2}
                   glareAngleMode={glareAngleMode}
@@ -1015,6 +1017,8 @@ export default function CanvasShowcase() {
                 >
                   <LiquidGlass
                     {...GLASS_STUDIO_DEFAULTS}
+                    lensProfile={segDragProfile}
+                    lensMaterial="clear"
                     tint={{ r: 255, g: 255, b: 255, a: 0.35 - 0.3 * segLift }}
                     refThickness={16 * segLift}
                     refDispersion={14 * segLift}
