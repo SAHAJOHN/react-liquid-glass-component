@@ -418,7 +418,6 @@ function BottomTabBar({
     initialIndex * 100
   )
   const lift = useSpring(liftOn ? 1 : 0, liftOn ? 0.23 : 0.5, liftOn ? 0.55 : 0.7, 0)
-  const flex = useSpring(pressed ? 1.0488 : 1, pressed ? 0.314 : 0.36, pressed ? 0.625 : 0.6, 1)
 
   useEffect(
     () => () => {
@@ -530,7 +529,7 @@ function BottomTabBar({
 
   return (
     <BottomNavStyled>
-      <div className="bottom-tab__scale" style={{ transform: `scale(${flex})` }}>
+      <div className="bottom-tab__scale">
       <LiquidGlass
         {...settings}
         lensProfile={lensProfile}
@@ -568,7 +567,7 @@ function BottomTabBar({
                 onClick={() => setSelectedIndex(index)}
               >
                 <span className="bottom-tab__stack">
-                  <span className="bottom-tab__icon" style={{ transform: `scale(${1 / flex})` }}>
+                  <span className="bottom-tab__icon">
                     <page.Icon size={26} strokeWidth={2} />
                   </span>
                   {!minimized && <span className="bottom-tab__label">{page.label}</span>}
@@ -593,7 +592,7 @@ function BottomTabBar({
                         width: itemWidthPx,
                       }}
                     >
-                      <span className="bottom-tab__icon" style={{ transform: `scale(${1 / flex})` }}>
+                      <span className="bottom-tab__icon">
                         <page.Icon size={26} strokeWidth={2} />
                       </span>
                       <span className="bottom-tab__label">{page.label}</span>

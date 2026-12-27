@@ -824,8 +824,6 @@ export default function CanvasShowcase() {
     segLiftOn ? 0.55 : 0.7,
     0
   )
-  const segFlex = useSpring(segPressed ? 1.0488 : 1, segPressed ? 0.314 : 0.36, segPressed ? 0.625 : 0.6, 1)
-
   useEffect(() => {
     const el = segmentedRef.current
     if (!el) return
@@ -970,7 +968,7 @@ export default function CanvasShowcase() {
               <span className="canvas-showcase__control-label" id="edge-label">
                 Edge
               </span>
-              <div style={{ position: 'relative', transform: `scale(${segFlex})` }}>
+              <div style={{ position: 'relative' }}>
                 <LiquidGlass
                   {...GLASS_STUDIO_DEFAULTS}
                   refThickness={6}
