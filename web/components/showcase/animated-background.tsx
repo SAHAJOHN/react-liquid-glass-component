@@ -253,19 +253,6 @@ export default function AnimatedBackground({
     return () => cancelAnimationFrame(id)
   }, [])
 
-  const [smallScreen, setSmallScreen] = useState(false)
-
-  useEffect(() => {
-    const mq = window.matchMedia('(max-width: 700px)')
-    const update = () => setSmallScreen(mq.matches)
-    const id = requestAnimationFrame(update)
-    mq.addEventListener('change', update)
-    return () => {
-      cancelAnimationFrame(id)
-      mq.removeEventListener('change', update)
-    }
-  }, [])
-
   useEffect(() => {
     if (variant !== 'primary' || paused || bgOff) return
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
@@ -483,16 +470,12 @@ export default function AnimatedBackground({
     build()
     let elapsedMs = 0
     let lastTick = 0
-    let lastDrawnMs = -1000
     if (animated) {
       const tick = (now: number) => {
         if (disposed) return
         if (lastTick) elapsedMs += now - lastTick
         lastTick = now
-        if (!smallScreen || elapsedMs - lastDrawnMs >= 33) {
-          draw(elapsedMs)
-          lastDrawnMs = elapsedMs
-        }
+        draw(elapsedMs)
         frame = requestAnimationFrame(tick)
       }
       frame = requestAnimationFrame(tick)
@@ -517,7 +500,7 @@ export default function AnimatedBackground({
       cancelAnimationFrame(frame)
       resizeObserver.disconnect()
     }
-  }, [variant, paused, bgOff, smallScreen])
+  }, [variant, paused, bgOff])
 
   const attached = variant === 'attached'
 

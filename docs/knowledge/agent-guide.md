@@ -149,9 +149,10 @@ Controls that work:
 
 - Cap canvas DPR: demo uses at most 1.5, and 1.0 when the canvas is under
   1200px wide.
-- Throttle redraws for slow content: demo redraws the mobile canvas at about
-  30fps. Compute positions from accumulated elapsed time so motion stays
-  smooth at the lower rate and does not jump after tab switches or resizes.
+- Compute positions from accumulated elapsed time so motion stays smooth and
+  does not jump after tab switches or resizes. Do not drop frames on mobile:
+  redraw every frame. The savings that matter are the DPR and backing-store
+  caps, not the frame rate.
 - Keep one background canvas. Each additional live canvas is another
   per-frame upload.
 - Cap the scene backing store with `maxPixelRatio` / `maxCanvasPixels`
@@ -195,8 +196,8 @@ the intended use. Verify panes after adding the attribute anywhere.
 ## Mobile checklist
 
 - [ ] Zero idle DOM mutations inside the scene over a 20s window.
-- [ ] At most one live canvas; DPR 1.0 on small screens; slow content
-      redrawn at about 30fps from an accumulated clock.
+- [ ] At most one live canvas; DPR 1.0 on small screens; positions from an
+      accumulated clock with no frame dropping.
 - [ ] `maxPixelRatio` at most 1.5 and `maxCanvasPixels` at most 2,000,000.
 - [ ] CSS animations inside the scene use only translate transforms and
       plain-number opacity.
