@@ -151,18 +151,11 @@ const AnimatedBackgroundStyled = styled.div`
     );
   }
 
-  .animated-background__word {
+  .animated-background__snake {
     position: absolute;
-    top: 40%;
-    right: -28px;
-    color: rgba(210, 231, 242, 0.05);
-    font-family: ${fonts.sans};
-    font-size: clamp(170px, 27vw, 410px);
-    font-weight: ${fontWeight.bold};
-    letter-spacing: -0.04em;
-    line-height: 0.9;
-    white-space: nowrap;
-    user-select: none;
+    inset: 0;
+    width: 100%;
+    height: 100%;
   }
 
   &.animated-background--paused .animated-background__drift {
@@ -195,6 +188,98 @@ function gridAxisStops(cells: number): string {
 // The scene compiler paints plain linear gradients but rejects repeating ones, so the 80px ruler is built from explicit stops.
 const GRID_BACKGROUND = `linear-gradient(90deg, ${gridAxisStops(64)}), linear-gradient(0deg, ${gridAxisStops(64)})`
 
+const SNAKE_TEXT = 'GLASS • LIQUID GLASS • '
+const SNAKE_FILL = 'rgba(210, 231, 242, 0.08)'
+
+interface SnakePath {
+  points: Array<{ x: number; y: number }>
+  cumulative: number[]
+  total: number
+}
+
+function buildSnakePath(width: number, height: number): SnakePath {
+  const centerX = width * 0.52
+  const centerY = height * 0.47
+  const radiusX = width * 0.58
+  const radiusY = height * 0.3
+  const rotation = -0.3
+  const controlCount = 10
+  const control: Array<{ x: number; y: number }> = []
+  for (let index = 0; index < controlCount; index += 1) {
+    const t = (index / controlCount) * Math.PI * 2
+    const modulation = 1 + 0.14 * Math.sin(3 * t + 1.2) + 0.05 * Math.sin(5 * t)
+    const localX = Math.cos(t) * radiusX * modulation
+    const localY = Math.sin(t) * radiusY * modulation
+    control.push({
+      x: centerX + localX * Math.cos(rotation) - localY * Math.sin(rotation),
+      y: centerY + localX * Math.sin(rotation) + localY * Math.cos(rotation),
+    })
+  }
+  const at = (index: number) =>
+    control[((index % control.length) + control.length) % control.length]
+  const samplesPerSegment = 48
+  const points: Array<{ x: number; y: number }> = []
+  for (let index = 0; index < control.length; index += 1) {
+    const p0 = at(index - 1)
+    const p1 = at(index)
+    const p2 = at(index + 1)
+    const p3 = at(index + 2)
+    for (let step = 0; step < samplesPerSegment; step += 1) {
+      const t = step / samplesPerSegment
+      const t2 = t * t
+      const t3 = t2 * t
+      points.push({
+        x:
+          0.5 *
+          (2 * p1.x +
+            (-p0.x + p2.x) * t +
+            (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
+            (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
+        y:
+          0.5 *
+          (2 * p1.y +
+            (-p0.y + p2.y) * t +
+            (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 +
+            (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3),
+      })
+    }
+  }
+  const cumulative = [0]
+  for (let index = 1; index < points.length; index += 1) {
+    const dx = points[index].x - points[index - 1].x
+    const dy = points[index].y - points[index - 1].y
+    cumulative.push(cumulative[index - 1] + Math.hypot(dx, dy))
+  }
+  const closingDx = points[0].x - points[points.length - 1].x
+  const closingDy = points[0].y - points[points.length - 1].y
+  const total = cumulative[cumulative.length - 1] + Math.hypot(closingDx, closingDy)
+  return { points, cumulative, total }
+}
+
+function snakePointAt(path: SnakePath, distance: number) {
+  const { points, cumulative, total } = path
+  const wrapped = ((distance % total) + total) % total
+  let low = 0
+  let high = cumulative.length - 1
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2)
+    if (cumulative[mid] <= wrapped) low = mid
+    else high = mid - 1
+  }
+  const index = low
+  const next = (index + 1) % points.length
+  const segmentLength =
+    index === points.length - 1 ? total - cumulative[index] : cumulative[index + 1] - cumulative[index]
+  const ratio = segmentLength > 0 ? (wrapped - cumulative[index]) / segmentLength : 0
+  const from = points[index]
+  const to = points[next]
+  return {
+    x: from.x + (to.x - from.x) * ratio,
+    y: from.y + (to.y - from.y) * ratio,
+    angle: Math.atan2(to.y - from.y, to.x - from.x),
+  }
+}
+
 interface AnimatedBackgroundProps {
   variant?: 'primary' | 'attached'
   paused?: boolean
@@ -205,6 +290,7 @@ export default function AnimatedBackground({
   paused = false,
 }: AnimatedBackgroundProps) {
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const snakeRef = useRef<HTMLCanvasElement | null>(null)
 
   useEffect(() => {
     if (variant !== 'primary' || paused) return
@@ -253,6 +339,103 @@ export default function AnimatedBackground({
     }
   }, [variant, paused])
 
+  useEffect(() => {
+    const canvas = snakeRef.current
+    if (!canvas || variant !== 'primary') return
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const animated = !paused && !reducedMotion
+    const chars = [...SNAKE_TEXT]
+
+    let cssWidth = 0
+    let cssHeight = 0
+    let fontSize = 0
+    let path: SnakePath | null = null
+    let glyphWidths: number[] = []
+    let cycleWidth = 0
+    let frame = 0
+    let disposed = false
+
+    const build = () => {
+      const rect = canvas.getBoundingClientRect()
+      if (rect.width === 0 || rect.height === 0) return
+      const dpr = Math.min(window.devicePixelRatio || 1, 2)
+      cssWidth = rect.width
+      cssHeight = rect.height
+      canvas.width = Math.round(cssWidth * dpr)
+      canvas.height = Math.round(cssHeight * dpr)
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      fontSize = Math.min(Math.max(cssWidth * 0.055, 30), 92)
+      ctx.font = `${fontWeight.bold} ${fontSize}px ${fonts.sans}`
+      const tracking = fontSize * 0.14
+      glyphWidths = []
+      cycleWidth = 0
+      for (const ch of chars) {
+        const w = ctx.measureText(ch).width + tracking
+        glyphWidths.push(w)
+        cycleWidth += w
+      }
+      path = buildSnakePath(cssWidth, cssHeight)
+    }
+
+    const draw = (elapsedMs: number) => {
+      if (!path || cycleWidth === 0) return
+      ctx.clearRect(0, 0, cssWidth, cssHeight)
+      ctx.font = `${fontWeight.bold} ${fontSize}px ${fonts.sans}`
+      ctx.fillStyle = SNAKE_FILL
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      const speed = Math.min(Math.max(fontSize * 1.15, 42), 110)
+      let distance = -(((elapsedMs / 1000) * speed) % cycleWidth)
+      while (distance < path.total) {
+        for (let index = 0; index < chars.length && distance < path.total; index += 1) {
+          const glyphWidth = glyphWidths[index]
+          const point = snakePointAt(path, distance + glyphWidth / 2)
+          ctx.save()
+          ctx.translate(point.x, point.y)
+          ctx.rotate(point.angle)
+          ctx.fillText(chars[index], 0, 0)
+          ctx.restore()
+          distance += glyphWidth
+        }
+      }
+    }
+
+    build()
+    let start = performance.now()
+    if (animated) {
+      const tick = (now: number) => {
+        if (disposed) return
+        draw(now - start)
+        frame = requestAnimationFrame(tick)
+      }
+      frame = requestAnimationFrame(tick)
+    } else {
+      draw(0)
+    }
+
+    const resizeObserver = new ResizeObserver(() => {
+      build()
+      if (animated) start = performance.now()
+      else draw(0)
+    })
+    resizeObserver.observe(canvas)
+
+    document.fonts.ready.then(() => {
+      if (disposed) return
+      build()
+      if (!animated) draw(0)
+    })
+
+    return () => {
+      disposed = true
+      cancelAnimationFrame(frame)
+      resizeObserver.disconnect()
+    }
+  }, [variant, paused])
+
   const attached = variant === 'attached'
 
   return (
@@ -292,7 +475,7 @@ export default function AnimatedBackground({
           data-depth="0.6"
         >
           <div className="animated-background__drift animated-background__drift--c">
-            <div className="animated-background__word">GLASS</div>
+            <canvas ref={snakeRef} className="animated-background__snake" aria-hidden="true" />
           </div>
         </div>
       )}
