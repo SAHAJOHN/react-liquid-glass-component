@@ -131,8 +131,9 @@ smoother on iPhone, which isolates this cost.
 
 Controls that work:
 
-- Cap canvas DPR: demo uses at most 1.5, and 1.0 when the canvas is under
-  1200px wide.
+- Cap canvas DPR at 2.0 (demo): crisp text on retina screens without paying
+  for a full 3x bitmap. Lower it only with measurements in hand; a 1.0 cap on
+  a 3x phone visibly blurs canvas text.
 - Compute positions from accumulated elapsed time so motion stays smooth and
   does not jump after tab switches or resizes. Do not drop frames on mobile:
   redraw every frame. The savings that matter are the DPR and backing-store
@@ -140,8 +141,9 @@ Controls that work:
 - Keep one background canvas. Each additional live canvas is another
   per-frame upload.
 - Cap the scene backing store with `maxPixelRatio` / `maxCanvasPixels`
-  (defaults 2 / 2,000,000 in `src/LiquidGlassScene.tsx`). Demo mobile:
-  1.5 / 2,000,000.
+  (defaults 2 / 2,000,000 in `src/LiquidGlassScene.tsx`; demo uses
+  2 / 4,000,000 on all form factors). Lower them on mobile only when
+  measurements demand it; they trade image sharpness for frame cost.
 
 ### 6. Keep the scene subtree small and mostly static
 
@@ -180,9 +182,10 @@ anywhere.
 ## Mobile checklist
 
 - [ ] Zero idle DOM mutations inside the scene over a 20s window.
-- [ ] At most one live canvas; DPR 1.0 on small screens; positions from an
+- [ ] At most one live canvas; canvas DPR capped at 2.0; positions from an
       accumulated clock with no frame dropping.
-- [ ] `maxPixelRatio` at most 1.5 and `maxCanvasPixels` at most 2,000,000.
+- [ ] `maxPixelRatio` / `maxCanvasPixels` set deliberately from measurements,
+      not lowered blindly (they cost sharpness).
 - [ ] CSS animations inside the scene use only translate transforms and
       plain-number opacity.
 - [ ] No per-glyph rotated DOM text; curved text is drawn in canvas.
