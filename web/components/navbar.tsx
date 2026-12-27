@@ -528,8 +528,6 @@ function BottomTabBar({
     setScrubTargetX(null)
   }
 
-  const nearestIndex = Math.min(tabCount - 1, Math.max(0, Math.round(pillX / 100)))
-
   return (
     <BottomNavStyled>
       <div className="bottom-tab__scale" style={{ transform: `scale(${flex})` }}>
@@ -560,8 +558,6 @@ function BottomTabBar({
             const itemWidthPx = (barWidthPx - 8) / tabCount
             const lensOffsetPx = ((pillX - index * 100) / 100) * itemWidthPx
             const tintWindowLeftPx = lensOffsetPx - 8 * lift
-            const iconScale =
-              !minimized && index === nearestIndex ? 1 + 0.16 * lift : undefined
             return (
               <button
                 type="button"
@@ -572,10 +568,7 @@ function BottomTabBar({
                 onClick={() => setSelectedIndex(index)}
               >
                 <span className="bottom-tab__stack">
-                  <span
-                    className="bottom-tab__icon"
-                    style={{ transform: iconScale ? `scale(${iconScale})` : undefined }}
-                  >
+                  <span className="bottom-tab__icon" style={{ transform: `scale(${1 / flex})` }}>
                     <page.Icon size={26} strokeWidth={2} />
                   </span>
                   {!minimized && <span className="bottom-tab__label">{page.label}</span>}
@@ -600,10 +593,7 @@ function BottomTabBar({
                         width: itemWidthPx,
                       }}
                     >
-                      <span
-                        className="bottom-tab__icon"
-                        style={{ transform: iconScale ? `scale(${iconScale})` : undefined }}
-                      >
+                      <span className="bottom-tab__icon" style={{ transform: `scale(${1 / flex})` }}>
                         <page.Icon size={26} strokeWidth={2} />
                       </span>
                       <span className="bottom-tab__label">{page.label}</span>
