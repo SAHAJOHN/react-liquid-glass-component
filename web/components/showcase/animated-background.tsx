@@ -344,7 +344,7 @@ export default function AnimatedBackground({
       if (rect.width === 0 || rect.height === 0) return
       cssWidth = rect.width
       cssHeight = rect.height
-      const dpr = Math.min(window.devicePixelRatio || 1, 2)
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
       pixelRatio = dpr
       canvas.width = Math.round(cssWidth * dpr)
       canvas.height = Math.round(cssHeight * dpr)

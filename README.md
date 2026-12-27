@@ -22,7 +22,7 @@ If you are an AI coding agent integrating this library, read [AGENT-GUIDE.md](AG
 - Background layers that must appear inside glass must live **inside** `LiquidGlassScene`. The scene canvas paints an opaque snapshot, so fixed siblings behind the scene root are covered.
 - Never write DOM styles every frame inside a scene. A `MutationObserver` recompiles the whole scene on any descendant style change. Animate inside a `<canvas>` instead (live media is sampled without mutations), or with compiler-safe CSS animations.
 - CSS animations inside a scene may only use translate transforms and plain-number opacity. `scale()`, `calc(var(...))` in keyframes, filters, masks, and rotated DOM text send the scene to native fallback.
-- Budget live media: one background canvas with DPR capped at 2, and deliberate `maxPixelRatio` / `maxCanvasPixels` scene caps. A live canvas or video keeps the renderer running every frame and heats phones.
+- Budget live media: one background canvas with DPR capped at 1.5, and deliberate `maxPixelRatio` / `maxCanvasPixels` scene caps. A live canvas or video keeps the renderer running every frame and heats phones.
 - Honor `prefers-reduced-motion` with a static first frame and stopped loops.
 
 Full guide: [AGENT-GUIDE.md](AGENT-GUIDE.md). Complete API reference: [docs/knowledge/api.md](https://github.com/SAHAJOHN/react-liquid-glass-component/blob/main/docs/knowledge/api.md).

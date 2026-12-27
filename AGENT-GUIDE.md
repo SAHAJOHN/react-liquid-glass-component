@@ -131,9 +131,9 @@ smoother on iPhone, which isolates this cost.
 
 Controls that work:
 
-- Cap canvas DPR at 2.0 (demo): crisp text on retina screens without paying
-  for a full 3x bitmap. Lower it only with measurements in hand; a 1.0 cap on
-  a 3x phone visibly blurs canvas text.
+- Cap canvas DPR at 1.5 (demo). A 1.0 cap on a 3x phone visibly blurs canvas
+  text, while 2.0 costs 78% more raster and texture upload than 1.5 and was
+  measurably hotter on iPhone. Start at 1.5 and raise only with measurements.
 - Compute positions from accumulated elapsed time so motion stays smooth and
   does not jump after tab switches or resizes. Do not drop frames on mobile:
   redraw every frame. The savings that matter are the DPR and backing-store
@@ -182,7 +182,7 @@ anywhere.
 ## Mobile checklist
 
 - [ ] Zero idle DOM mutations inside the scene over a 20s window.
-- [ ] At most one live canvas; canvas DPR capped at 2.0; positions from an
+- [ ] At most one live canvas; canvas DPR capped at 1.5; positions from an
       accumulated clock with no frame dropping.
 - [ ] `maxPixelRatio` / `maxCanvasPixels` set deliberately from measurements,
       not lowered blindly (they cost sharpness).
