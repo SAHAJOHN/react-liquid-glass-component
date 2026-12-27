@@ -230,6 +230,17 @@ const BottomNavStyled = styled.div`
     height: 100%;
   }
 
+  .bottom-tab__lens-rim {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.32),
+      inset 0 2px 1.5px rgba(255, 255, 255, 0.68),
+      inset 0 -1.5px 2.5px rgba(120, 190, 255, 0.3);
+  }
+
   .bottom-tab__item {
     position: relative;
     z-index: 1;
@@ -630,7 +641,7 @@ function BottomTabBar({
               boxShadow: `0 ${1 + 6 * lift}px ${3 + 3 * lift}px rgba(0, 0, 0, ${0.25 - 0.13 * lift})`,
             }}
           >
-            <span aria-hidden="true" />
+            <span aria-hidden="true" className="bottom-tab__lens-rim" />
           </LiquidGlass>
         </div>
       )}
