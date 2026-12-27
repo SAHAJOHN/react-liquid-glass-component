@@ -739,6 +739,8 @@ export default function Navbar({
       {...settings}
       lensProfile={lensProfile}
       lensMaterial={lensMaterial}
+      shapeRadius={100}
+      shapeRoundness={2}
       convexity={convexity}
       glareAngleMode={glareAngleMode}
       ref={rootRef}
