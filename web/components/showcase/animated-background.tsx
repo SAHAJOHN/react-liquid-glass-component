@@ -111,40 +111,40 @@ const AnimatedBackgroundStyled = styled.div`
   }
 
   .animated-background__orb--amber {
-    top: 238px;
-    left: 172px;
-    width: 560px;
-    height: 560px;
+    top: 178px;
+    left: 112px;
+    width: 680px;
+    height: 680px;
     background: radial-gradient(
       circle closest-side,
-      rgba(232, 163, 61, 0.34) 0%,
-      rgba(232, 163, 61, 0.1) 45%,
-      rgba(232, 163, 61, 0.04) 78%,
+      rgba(238, 158, 48, 0.5) 0%,
+      rgba(238, 158, 48, 0.18) 45%,
+      rgba(238, 158, 48, 0.07) 78%,
       transparent 100%
     );
   }
 
   .animated-background__orb--mint {
-    right: 150px;
-    bottom: 228px;
-    width: 620px;
-    height: 620px;
+    right: 90px;
+    bottom: 168px;
+    width: 740px;
+    height: 740px;
     animation-duration: 15s;
     background: radial-gradient(
       circle closest-side,
-      rgba(53, 185, 154, 0.3) 0%,
-      rgba(53, 185, 154, 0.09) 45%,
-      rgba(53, 185, 154, 0.036) 78%,
+      rgba(38, 190, 158, 0.42) 0%,
+      rgba(38, 190, 158, 0.16) 45%,
+      rgba(38, 190, 158, 0.064) 78%,
       transparent 100%
     );
   }
 
 
   .animated-background--attached .animated-background__orb--amber {
-    top: 104px;
-    left: -48px;
-    width: 420px;
-    height: 420px;
+    top: 74px;
+    left: -78px;
+    width: 480px;
+    height: 480px;
     opacity: 0.55;
     animation-name: ${orbBreatheAttached};
   }
@@ -220,14 +220,14 @@ const SNAKE_TEXT = 'GLASS • LIQUID GLASS • '
 
 const ORB_COLORS = {
   amber: [
-    [232, 163, 61],
-    [232, 93, 61],
-    [196, 78, 143],
+    [238, 158, 48],
+    [240, 84, 56],
+    [214, 51, 132],
   ],
   mint: [
-    [53, 185, 154],
-    [46, 168, 196],
-    [111, 143, 216],
+    [38, 190, 158],
+    [32, 172, 214],
+    [92, 110, 235],
   ],
 } as const
 
@@ -402,7 +402,7 @@ export default function AnimatedBackground({
           periodMs: mint ? 30000 : 24000,
           breathPeriodMs: mint ? 15000 : 12000,
           colors: mint ? ORB_COLORS.mint : ORB_COLORS.amber,
-          alpha: mint ? [0.3, 0.09] : [0.34, 0.1],
+          alpha: mint ? [0.42, 0.16] : [0.5, 0.18],
         })
       })
 
@@ -501,7 +501,7 @@ export default function AnimatedBackground({
         const rgb = `${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}`
         spec.el.style.backgroundImage = `radial-gradient(circle closest-side, rgba(${rgb}, ${spec.alpha[0]}) 0%, rgba(${rgb}, ${spec.alpha[1]}) 45%, rgba(${rgb}, ${(spec.alpha[1] * 0.4).toFixed(3)}) 78%, transparent 100%)`
         const wave = 0.5 - 0.5 * Math.cos((elapsedMs / spec.breathPeriodMs) * Math.PI * 2)
-        const size = spec.baseW * (1 + 0.07 * wave)
+        const size = spec.baseW * (1 + 0.11 * wave)
         const delta = (size - spec.baseW) / 2
         spec.el.style.width = `${size}px`
         spec.el.style.height = `${size}px`
