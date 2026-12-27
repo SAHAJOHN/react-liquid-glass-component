@@ -125,16 +125,16 @@ const AnimatedBackgroundStyled = styled.div`
   }
 
   .animated-background__orb--mint {
-    right: 90px;
-    bottom: 168px;
+    right: 30px;
+    bottom: 140px;
     width: 740px;
     height: 740px;
     animation-duration: 15s;
     background: radial-gradient(
       circle closest-side,
-      rgba(38, 190, 158, 0.42) 0%,
-      rgba(38, 190, 158, 0.16) 45%,
-      rgba(38, 190, 158, 0.064) 78%,
+      rgba(38, 190, 158, 0.46) 0%,
+      rgba(38, 190, 158, 0.18) 45%,
+      rgba(38, 190, 158, 0.072) 78%,
       transparent 100%
     );
   }
@@ -226,8 +226,8 @@ const ORB_COLORS = {
   ],
   mint: [
     [38, 190, 158],
-    [32, 172, 214],
-    [92, 110, 235],
+    [36, 150, 235],
+    [124, 92, 255],
   ],
 } as const
 
@@ -386,6 +386,7 @@ export default function AnimatedBackground({
       baseTop: number
       periodMs: number
       breathPeriodMs: number
+      phaseOffset: number
       colors: readonly (readonly [number, number, number])[]
       alpha: readonly [number, number]
     }
@@ -399,10 +400,11 @@ export default function AnimatedBackground({
           baseW: el.offsetWidth,
           baseLeft: el.offsetLeft,
           baseTop: el.offsetTop,
-          periodMs: mint ? 30000 : 24000,
+          periodMs: mint ? 28000 : 24000,
           breathPeriodMs: mint ? 15000 : 12000,
+          phaseOffset: mint ? 0.22 : 0,
           colors: mint ? ORB_COLORS.mint : ORB_COLORS.amber,
-          alpha: mint ? [0.42, 0.16] : [0.5, 0.18],
+          alpha: mint ? [0.46, 0.18] : [0.5, 0.18],
         })
       })
 
@@ -487,7 +489,7 @@ export default function AnimatedBackground({
 
     const applyOrbs = (elapsedMs: number) => {
       for (const spec of orbSpecs) {
-        const phase = (elapsedMs / spec.periodMs) % 1
+        const phase = (elapsedMs / spec.periodMs + spec.phaseOffset) % 1
         let r = 0
         let g = 0
         let b = 0
