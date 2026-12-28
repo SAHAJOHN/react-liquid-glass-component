@@ -1,0 +1,79 @@
+{
+  "generatedAt": "2026-12-27T20:46:26.150Z",
+  "commit": "50e20d1",
+  "url": "http://127.0.0.1:3101/",
+  "samples": [
+    {
+      "generatedAt": "2026-12-27T20:46:02.831Z",
+      "commit": "50e20d1",
+      "viewport": {
+        "label": "mobile",
+        "width": 390,
+        "height": 844,
+        "dpr": 3
+      },
+      "package": {
+        "jsGzipBytes": 139217,
+        "cssGzipBytes": 1870,
+        "tarballBytes": 294824,
+        "fileCount": 17,
+        "runtimeDependencies": [
+          "html2canvas"
+        ]
+      },
+      "idle": {
+        "rafCount": 897,
+        "mutations": 0,
+        "heapMB": 6.887
+      },
+      "interaction": {
+        "bottomTab": {
+          "mutations": 1567,
+          "longTasks": 0,
+          "slowFrames": 0
+        },
+        "segmented": {
+          "mutations": 1709,
+          "longTasks": 0,
+          "slowFrames": 0
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-27T20:46:25.780Z",
+      "commit": "50e20d1",
+      "viewport": {
+        "label": "desktop",
+        "width": 1920,
+        "height": 1200,
+        "dpr": 1
+      },
+      "package": {
+        "jsGzipBytes": 139217,
+        "cssGzipBytes": 1870,
+        "tarballBytes": 294824,
+        "fileCount": 17,
+        "runtimeDependencies": [
+          "html2canvas"
+        ]
+      },
+      "idle": {
+        "rafCount": 897,
+        "mutations": 0,
+        "heapMB": 6.495
+      },
+      "interaction": {
+        "bottomTab": {
+          "mutations": 0,
+          "longTasks": 0,
+          "slowFrames": 0
+        },
+        "segmented": {
+          "mutations": 1710,
+          "longTasks": 0,
+          "slowFrames": 0
+        }
+      }
+    }
+  ]
+}

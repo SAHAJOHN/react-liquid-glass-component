@@ -55,10 +55,11 @@ describe('managed LiquidGlass option stability', () => {
     rerenderGlass({ tint, glareFactor: 91 })
     rerenderGlass({ glassColor: '#fff', backgroundOpacity: 0 })
 
-    expect(controller.register).toHaveBeenCalledTimes(4)
-    expect(cleanups).toHaveLength(4)
-    expect(cleanups.slice(0, 3).every((cleanup) => cleanup.mock.calls.length === 1)).toBe(true)
-    expect(controller.register).toHaveBeenLastCalledWith(
+    expect(controller.register).toHaveBeenCalledTimes(1)
+    expect(cleanups).toHaveLength(1)
+    expect(cleanups[0]).not.toHaveBeenCalled()
+    expect(controller.update).toHaveBeenCalledTimes(3)
+    expect(controller.update).toHaveBeenLastCalledWith(
       expect.any(HTMLElement),
       expect.objectContaining({ legacyTint: true })
     )
@@ -88,7 +89,8 @@ describe('managed LiquidGlass option stability', () => {
     )
 
     rerenderGlass({ thickness: 40, displace: 4, distortionScale: -90, refThickness: 12 })
-    expect(controller.register).toHaveBeenLastCalledWith(
+    expect(controller.register).toHaveBeenCalledTimes(1)
+    expect(controller.update).toHaveBeenLastCalledWith(
       expect.any(HTMLElement),
       expect.objectContaining({ studio: expect.objectContaining({ refThickness: 12 }) })
     )

@@ -62,6 +62,7 @@ export const LiquidGlassScene = forwardRef<HTMLDivElement, LiquidGlassSceneProps
     const glasses = useRef(new Map<HTMLElement, GlassOptions>())
     const invalidate = useRef<() => void>(() => {})
     const repaint = useRef<() => void>(() => {})
+    const refresh = useRef<(element: HTMLElement) => boolean>(() => false)
     const layered = foreground === 'layered' && presentation === 'scene' && canvasContainer === undefined
     const attached =
       foreground === 'attached' && presentation === 'glass-only' && canvasContainer === undefined
@@ -79,6 +80,11 @@ export const LiquidGlassScene = forwardRef<HTMLDivElement, LiquidGlassSceneProps
         },
         update(element, options) {
           glasses.current.set(element, options)
+          if (element.hasAttribute('data-liquid-glass-fast-pane') && refresh.current(element)) return
+          invalidate.current()
+        },
+        refresh(element) {
+          if (element.hasAttribute('data-liquid-glass-fast-pane') && refresh.current(element)) return
           invalidate.current()
         },
         repaint() {
@@ -103,6 +109,7 @@ export const LiquidGlassScene = forwardRef<HTMLDivElement, LiquidGlassSceneProps
       glasses,
       invalidate,
       repaint,
+      refresh,
       background,
       maxPixelRatio,
       maxCanvasPixels,

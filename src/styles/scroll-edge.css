@@ -36,7 +36,18 @@
   position: absolute;
   pointer-events: none;
   isolation: isolate;
-  transition: opacity 0.3s ease-out;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :where(.scroll-edge) .scroll-edge__overlay {
+    transition: opacity 0.3s ease-out;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(.scroll-edge) .scroll-edge__overlay {
+    transition: none;
+  }
 }
 
 :where(.scroll-edge) .scroll-edge__overlay--hoverable {

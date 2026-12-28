@@ -23,6 +23,7 @@ import {
 import { createSceneRenderer } from './renderer'
 import { accelerateScene } from './accelerated-scene'
 import { createFrameCadence } from './frame-cadence'
+import { patchFastClipScene, patchFastPaneScene } from './fast-pane'
 import { samplingBoundaryChanged, validSamplingRegion } from './sampling-boundary'
 import { isSupportedIndividualTranslate } from './translate'
 import { createAnimationMeasurements, hasRelevantAnimations } from './animation-relevance'
@@ -49,6 +50,7 @@ interface Options {
   glasses: MutableRefObject<Map<HTMLElement, GlassOptions>>
   invalidate: MutableRefObject<() => void>
   repaint: MutableRefObject<() => void>
+  refresh?: MutableRefObject<(element: HTMLElement) => boolean>
   background: string | undefined
   maxPixelRatio: number
   maxCanvasPixels: number
@@ -203,6 +205,7 @@ export function useScene(options: Options): void {
     glasses,
     invalidate,
     repaint,
+    refresh,
     background,
     maxPixelRatio,
     maxCanvasPixels,
@@ -316,6 +319,32 @@ export function useScene(options: Options): void {
       needsRepaint = true
       start()
     }
+    refresh?.current &&
+      (refresh.current = (element: HTMLElement) => {
+        if (!compiled || compiled.issues.length || !renderer) return false
+        if (presentation !== 'scene') return false
+        const options = glasses.current.get(element)
+        if (!options || !element.hasAttribute('data-liquid-glass-fast-pane')) return false
+        const frame = {
+          scrollX: window.scrollX,
+          scrollY: window.scrollY,
+          pixelRatio: window.devicePixelRatio || 1,
+        }
+        let updated = patchFastPaneScene(compiled, element, options, frame)
+        if (!updated) return false
+        const clipElements = Array.from(
+          host.querySelectorAll<HTMLElement>('[data-liquid-glass-fast-clip]')
+        )
+        if (clipElements.length) {
+          const clipped = patchFastClipScene(updated, clipElements, frame)
+          if (clipped) updated = clipped
+        }
+        compiled = updated
+        renderer.setScene(updated.scene)
+        needsRepaint = true
+        start()
+        return true
+      })
 
     const report = (state: LiquidGlassSceneStatus) => {
       let showLayeredOutput =
@@ -1317,10 +1346,20 @@ export function useScene(options: Options): void {
       }
     }
 
+    const isFastPaneStyleMutation = (record: MutationRecord) => {
+      if (record.type !== 'attributes' || record.attributeName !== 'style') return false
+      const target = record.target
+      return (
+        target instanceof Element &&
+        target.closest('[data-liquid-glass-fast-pane], [data-liquid-glass-fast-clip]') !== null &&
+        host.contains(target)
+      )
+    }
     const mutation = new MutationObserver((records) => {
       if (
         records.some(
           (record) =>
+            !isFastPaneStyleMutation(record) &&
             record.target !== output &&
             !output.contains(record.target) &&
             !(
@@ -1420,9 +1459,17 @@ export function useScene(options: Options): void {
     window.visualViewport?.addEventListener('scroll', onVisualViewportChange)
     document.addEventListener('visibilitychange', onVisibility)
     document.fonts?.addEventListener('loadingdone', markDirty)
-    const colorScheme =
-      typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : undefined
-    colorScheme?.addEventListener('change', markDirty)
+    const preferenceQueries =
+      typeof matchMedia === 'function'
+        ? [
+            '(prefers-color-scheme: dark)',
+            '(prefers-reduced-motion: reduce)',
+            '(prefers-reduced-transparency: reduce)',
+            '(prefers-contrast: more)',
+            '(forced-colors: active)',
+          ].map((query) => matchMedia(query))
+        : []
+    for (const query of preferenceQueries) query.addEventListener('change', markDirty)
     void document.fonts?.ready.then(() => {
       if (!disposed) markDirty()
     })
@@ -1456,7 +1503,7 @@ export function useScene(options: Options): void {
       window.visualViewport?.removeEventListener('scroll', onVisualViewportChange)
       document.removeEventListener('visibilitychange', onVisibility)
       document.fonts?.removeEventListener('loadingdone', markDirty)
-      colorScheme?.removeEventListener('change', markDirty)
+      for (const query of preferenceQueries) query.removeEventListener('change', markDirty)
       output.removeEventListener('webglcontextlost', onLost)
       output.removeEventListener('webglcontextrestored', onRestored)
       renderer?.dispose()
@@ -1464,6 +1511,7 @@ export function useScene(options: Options): void {
       viewportCompiler?.dispose()
       invalidate.current = () => {}
       repaint.current = () => {}
+      if (refresh) refresh.current = () => false
       host.removeAttribute('data-liquid-glass-scene-ready')
       host.removeAttribute('data-liquid-glass-scene-pending')
       host.removeAttribute('data-liquid-glass-layered-visible')
@@ -1475,6 +1523,7 @@ export function useScene(options: Options): void {
     glasses,
     invalidate,
     repaint,
+    refresh,
     background,
     maxPixelRatio,
     maxCanvasPixels,

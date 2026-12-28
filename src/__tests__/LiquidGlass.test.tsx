@@ -2,7 +2,6 @@ import { afterEach, describe, it, expect, vi } from 'vitest'
 import { act, render, screen } from '@testing-library/react'
 import { createRef } from 'react'
 import { LiquidGlass } from '../LiquidGlass'
-import * as capture from '../backdrop-capture'
 import * as renderer from '../webgl-refraction'
 import { LiquidGlassSceneContext } from '../scene/context'
 import { SceneStyles } from '../styles'
@@ -51,58 +50,105 @@ describe('LiquidGlass', () => {
     expect(root).toHaveClass('liquid-glass--svg')
   })
 
-  it('uses the CSS glass treatment in WebKit even when the URL syntax parses', () => {
+  it('uses the CSS frost and rim fallback in WebKit for unmarked DOM', () => {
     vi.stubGlobal('CSS', { supports: (property: string) => property === '-webkit-touch-callout' })
     vi.spyOn(renderer, 'createWebGLRefraction').mockReturnValue(null)
     const { container } = render(<LiquidGlass>x</LiquidGlass>)
     const root = container.firstChild as HTMLElement
     expect(root).toHaveClass('liquid-glass--fallback')
+    expect(root).not.toHaveClass('liquid-glass--media')
+    expect(root).not.toHaveClass('liquid-glass--webgl')
   })
 
-  it('shows the refracted capture only after the WebGL renderer succeeds and cleans up', () => {
+  it('detects WebKit from the Safari user agent even without the callout hook', () => {
+    vi.stubGlobal('CSS', { supports: () => false })
+    vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15'
+    )
+    vi.spyOn(renderer, 'createWebGLRefraction').mockReturnValue(null)
+    const { container } = render(<LiquidGlass>x</LiquidGlass>)
+    const root = container.firstChild as HTMLElement
+    expect(root).toHaveClass('liquid-glass--fallback')
+    expect(root).not.toHaveClass('liquid-glass--svg')
+  })
+
+  function setupBackdropImage() {
     vi.stubGlobal('CSS', { supports: (property: string) => property === '-webkit-touch-callout' })
+    const image = document.createElement('img')
+    Object.defineProperties(image, {
+      complete: { configurable: true, value: true },
+      naturalWidth: { configurable: true, value: 100 },
+      naturalHeight: { configurable: true, value: 100 },
+    })
+    image.setAttribute('data-liquid-glass-backdrop', '')
+    vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 200))
+    document.body.append(image)
+    const context = {
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      drawImage: vi.fn(),
+    }
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+      kind: string
+    ) {
+      return kind === '2d' ? (context as unknown as CanvasRenderingContext2D) : null
+    } as typeof HTMLCanvasElement.prototype.getContext)
+    return { image, context }
+  }
+
+  function stubFrames() {
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.push(callback)
+      return frames.length
+    })
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+    const flush = () =>
+      act(() => {
+        const pending = frames.splice(0)
+        pending.forEach((callback) => callback(100))
+      })
+    return { frames, flush }
+  }
+
+  it('renders the media optics canvas only after the WebGL renderer succeeds and cleans up', () => {
+    const { image } = setupBackdropImage()
+    const { flush } = stubFrames()
     const draw = vi.fn().mockReturnValue(true)
     const dispose = vi.fn()
-    const unsubscribe = vi.fn()
     vi.spyOn(renderer, 'createWebGLRefraction').mockReturnValue({ render: draw, dispose })
-    let deliver: ((image: HTMLCanvasElement | null) => void) | undefined
-    vi.spyOn(capture, 'subscribeBackdrop').mockImplementation((listener) => {
-      deliver = listener
-      return unsubscribe
-    })
     const { container, unmount } = render(<LiquidGlass>Content</LiquidGlass>)
     const root = container.firstChild as HTMLElement
+    vi.spyOn(root, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 20, 120, 60))
+    expect(root).toHaveClass('liquid-glass--media')
     expect(root).not.toHaveClass('liquid-glass--webgl')
-    act(() => deliver?.(document.createElement('canvas')))
-    expect(draw).toHaveBeenCalledOnce()
+    act(() => window.dispatchEvent(new Event('resize')))
+    flush()
+    expect(draw).toHaveBeenCalled()
     expect(root).toHaveClass('liquid-glass--webgl')
     expect(screen.getByText('Content')).toBeInTheDocument()
-    act(() => deliver?.(null))
-    expect(root).not.toHaveClass('liquid-glass--webgl')
     unmount()
-    expect(unsubscribe).toHaveBeenCalledOnce()
     expect(dispose).toHaveBeenCalledOnce()
+    image.remove()
   })
 
-  it('redraws changed optics without recreating the renderer or capture subscription', () => {
-    vi.stubGlobal('CSS', { supports: (property: string) => property === '-webkit-touch-callout' })
+  it('redraws changed optics without recreating the renderer', () => {
+    const { image } = setupBackdropImage()
+    const { flush } = stubFrames()
     const draw = vi.fn().mockReturnValue(true)
     const dispose = vi.fn()
-    const unsubscribe = vi.fn()
     const create = vi
       .spyOn(renderer, 'createWebGLRefraction')
       .mockReturnValue({ render: draw, dispose })
-    let deliver: ((image: HTMLCanvasElement | null, generation?: number) => void) | undefined
-    const subscribe = vi.spyOn(capture, 'subscribeBackdrop').mockImplementation((listener) => {
-      deliver = listener
-      return unsubscribe
-    })
-    const { rerender, unmount } = render(<LiquidGlass distortionScale={-180}>Content</LiquidGlass>)
-    const source = document.createElement('canvas')
-    act(() => deliver?.(source, 12))
+    const { container, rerender, unmount } = render(<LiquidGlass distortionScale={-180}>Content</LiquidGlass>)
+    const root = container.firstChild as HTMLElement
+    vi.spyOn(root, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 20, 120, 60))
+    act(() => window.dispatchEvent(new Event('resize')))
+    flush()
     expect(draw).toHaveBeenCalledWith(
-      source,
-      expect.objectContaining({ distortionScale: -180, frameId: 12 })
+      expect.any(HTMLCanvasElement),
+      expect.objectContaining({ distortionScale: -180 })
     )
 
     rerender(
@@ -111,51 +157,42 @@ describe('LiquidGlass', () => {
       </LiquidGlass>
     )
     expect(draw).toHaveBeenLastCalledWith(
-      source,
-      expect.objectContaining({ distortionScale: -260, redOffset: 8, frameId: 12 })
+      expect.any(HTMLCanvasElement),
+      expect.objectContaining({ distortionScale: -260, redOffset: 8 })
     )
     expect(create).toHaveBeenCalledOnce()
-    expect(subscribe).toHaveBeenCalledOnce()
     expect(dispose).not.toHaveBeenCalled()
-    expect(unsubscribe).not.toHaveBeenCalled()
 
-    act(() => deliver?.(null))
-    draw.mockClear()
-    rerender(<LiquidGlass distortionScale={-200}>Content</LiquidGlass>)
-    expect(draw).not.toHaveBeenCalled()
     unmount()
     expect(dispose).toHaveBeenCalledOnce()
-    expect(unsubscribe).toHaveBeenCalledOnce()
+    image.remove()
   })
 
-  it('redraws at the new viewport position when the page scrolls without a new source frame', () => {
-    vi.stubGlobal('CSS', { supports: (property: string) => property === '-webkit-touch-callout' })
-    let scheduled: FrameRequestCallback | undefined
-    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
-      scheduled = callback
-      return 1
-    })
-    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+  it('redraws the sampled viewport region when the page scrolls', () => {
+    const { image, context } = setupBackdropImage()
+    const { flush } = stubFrames()
     const draw = vi.fn().mockReturnValue(true)
     vi.spyOn(renderer, 'createWebGLRefraction').mockReturnValue({ render: draw, dispose: vi.fn() })
-    let deliver: ((image: HTMLCanvasElement | null, generation?: number) => void) | undefined
-    vi.spyOn(capture, 'subscribeBackdrop').mockImplementation((listener) => {
-      deliver = listener
-      return vi.fn()
-    })
     const { container, unmount } = render(<LiquidGlass>Content</LiquidGlass>)
     const root = container.firstChild as HTMLElement
     const rect = vi
       .spyOn(root, 'getBoundingClientRect')
       .mockReturnValue(new DOMRect(10, 80, 200, 100))
-    const source = document.createElement('canvas')
-    act(() => deliver?.(source, 1))
+    act(() => window.dispatchEvent(new Event('resize')))
+    flush()
+    const first = draw.mock.calls.length
+    expect(first).toBeGreaterThan(0)
+    const calls = context.drawImage.mock.calls
+    const drawnBefore = calls[calls.length - 1]
     rect.mockReturnValue(new DOMRect(10, 20, 200, 100))
     act(() => window.dispatchEvent(new Event('scroll')))
-    expect(scheduled).toBeDefined()
-    act(() => scheduled?.(100))
-    expect(draw).toHaveBeenLastCalledWith(source, expect.objectContaining({ top: 20, frameId: 1 }))
+    flush()
+    expect(draw.mock.calls.length).toBeGreaterThan(first)
+    const afterCalls = context.drawImage.mock.calls
+    const drawnAfter = afterCalls[afterCalls.length - 1]
+    expect(drawnAfter?.[2]).not.toBe(drawnBefore?.[2])
     unmount()
+    image.remove()
   })
 
   it('forwards ref to root div element', () => {

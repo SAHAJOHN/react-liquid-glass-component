@@ -4,7 +4,7 @@ project: 'react-liquid-glass-component'
 type: 'architecture'
 status: '✅ Active'
 last_updated: '2026-06-21'
-ai_context: 'Internal architecture of the LiquidGlass component. SVG filter pipeline, fallback chain, resize handling, auto width/height, and SSR considerations.'
+ai_context: 'Internal architecture of LiquidGlass. SVG filter pipeline, standalone media optics, scene compiler, fallback chain and SSR considerations.'
 related:
   - 'api'
   - 'setup'
@@ -93,17 +93,34 @@ On mount, the component checks the SVG backdrop-filter syntax and uses a WebKit-
 - CSS custom properties `--glass-frost` and `--glass-saturation` configure the glass
 - Multiple inset/ambient box-shadows for depth
 
-### Tier 2: WebGL DOM capture (`liquid-glass--webgl`)
+### Tier 2: Marked media optics on WebKit (`liquid-glass--media` and `liquid-glass--webgl`)
 
-- WebKit panes share a periodically refreshed viewport capture and one WebGL context
-- html2canvas reconstructs DOM, including best-effort video frames and animation styles; it is not a compositor screenshot
-- Cross-origin/protected media and unsupported CSS can be absent or inaccurate; frame rate depends on capture cost
-- If capture or WebGL fails, the CSS fallback remains active
+- Standalone glass resolves a backdrop element marked with `data-liquid-glass-backdrop` through
+  `src/backdrop-target.ts`. The topmost marked element in document order whose painted box
+  contains the glass center and sits behind the glass wins. Legacy `="canvas"` and `="video"`
+  values resolve too.
+- Images sample into a viewport region canvas and render through the shared WebGL refraction
+  path. Videos drive updates from `requestVideoFrameCallback` with an rAF fallback. Canvases
+  update from rAF while live.
+- Sampling stops while the document is hidden, while the pane is offscreen, and for video while
+  paused or ended. A canvas marked `data-liquid-glass-static` paints once and stops.
+- There is no html2canvas or full-page DOM capture path. The package has zero runtime
+  dependencies. If WebGL creation or rendering fails, the CSS fallback stays active.
 
 ### Tier 3: CSS `backdrop-filter` (`liquid-glass--fallback`)
 
-- Subtle backdrop blur, saturation, and tint
-- This approximates glass and does not displace the backdrop
+- Subtle backdrop blur, saturation, tint and a lit rim
+- Used for WebKit unmarked DOM and fallback cases; it approximates glass without displacing the
+  backdrop
+
+### Managed scene path
+
+`LiquidGlassScene` compiles supported DOM into a snapshot and draws every pane through the
+shared WebGL scene renderer. `src/scene/media-optics` is standalone only; inside a scene, live
+canvases and videos are sampled by the scene compiler unless a canvas carries
+`data-liquid-glass-static`, which paints it once into a sprite snapshot. Glass panes marked
+`data-liquid-glass-fast-pane` can patch their compiled rectangle and optics through the scene
+controller without a DOM recompile; the packaged control lens panes use this fast path.
 
 ### Tier 4: No `backdrop-filter` support (`@supports not`)
 

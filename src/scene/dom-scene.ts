@@ -2761,6 +2761,10 @@ export function createSceneCompiler(
               ...(studio ? { studio } : {}),
               ...(glass.nativeLayer ? { nativeLayer: glass.nativeLayer } : {}),
               ...(glass.glareOffset ? { glareOffset: glass.glareOffset } : {}),
+              ...(element instanceof HTMLElement &&
+              element.hasAttribute('data-liquid-glass-fast-pane')
+                ? { owner: element }
+                : {}),
             })
           } else if (
             visible &&
@@ -3306,6 +3310,62 @@ export function createSceneCompiler(
               y: rect.y + top * geometry.scaleY,
               width: Math.max(0, rect.width - (left + right) * geometry.scaleX),
               height: Math.max(0, rect.height - (top + bottom) * geometry.scaleY),
+            }
+            if (
+              element instanceof HTMLCanvasElement &&
+              element.hasAttribute('data-liquid-glass-static')
+            ) {
+              const contentWidth = Math.max(0, mediaRect.width / geometry.scaleX)
+              const contentHeight = Math.max(0, mediaRect.height / geometry.scaleY)
+              const intrinsicWidth = element.width
+              const intrinsicHeight = element.height
+              if (
+                contentWidth <= 0 ||
+                contentHeight <= 0 ||
+                intrinsicWidth <= 0 ||
+                intrinsicHeight <= 0
+              ) {
+                issues.add('Static canvas has no pixels to paint')
+                return
+              }
+              const ratio = rasterRatio(contentWidth, contentHeight, frame.pixelRatio)
+              const bitmap = document.createElement('canvas')
+              bitmap.width = Math.max(1, Math.ceil(contentWidth * ratio))
+              bitmap.height = Math.max(1, Math.ceil(contentHeight * ratio))
+              const context = bitmap.getContext('2d')
+              if (!context) {
+                issues.add('Static canvas paint context unavailable')
+                return
+              }
+              context.scale(ratio, ratio)
+              let drawWidth = contentWidth
+              let drawHeight = contentHeight
+              if (fit !== 'fill') {
+                const scaleX = contentWidth / intrinsicWidth
+                const scaleY = contentHeight / intrinsicHeight
+                const contain = Math.min(scaleX, scaleY)
+                const scale =
+                  fit === 'cover'
+                    ? Math.max(scaleX, scaleY)
+                    : fit === 'none'
+                      ? 1
+                      : fit === 'scale-down'
+                        ? Math.min(1, contain)
+                        : contain
+                drawWidth = intrinsicWidth * scale
+                drawHeight = intrinsicHeight * scale
+              }
+              const x = ((Number.parseFloat(position[0] ?? '50') || 0) / 100) * (contentWidth - drawWidth)
+              const y = ((Number.parseFloat(position[1] ?? '50') || 0) / 100) * (contentHeight - drawHeight)
+              try {
+                context.drawImage(element, x, y, drawWidth, drawHeight)
+                context.getImageData(0, 0, 1, 1)
+              } catch {
+                issues.add('Static canvas pixels could not be read; check its CORS permission')
+                return
+              }
+              items.push({ kind: 'sprite', ...base(mediaRect, geometry), bitmap })
+              return
             }
             media.push(element)
             items.push({

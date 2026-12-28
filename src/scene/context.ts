@@ -9,6 +9,8 @@ export interface SceneController {
   register(element: HTMLElement, options: GlassOptions): () => void
   update(element: HTMLElement, options: GlassOptions): void
   repaint(): void
+  /** Re-measure a `data-liquid-glass-fast-pane` pane without recompiling the scene. */
+  refresh?(element: HTMLElement): void
 }
 
 export const LiquidGlassSceneContext = createContext<SceneController | null>(null)

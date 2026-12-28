@@ -84,6 +84,8 @@ export type SceneGlass = SceneBase & {
   lensMaterial?: 'regular' | 'clear'
   studio?: GlassStudioProps
   glareOffset?: { current: number }
+  /** Fast-path panes keep their DOM owner so updates can patch this item without recompiling. */
+  owner?: Element
   map?: { bitmap: HTMLCanvasElement; xChannel: 0 | 1 | 2; yChannel: 0 | 1 | 2 }
 }
 export type SceneBackdrop = SceneBase & {

@@ -3,8 +3,8 @@ title: 'Setup & Workflow'
 project: 'react-liquid-glass-component'
 type: 'reference'
 status: '✅ Active'
-last_updated: '2026-11-08'
-ai_context: 'Development setup, build pipeline, testing, and npm publish workflow for react-liquid-glass-component.'
+last_updated: '2026-12-28'
+ai_context: 'Development setup, build pipeline, testing, dist contract checks, and npm publish workflow for react-liquid-glass-component.'
 related:
   - 'architecture'
 tags:
@@ -152,11 +152,13 @@ npm run lint
 | `dist/index.d.ts` / `dist/index.d.cts`             | Main TypeScript declarations                                   | —    |
 | `dist/scroll-edge.d.ts` / `dist/scroll-edge.d.cts` | ScrollEdge declarations                                        | —    |
 
-Bundles are tree-shaken and minified. Source maps are disabled. `react`, `react-dom`, and
-`html2canvas` are externalized by tsup. React and React DOM remain peer dependencies, while
-html2canvas is a package dependency. The library's component CSS is bundled with the component
-output; `react-liquid-glass-component/styles.css` is also available when a consumer wants to load
-the static rules explicitly. Each standalone `LiquidGlass` and each `ScrollEdge` renders its own
+Bundles are tree-shaken and minified. Source maps are disabled. `react` and `react-dom` are
+externalized by tsup and remain peer dependencies. The package has zero runtime dependencies.
+The build prepends `'use client';` to both ESM and CJS entry files; run
+`node scripts/check-dist.mjs` to verify the directive prologue, public exports, empty runtime
+dependency list and absence of html2canvas references. The library's component CSS is bundled
+with the component output; `react-liquid-glass-component/styles.css` is also available when a
+consumer wants to load the static rules explicitly. Each standalone `LiquidGlass` and each `ScrollEdge` renders its own
 static `<style>` tag; managed panes inside one `LiquidGlassScene` share the scene's style tag. The
 components still use dynamic `style` attributes, so this import does not suppress those tags or
 satisfy a CSP that blocks inline style attributes. Set `includeStyles={false}` on each standalone

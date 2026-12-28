@@ -350,3 +350,60 @@ typecheck, lint, all 1583 tests, the webpack demo build, and
 `verify-scene-shadow`, and `verify-showcase-renderer` scripts pass.
 `verify-managed-scene` fails its unchanged text-cache assertion at HEAD before
 this pass as well.
+
+## Parity push pass on 2026-12-28
+
+This pass adds packaged `SegmentedControl` and `TabBar`, standalone media optics,
+static scene canvas opt-in, public CSS tokens and accessibility media queries, and
+removes the html2canvas runtime dependency. The scroll workload was not the target
+of new optimization work; the gate results below record parity honestly.
+
+### Runtime and interaction samples
+
+`scripts/measure-parity.mjs` compared a clean `50e20d1` demo with published 0.4.25
+against the current build. Both were served locally and measured with the same
+workload at 390x844 DPR 3 and 1920x1200.
+
+| Metric | Baseline | Current | Change |
+| --- | ---: | ---: | ---: |
+| Idle rAF requests, desktop (5 s) | 897 | 897 | 0 |
+| Idle scene mutations, both viewports | 0 | 0 | 0 |
+| Bottom tab drag mutations, mobile | 1567 | 895 | -42.9% |
+| Segmented drag mutations, mobile | 1709 | 909 | -46.8% |
+| Segmented drag mutations, desktop | 1710 | 918 | -46.3% |
+| Drag long tasks / slow frames (>32 ms) | 0 / 0 | 0 / 0 | parity |
+| ESM gzip total (bytes) | 139217 | 145978 | +4.86% |
+| CSS gzip (bytes) | 1870 | 3030 | +62.03% |
+| Tarball bytes / files | 294824 / 17 | 312681 / 17 | +6.06% |
+| Runtime dependencies | `html2canvas` | none | removed |
+
+Heap used is a single post-run sample and varied between 6.2 and 8.8 MB across
+identical runs, so small heap differences are noise rather than a trend. Idle rAF
+requests stay around 900 per 5 seconds because the demo's live background canvas
+keeps the scene loop alive by design.
+
+Fast path evidence from the demo drag at 1920x1200: 90 scene frame submissions
+produced 2 to 3 unique scene generations (initial compile, focus on press, selection
+commit). The baseline produced 90 unique generations for the same 90 frames.
+
+Static scene canvas lab check: 0 rAF requests and 0 scene mutations over 10
+seconds after settling with `data-liquid-glass-static`.
+
+### Perf gate comparison
+
+Three-run browser comparison used the same scroll workload on the baseline demo
+(3101) and current demo (3100):
+
+| Metric | Baseline 0.4.25 demo | Current | Delta | Rule | Result |
+| --- | ---: | ---: | ---: | --- | --- |
+| `frameWorkP95` median (ms) | 5.3 | 5.2 | -1.89% | At least -5% | FAIL |
+| `rafP95` median (ms) | 16.8 | 16.7 | -0.60% | Max +5% | PASS |
+| `heapUsedMB` median | 6.53 | 7.54 | +15.57% | Max +10% | FAIL |
+| `fallbackFrames` median | 0 | 0 | 0 | Not higher | PASS |
+| Bundle gzip vs 0.4.18 (bytes) | 136759 | 145978 | +6.74% | Max +2% | FAIL |
+
+The strict gate verdict is FAIL: the pass did not claim a 5% scroll frame-work
+improvement, the heap guard failed in this sample set while parity runs varied
+widely, and the bundle grew for the new controls, CSS tokens and accessibility
+rules. No scroll regression was measured in the primary or RAF metrics. Release
+steps stay pending user order.

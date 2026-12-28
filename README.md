@@ -17,13 +17,16 @@ Sites using the library include [KA Technology](https://dev.kacorptech.com/) and
 
 ## For AI agents
 
-If you are an AI coding agent integrating this library, read [AGENT-GUIDE.md](AGENT-GUIDE.md) in the installed package before writing scene code. The non-negotiable rules:
+If you are an AI coding agent integrating this library, read [AGENT-GUIDE.md](AGENT-GUIDE.md) in the installed package before writing UI code. The non-negotiable rules:
 
+- Built entries carry `"use client"` and the package has zero runtime dependencies. You can import the components directly in Next.js App Router files; keep interactive children in Client Components.
 - Background layers that must appear inside glass must live **inside** `LiquidGlassScene`. The scene canvas paints an opaque snapshot, so fixed siblings behind the scene root are covered.
 - Never write DOM styles every frame inside a scene. A `MutationObserver` recompiles the whole scene on any descendant style change. Animate inside a `<canvas>` instead (live media is sampled without mutations), or with compiler-safe CSS animations.
+- Mark non-animated canvases inside a scene with `data-liquid-glass-static` so they paint once and the scene can stop scheduling frames.
 - CSS animations inside a scene may only use translate transforms and plain-number opacity. `scale()`, `calc(var(...))` in keyframes, filters, masks, and rotated DOM text send the scene to native fallback.
 - Budget live media: one background canvas with DPR capped at 1.5, and deliberate `maxPixelRatio` / `maxCanvasPixels` scene caps. A live canvas or video keeps the renderer running every frame and heats phones.
-- Honor `prefers-reduced-motion` with a static first frame and stopped loops.
+- For standalone glass on WebKit, mark an `img`, `video` or `canvas` behind it with `data-liquid-glass-backdrop`. Chromium refracts unmarked DOM with the SVG backdrop filter. WebKit unmarked DOM shows frost and rim without the bend.
+- Honor `prefers-reduced-motion`, reduced transparency, increased contrast and forced colors. Packaged controls and scene preferences include support for all four.
 
 Full guide: [AGENT-GUIDE.md](AGENT-GUIDE.md). Complete API reference: [docs/knowledge/api.md](https://github.com/SAHAJOHN/react-liquid-glass-component/blob/main/docs/knowledge/api.md).
 
@@ -35,7 +38,7 @@ Install the package with React 18 or newer and React DOM 18 or newer:
 npm install react-liquid-glass-component
 ```
 
-The library supplies its own CSS. No stylesheet import or `styled-components` dependency is required for the default setup. In Next.js App Router, use the components from a client component.
+The library supplies its own CSS. No stylesheet import or `styled-components` dependency is required for the default setup. Built entries include the `"use client"` directive, so App Router files can import them directly. Interactive children and callbacks still need a Client Component.
 
 ## Quick start
 
@@ -56,6 +59,53 @@ export function Card() {
 ```
 
 `width` and `height` default to `auto`. Use props, `className`, or `style` to size the surface. Children remain regular React elements.
+
+## Packaged controls
+
+`SegmentedControl` and `TabBar` ship with keyboard support, roving tabindex, pointer scrubbing, spring motion, reduced-motion snapping and glass panes. They work standalone or inside a `LiquidGlassScene`.
+
+```tsx
+import { SegmentedControl, TabBar } from 'react-liquid-glass-component'
+
+export function Controls() {
+  return (
+    <>
+      <SegmentedControl
+        aria-label="Edge thickness"
+        defaultValue="bold"
+        items={[
+          { value: 'light', label: 'Light' },
+          { value: 'bold', label: 'Bold' },
+          { value: 'max', label: 'Max' },
+        ]}
+      />
+      <TabBar
+        aria-label="Main sections"
+        defaultValue="home"
+        items={[
+          { value: 'home', label: 'Home', href: '/' },
+          { value: 'docs', label: 'Docs', href: '/docs' },
+        ]}
+      />
+    </>
+  )
+}
+```
+
+Both accept `items`, controlled `value` or `defaultValue`, `onValueChange` and `glassProps`. `TabBar` also accepts `link` for router links and `minimized` for the collapsed scroll state. Theme the controls and lens with the `--liquid-glass-*` tokens, including `--liquid-glass-accent`, `--liquid-glass-lens-tint`, `--liquid-glass-radius` and `--liquid-glass-focus-ring`. The stylesheet also handles reduced transparency, increased contrast, forced colors and reduced motion.
+
+## Standalone backdrops
+
+On Chromium, standalone `LiquidGlass` refracts whatever DOM sits behind it through an SVG backdrop filter. On WebKit, unmarked DOM panes show a CSS frost and rim without the bend. Mark an `img`, `video` or `canvas` behind standalone glass with `data-liquid-glass-backdrop` to sample it through the WebGL media optics path on WebKit:
+
+```tsx
+<div style={{ position: 'relative' }}>
+  <img src="/photo.jpg" alt="" data-liquid-glass-backdrop="" style={{ width: 480, height: 300, objectFit: 'cover' }} />
+  <LiquidGlass style={{ position: 'absolute', inset: '72px 120px' }}>Optics</LiquidGlass>
+</div>
+```
+
+Marked videos stop sampling while paused, ended, hidden or offscreen. Marked canvases sample per animation frame; add `data-liquid-glass-static` to paint once and stop. Standalone glass no longer uses html2canvas or full-page DOM captures, and the package has zero runtime dependencies.
 
 ## Refract page content
 
@@ -150,6 +200,8 @@ For a regular scene, the experimental layered mode keeps pane contents as native
 If any pane uses `nativeContent`, enable it on every managed pane in that scene. The page outside the panes is displayed as native HTML, so apply its background in CSS; the `background` prop only sets the captured scene's base color. Layered mode currently supports untransformed, opaque panes without borders or stacking-context ancestors between the pane and scene content. Other overlapping DOM content and shadows extending outside panes can have incorrect stacking; check your layout before using this experimental mode. It copies a snapshot for each visible pane, so test performance on your target devices. Unsupported detected layouts use the normal scene fallback.
 
 Scene rendering supports common text, images, SVG, video, canvas, backgrounds, borders, and layout changes. Some CSS and DOM combinations cannot be captured safely. In that case the scene keeps the original HTML visible and reports `fallback` through `onStatusChange`; the native fallback does not refract the background. Cross-origin media needs CORS permission. See the [scene support and limitations](https://github.com/SAHAJOHN/react-liquid-glass-component/blob/main/docs/knowledge/api.md#liquidglassscene) for the supported single-leaf text effects, color-only image filter, quarter-turned leaf images, bounded blurred image, and regional deferral rules.
+
+Add `data-liquid-glass-static` to a `<canvas>` inside a scene to paint it once into the snapshot instead of sampling it every frame. A scene with only static content stops scheduling animation frames. Redrawing that canvas later requires toggling the attribute or another change that recompiles the scene.
 
 The scene also has a bounded GPU path for grouped artwork. It can capture ordered sprites, solid paints, nested Gaussian blur groups, and proven `backdrop-filter` layers into depth-limited offscreen targets before compositing the result into the glass. A backdrop layer inside a rounded overflow clip can sample the already-painted clipped foreground, then the renderer applies the rounded clip once; this avoids a backdrop crossing the curved edge of the Logistics-style card. The shared GPU budget includes nested targets, blur working targets, backdrop scratch targets, and source textures. A proven inner overflow clip can be isolated as an ordered zero-blur subgroup before the parent blur, subject to the same depth and pixel budgets. Groups containing media, glass panes, unsupported masks, native controls, ambiguous stacking, or effects that cross a backdrop root remain native HTML fallback. This path is internal; consumers still use `LiquidGlassScene` without creating a canvas.
 
@@ -275,7 +327,7 @@ export function Page() {
 
 ## Browser behavior
 
-Managed scenes use WebGL. Standalone surfaces use browser-specific SVG or WebKit capture paths and can fall back to native blur. Performance depends on the page, device, and effects behind the glass; no frame rate is guaranteed.
+Managed scenes and marked standalone media use WebGL. Chromium standalone glass uses an SVG backdrop filter. WebKit standalone glass falls back to CSS frost and rim for unmarked DOM and uses WebGL media optics for marked images, videos and canvases. Performance depends on the page, device, and effects behind the glass; no frame rate is guaranteed.
 
 ## Local development
 
@@ -291,7 +343,7 @@ yarn install
 yarn dev
 ```
 
-The demo uses the published package pinned in `web/package.json` and keeps `styled-components` for its own UI. To test library changes before publishing, use a temporary local package build. See the [setup guide](https://github.com/SAHAJOHN/react-liquid-glass-component/blob/main/docs/knowledge/setup.md).
+The demo normally pins the published package in `web/package.json` and keeps `styled-components` for its own UI. Before a release, it can link the local package with `file:..` so the demo can exercise unreleased exports; restore the published version before deploying. See the [setup guide](https://github.com/SAHAJOHN/react-liquid-glass-component/blob/main/docs/knowledge/setup.md).
 
 ## License
 

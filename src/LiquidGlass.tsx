@@ -12,7 +12,8 @@ import {
   type ElementType,
 } from 'react'
 import { GlassStyles } from './styles'
-import { useWebGLBackdrop } from './use-webgl-backdrop'
+import { resolveBackdropSource, type BackdropSource } from './backdrop-target'
+import { useMediaOptics } from './media-optics'
 import { LiquidGlassSceneContext } from './scene/context'
 import { interactiveGlareOffset, subscribeInteractiveGlare } from './scene/interactive-glare'
 import { createDisplacementMapSvg } from './displacement-map'
@@ -22,6 +23,8 @@ import {
   resolveStudioProps,
   type GlassStudioProps,
 } from './studio-props'
+
+export type StandaloneBackdropMode = 'svg-filter' | 'media-optics' | 'css-fallback'
 
 export interface LiquidGlassProps
   extends HTMLAttributes<HTMLDivElement>, Partial<GlassStudioProps> {
@@ -201,6 +204,7 @@ const LiquidGlass = forwardRef<HTMLDivElement, LiquidGlassProps>((props, forward
   const legacyRadius = props.shapeRadius === undefined && props.borderRadius !== undefined
   for (const key of GLASS_STUDIO_PROP_KEYS) delete rest[key]
   const internalRef = useRef<HTMLDivElement | null>(null)
+  const [rootElement, setRootElement] = useState<HTMLDivElement | null>(null)
   const scene = useContext(LiquidGlassSceneContext)
   const layered = scene?.attached || (!!scene?.layered && nativeContent)
   const nativeLayer = useRef<HTMLCanvasElement>(null)
@@ -216,12 +220,20 @@ const LiquidGlass = forwardRef<HTMLDivElement, LiquidGlassProps>((props, forward
   const filterId = `glass-filter-${uniqueId}`
 
   const [svgSupported, setSvgSupported] = useState<boolean>(false)
-  const [webglEnabled, setWebglEnabled] = useState(false)
+  const [backdropSource, setBackdropSource] = useState<BackdropSource | null>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const webglReady = useWebGLBackdrop({
-    enabled: webglEnabled && !scene,
+  const standaloneMode: StandaloneBackdropMode | null = scene
+    ? null
+    : svgSupported
+      ? 'svg-filter'
+      : backdropSource && backdropSource.kind !== 'element'
+        ? 'media-optics'
+        : 'css-fallback'
+  const webglReady = useMediaOptics({
+    enabled: standaloneMode === 'media-optics',
     root: internalRef,
     canvas: canvasRef,
+    source: standaloneMode === 'media-optics' ? backdropSource : null,
     borderRadius,
     distortionScale,
     redOffset,
@@ -235,16 +247,15 @@ const LiquidGlass = forwardRef<HTMLDivElement, LiquidGlassProps>((props, forward
   const blueChannelRef = useRef<SVGFEDisplacementMapElement>(null)
   const gaussianBlurRef = useRef<SVGFEGaussianBlurElement>(null)
 
-  useEffect(() => {
-    const element = internalRef.current
-    if (!scene || !element) return
-    return scene.register(element, {
+  const sceneOptions = useMemo(() => {
+    if (!scene) return null
+    return {
       radius: borderRadius,
       displacement: [
         distortionScale + redOffset,
         distortionScale + greenOffset,
         distortionScale + blueOffset,
-      ],
+      ] as const,
       blur: Math.max(0, displace),
       saturation,
       color: glassColor ?? '#fff',
@@ -254,7 +265,6 @@ const LiquidGlass = forwardRef<HTMLDivElement, LiquidGlassProps>((props, forward
       lensProfile,
       lensMaterial,
       studio,
-      ...(layered && nativeLayer.current ? { nativeLayer: nativeLayer.current } : {}),
       ...(glareAngleMode === 'interactive' ? { glareOffset: interactiveGlareOffset } : {}),
       legacyTint,
       legacyRadius,
@@ -268,10 +278,9 @@ const LiquidGlass = forwardRef<HTMLDivElement, LiquidGlassProps>((props, forward
         xChannel,
         yChannel,
       },
-    })
+    }
   }, [
     scene,
-    layered,
     borderRadius,
     distortionScale,
     redOffset,
@@ -297,11 +306,37 @@ const LiquidGlass = forwardRef<HTMLDivElement, LiquidGlassProps>((props, forward
     legacyTint,
     legacyRadius,
   ])
+  const latestOptions = useRef<typeof sceneOptions>(null)
+  const appliedOptions = useRef<typeof sceneOptions>(null)
+  useEffect(() => {
+    latestOptions.current = sceneOptions
+  }, [sceneOptions])
+  useEffect(() => {
+    if (!scene || !rootElement) return
+    const options = latestOptions.current
+    if (!options) return
+    const resolved =
+      layered && nativeLayer.current ? { ...options, nativeLayer: nativeLayer.current } : options
+    appliedOptions.current = options
+    return scene.register(rootElement, resolved)
+  }, [scene, rootElement, layered])
+  useEffect(() => {
+    if (!scene || !rootElement || !sceneOptions) return
+    if (appliedOptions.current === sceneOptions) return
+    appliedOptions.current = sceneOptions
+    scene.update(
+      rootElement,
+      layered && nativeLayer.current
+        ? { ...sceneOptions, nativeLayer: nativeLayer.current }
+        : sceneOptions
+    )
+  }, [scene, rootElement, sceneOptions, layered])
 
   /** Merge internal ref + forwarded ref */
   const setRef = useCallback(
     (el: HTMLDivElement | null) => {
       internalRef.current = el
+      setRootElement(el)
       if (typeof forwardedRef === 'function') {
         forwardedRef(el)
       } else if (forwardedRef) {
@@ -383,7 +418,6 @@ const LiquidGlass = forwardRef<HTMLDivElement, LiquidGlassProps>((props, forward
   useEffect(() => {
     if (scene) {
       setSvgSupported(false)
-      setWebglEnabled(false)
       return
     }
     if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -393,9 +427,20 @@ const LiquidGlass = forwardRef<HTMLDivElement, LiquidGlassProps>((props, forward
 
     // WebKit accepts the URL syntax but does not apply SVG backdrop filters.
     // This also covers third-party browsers on iOS, which use WebKit.
-    if (window.CSS?.supports?.('-webkit-touch-callout', 'none')) {
+    const userAgent = typeof navigator === 'undefined' ? '' : navigator.userAgent
+    const webKitUserAgent =
+      /AppleWebKit/i.test(userAgent) &&
+      !/(Chrome|Chromium|Edg|OPR|jsdom)\//i.test(userAgent)
+    const webKitHook =
+      typeof window !== 'undefined' &&
+      typeof (window as unknown as { webkitConvertPointFromNodeToPage?: unknown })
+        .webkitConvertPointFromNodeToPage === 'function'
+    if (
+      window.CSS?.supports?.('-webkit-touch-callout', 'none') ||
+      webKitUserAgent ||
+      webKitHook
+    ) {
       setSvgSupported(false)
-      setWebglEnabled(true)
       return
     }
 
@@ -403,6 +448,44 @@ const LiquidGlass = forwardRef<HTMLDivElement, LiquidGlassProps>((props, forward
     div.style.backdropFilter = `url(#${filterId})`
     setSvgSupported(div.style.backdropFilter !== '')
   }, [filterId, scene])
+
+  useEffect(() => {
+    if (scene || svgSupported) {
+      setBackdropSource(null)
+      return
+    }
+    const element = internalRef.current
+    if (!element || typeof document === 'undefined') return
+    const update = () => {
+      const next = resolveBackdropSource(element)
+      setBackdropSource((previous) => {
+        if (previous === next) return previous
+        if (
+          previous &&
+          next &&
+          previous.kind === next.kind &&
+          previous.element === next.element
+        )
+          return previous
+        return next
+      })
+    }
+    update()
+    const observer = new MutationObserver(update)
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-liquid-glass-backdrop'],
+    })
+    window.addEventListener('resize', update)
+    window.addEventListener('scroll', update, true)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', update)
+      window.removeEventListener('scroll', update, true)
+    }
+  }, [scene, svgSupported, filterId])
 
   const studioTint = `rgba(${studio.tint.r}, ${studio.tint.g}, ${studio.tint.b}, ${Math.round(studio.tint.a * 8000) / 10000})`
   const containerStyle: CSSProperties = {
@@ -426,10 +509,14 @@ const LiquidGlass = forwardRef<HTMLDivElement, LiquidGlassProps>((props, forward
     '--filter-id': `url(#${filterId})`,
   } as CSSProperties
 
+  const modeClass =
+    standaloneMode === 'svg-filter'
+      ? 'liquid-glass--svg'
+      : `liquid-glass--fallback ${standaloneMode === 'media-optics' ? 'liquid-glass--media' : ''}`
   return (
     <Root
       ref={setRef}
-      className={`liquid-glass-root liquid-glass ${svgSupported ? 'liquid-glass--svg' : 'liquid-glass--fallback'} ${webglReady ? 'liquid-glass--webgl' : ''} ${scene ? 'liquid-glass--managed' : ''} ${layered ? 'liquid-glass--layered' : ''} ${className}`}
+      className={`liquid-glass-root liquid-glass ${modeClass} ${webglReady ? 'liquid-glass--webgl' : ''} ${scene ? 'liquid-glass--managed' : ''} ${layered ? 'liquid-glass--layered' : ''} ${className}`}
       style={containerStyle}
       {...rest}
     >

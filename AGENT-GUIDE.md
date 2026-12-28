@@ -2,18 +2,21 @@
 
 This file ships inside the `react-liquid-glass-component` package
 (`node_modules/react-liquid-glass-component/AGENT-GUIDE.md`). If you are an AI
-agent integrating this library, read it before writing scene code. It contains
-only rules verified against the current source or measured in the demo on
-2026-12-27. For complete prop tables use the
+agent integrating this library, read it before writing UI or scene code. It
+describes the current behavior verified against the source and the demo on
+2026-12-28. For complete prop tables use the
 [API reference](https://github.com/SAHAJOHN/react-liquid-glass-component/blob/main/docs/knowledge/api.md).
 
 ## Minimal usage
 
+The built package entries carry `"use client"`, require React and React DOM 18
+or newer, and have zero runtime dependencies. You can import the components in
+Next.js App Router files without a local client wrapper. Interactive children
+and event handlers still belong in a Client Component.
+
 Standalone pane (no managed scene):
 
 ```tsx
-'use client'
-
 import { LiquidGlass } from 'react-liquid-glass-component'
 
 export function Card() {
@@ -21,11 +24,39 @@ export function Card() {
 }
 ```
 
+Packaged controls work standalone or inside a scene:
+
+```tsx
+import { SegmentedControl, TabBar } from 'react-liquid-glass-component'
+
+export function Navigation() {
+  return (
+    <>
+      <SegmentedControl
+        aria-label="Edge thickness"
+        defaultValue="bold"
+        items={[
+          { value: 'light', label: 'Light' },
+          { value: 'bold', label: 'Bold' },
+          { value: 'max', label: 'Max' },
+        ]}
+      />
+      <TabBar
+        aria-label="Main sections"
+        defaultValue="home"
+        items={[
+          { value: 'home', label: 'Home', href: '/' },
+          { value: 'docs', label: 'Docs', href: '/docs' },
+        ]}
+      />
+    </>
+  )
+}
+```
+
 Managed scene (several panes refracting one shared backdrop):
 
 ```tsx
-'use client'
-
 import { LiquidGlass, LiquidGlassScene } from 'react-liquid-glass-component'
 
 export function Page() {
@@ -42,14 +73,35 @@ export function Page() {
 
 Rules:
 
-- In Next.js App Router, import from a client component or a module marked
-  `'use client'`.
 - Background layers that must appear inside the glass have to live inside
   `LiquidGlassScene`. The scene canvas paints an opaque snapshot full-screen,
   so a fixed background rendered behind the scene root is completely covered.
-  Verified by screenshot: a sibling background behind the root was invisible.
 - The `background` prop sets the opaque snapshot base color. It defaults to the
   wrapper or page background.
+
+## Standalone backdrops and browser contract
+
+- Chromium renders standalone glass with the SVG `backdrop-filter` path
+  (`.liquid-glass--svg`). It refracts whatever DOM sits behind the pane and
+  needs no marker.
+- WebKit, including Safari and iOS browsers, cannot apply SVG URL
+  `backdrop-filter`. Unmarked DOM panes render the CSS frost and rim fallback
+  (`.liquid-glass--fallback`) without bending the backdrop.
+- Mark an `img`, `video` or `canvas` behind standalone glass with
+  `data-liquid-glass-backdrop` to opt into WebGL media optics on WebKit. The
+  resolver picks the last marked element in document order whose painted box
+  contains the glass center and sits behind the glass. The legacy values
+  `data-liquid-glass-backdrop="canvas"` and `"video"` resolve too.
+- Marked images sample once and refresh on load, resize and scroll.
+- Marked videos drive updates from `requestVideoFrameCallback`, with an rAF
+  fallback. Sampling stops while the video is paused or ended, while the
+  document is hidden, and while the pane is offscreen. It resumes on play,
+  visibility and intersection changes.
+- Marked canvases sample per animation frame while live. Add
+  `data-liquid-glass-static` to paint the canvas once and stop the loop.
+  Toggle the attribute again to resample it after changing its pixels.
+- Standalone glass does not use html2canvas or full-page DOM captures. The
+  package has no runtime dependencies.
 
 ## How the managed scene decides to work
 
@@ -59,12 +111,107 @@ Rules:
   scene falls back to native HTML rendering and reports reasons through
   `onStatusChange`.
 - The frame loop keeps requesting frames while the scene is dirty, while CSS
-  animations run, while scroll/recovery windows are active, or while live
-  media is present (`src/scene/use-scene.ts`, `hasLiveMedia`).
-- Live media means compiled `<canvas>` or playing `<video>` elements
-  (`src/scene/dom-scene.ts`). A canvas inside the scene is sampled live every
-  frame as a media item. That is the supported way to animate content behind
-  glass.
+  animations run, while scroll or recovery windows are active, or while live
+  media is present (`hasLiveMedia` in `src/scene/use-scene.ts`).
+- Live media means compiled playing `<video>` elements and canvases that have
+  not opted out. A canvas inside a scene is sampled live every frame unless it
+  carries `data-liquid-glass-static`.
+- A static canvas is painted once into a normal sprite snapshot and excluded
+  from compiled live media, so a scene containing only static content stops
+  scheduling frames. Changing that canvas later requires a scene recompile:
+  toggle the attribute or cause another layout/style change that marks the
+  scene dirty. The internal `repaint()` call only resubmits the compiled scene
+  and does not resample canvas pixels.
+- Packaged controls apply per-frame lens motion inside a scene with the fast
+  path. A glass pane marked `data-liquid-glass-fast-pane` updates its compiled
+  rectangle and optics through the scene controller without a DOM compile, and
+  inline style writes inside that pane do not mark the scene dirty. A clipped
+  accent window marked `data-liquid-glass-fast-clip` updates its owning clip
+  rectangles and radii in the same refresh call, which is how the control tint
+  window follows the lens during a scrub without recompiling. Keep these
+  subtrees small. This path is for regular scene presentation; glass-only and
+  scroll-certified scenes fall back to a full compile.
+
+## Packaged controls
+
+### SegmentedControl
+
+Props: `items` (`value`, `label`, optional `icon`), `value`, `defaultValue`,
+`onValueChange`, `glassProps`, plus div HTML attributes (except
+`defaultValue` and `onChange`). `aria-label`, `aria-labelledby` and
+`aria-describedby` move to the radiogroup.
+
+- Roles are `radiogroup` and `radio` with `aria-checked` and roving tabindex.
+- Arrow keys, Home and End select and move focus. Horizontal arrows flip under
+  RTL.
+- Base labels stay real text. Duplicate tint labels are `aria-hidden` so
+  accessible names remain single.
+- Pointer press lifts the lens for at least 235 ms. Movement past 8 px scrubs
+  with a 12 px rubber band at factor 0.55. Pointerup commits the nearest slot;
+  pointercancel restores the previous value. Non-primary mouse buttons are ignored.
+- The accent label window follows the lens continuously during a scrub and
+  lands on the committed slot.
+- Controlled `value` wins over internal selection. `onValueChange` fires only
+  when the value changes.
+- Reduced motion snaps springs through the shared spring hook.
+
+### TabBar
+
+Props: `items` (`value`, `label`, optional `icon`, optional `href`), `value`,
+`defaultValue`, `onValueChange`, `link`, `minimized`, `glassProps`, plus div
+HTML attributes. Same selection, pointer, keyboard and motion behavior as
+`SegmentedControl`.
+
+- When every item has `href`, the row renders role `navigation` with anchors or
+  the `link` component and marks the selected link `aria-current="page"`.
+- Otherwise the row renders role `tablist` with `role="tab"`,
+  `aria-selected` and roving tabindex. Mixed href and button items stay in
+  tablist mode and anchors remain links.
+- Arrow keys, Home and End are horizontal and RTL aware. Enter and Space use
+  native button behavior.
+- Any icon item switches the bar into icon mode (icon above a small label).
+- `minimized` renders only the selected tab, hides labels and the moving lens,
+  and collapses the bar to 62 px. The minimized selected control keeps an
+  accessible name from its string label.
+- `glassProps` forwards `LiquidGlass` props such as `glareAngleMode`,
+  `lensProfile` and `lensMaterial` to both panes.
+
+## Public CSS tokens
+
+Tokens use the `--liquid-glass-*` namespace because `LiquidGlass` writes runtime
+`--glass-*` variables inline. Declared on `:root` with the demo fallbacks;
+override them on any ancestor.
+
+| Token | Default |
+| --- | --- |
+| `--liquid-glass-accent` | `#5ac8fa` |
+| `--liquid-glass-accent-contrast` | `#062133` |
+| `--liquid-glass-lens-tint` | `rgba(255, 255, 255, 0.35)` |
+| `--liquid-glass-radius` | `9999px` |
+| `--liquid-glass-shadow` | `0 1px 3px rgba(0, 0, 0, 0.25)` |
+| `--liquid-glass-focus-ring` | `#b4eaff` |
+| `--liquid-glass-tab-height` | `62px` |
+| `--liquid-glass-segment-height` | `38px` |
+
+The root rules also declare `color-scheme: light dark` because the stylesheet
+uses `light-dark()`.
+
+## Accessibility media behavior
+
+- `prefers-reduced-motion: reduce`: spring hooks snap, glass and packaged
+  control transitions are off, and ScrollEdge overlays drop their opacity
+  transition.
+- `prefers-reduced-transparency: reduce`: glass surfaces become opaque and
+  backdrop filtering is disabled, including the WebGL media canvas display.
+- `prefers-contrast: more`: borders and focus outlines strengthen, labels
+  inherit high-contrast text color, and faint shadows are removed.
+- `forced-colors: active`: surfaces, borders, active indicators and focus
+  outlines use system colors (`Canvas`, `ButtonText`, `Highlight`,
+  `HighlightText`).
+- A ready scene listens for color scheme, reduced motion, reduced
+  transparency, contrast and forced-colors changes and marks itself dirty.
+- Focusable controls keep visible `:focus-visible` outlines and roving
+  tabindex. Icon-only minimized tabs retain an accessible name.
 
 ## Performance rules
 
@@ -72,18 +219,23 @@ Rules:
 
 A `MutationObserver` watches the whole scene subtree with `attributes: true`
 and calls `markDirty()` on style changes (`src/scene/use-scene.ts`). Every
-per-frame style write therefore forces a full scene recompile.
+per-frame style write therefore forces a full scene recompile, except inline
+style writes inside a `data-liquid-glass-fast-pane` subtree, which the scene
+treats as part of the packaged control fast path.
 
 - Measured in the demo: orb size/color writes plus idle parallax writes caused
   10,266 mutations in 20 seconds and steady JS heap growth.
 - After moving animation into a canvas and stopping idle writes: 0 mutations
   in 20 seconds and flat heap.
+- Packaged control lens drag measured 90 scene frame submissions with 3 scene
+  generations (focus and selection commit), against 90 generations for the old
+  React-state recompile path.
 - Do instead:
-  - Animate inside a `<canvas>` (live media, sampled without mutations).
+  - Animate inside a `<canvas>` (live media, sampled without mutations), or add
+    `data-liquid-glass-static` when the canvas picture does not change and let
+    animated content live elsewhere.
   - Springs that drive transforms should write to element refs, not React
-    state every frame: per-frame renders mutate attributes and recompile the
-    scene for the whole animation. Reserve per-frame state for renderer
-    props that must change.
+    state every frame, unless the pane uses the fast path.
   - Or use CSS animations the compiler can measure (rule 2).
   - Or write styles only when the value actually changes (epsilon check), from
     one persistent rAF loop that syncs targets instead of restarting per event.
@@ -144,6 +296,8 @@ Controls that work:
   caps, not the frame rate.
 - Keep one background canvas. Each additional live canvas is another
   per-frame upload.
+- Mark non-animated canvases with `data-liquid-glass-static` inside a scene so
+  they paint once and drop out of live media.
 - Cap the scene backing store with `maxPixelRatio` / `maxCanvasPixels`
   (defaults 2 / 2,000,000 in `src/LiquidGlassScene.tsx`; demo uses
   2 / 4,000,000 on all form factors). The scene backing resolution is the
@@ -199,10 +353,14 @@ anywhere.
   accumulated-elapsed clocks must not jump on return.
 - A `paused` prop that freezes the background to one static frame is the
   pattern the demo uses for its Motion toggle.
+- Marked standalone video optics stop while paused, ended, hidden or offscreen.
+  Marked canvas optics stop while hidden or offscreen.
 
 ## Mobile checklist
 
 - [ ] Zero idle DOM mutations inside the scene over a 20s window.
+- [ ] Zero idle scene frames when no live media, animation or scroll window is
+      active; static canvases opt in with `data-liquid-glass-static`.
 - [ ] At most one live canvas; canvas DPR capped at 1.5; positions from an
       accumulated clock with no frame dropping.
 - [ ] `maxPixelRatio` / `maxCanvasPixels` set deliberately from measurements,
@@ -211,6 +369,8 @@ anywhere.
       plain-number opacity.
 - [ ] No per-glyph rotated DOM text; curved text is drawn in canvas.
 - [ ] `prefers-reduced-motion` renders a static frame with loops stopped.
+- [ ] Packaged controls keep their focus rings and accessible names in
+      minimized and forced-colors modes.
 - [ ] Verified on a real phone for at least 2 minutes. Headless fps saturates
       at the display refresh and hides thermal throttling; compare the first
       and last 5s frame buckets and watch heap growth.
@@ -227,6 +387,9 @@ anywhere.
   per-frame work.
 - Do not trust fps alone. A page capped at 60fps can still be recompiling the
   scene every frame and melting a phone.
+- WebKit claims need WebKit or a real Safari device test. Headless Chromium
+  cannot prove iPhone behavior, and the installed headless WebKit builds are
+  not an oracle for iPhone backdrop parity.
 
 ## Routing
 

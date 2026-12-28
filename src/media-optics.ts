@@ -1,0 +1,447 @@
+import { useEffect, useRef, useState, type RefObject } from 'react'
+import type { BackdropSource } from './backdrop-target'
+import { createWebGLRefraction } from './webgl-refraction'
+
+export interface MediaBackdropRegion {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface MediaBackdrop {
+  source: HTMLImageElement
+  revision: number
+  region: MediaBackdropRegion
+}
+
+export interface LiveMediaSource {
+  kind: 'video' | 'canvas'
+  element: HTMLVideoElement | HTMLCanvasElement
+  revision: number
+  isLive(): boolean
+}
+
+export interface MediaOpticsOptions {
+  enabled: boolean
+  root: RefObject<HTMLDivElement>
+  canvas: RefObject<HTMLCanvasElement>
+  source: BackdropSource | null
+  borderRadius: number
+  distortionScale: number
+  redOffset: number
+  greenOffset: number
+  blueOffset: number
+}
+
+interface Optics {
+  borderRadius: number
+  distortionScale: number
+  redOffset: number
+  greenOffset: number
+  blueOffset: number
+}
+
+type MediaElement = HTMLImageElement | HTMLVideoElement | HTMLCanvasElement
+
+function isMediaSource(
+  source: BackdropSource | null
+): source is Extract<BackdropSource, { kind: 'image' | 'video' | 'canvas' }> {
+  return source !== null && source.kind !== 'element'
+}
+
+function isLiveVideo(video: HTMLVideoElement): boolean {
+  return !video.paused && !video.ended
+}
+
+function isStaticCanvas(canvas: HTMLCanvasElement): boolean {
+  return canvas.hasAttribute('data-liquid-glass-static')
+}
+
+function intrinsicSize(element: MediaElement): { width: number; height: number } | null {
+  if (element instanceof HTMLImageElement) {
+    if (!element.complete || element.naturalWidth <= 0 || element.naturalHeight <= 0) return null
+    return { width: element.naturalWidth, height: element.naturalHeight }
+  }
+  if (element instanceof HTMLVideoElement) {
+    if (element.readyState < 2 || element.videoWidth <= 0 || element.videoHeight <= 0) return null
+    return { width: element.videoWidth, height: element.videoHeight }
+  }
+  if (element.width <= 0 || element.height <= 0) return null
+  return { width: element.width, height: element.height }
+}
+
+function positionOffset(position: string | undefined, available: number): number {
+  if (!position || position === 'center') return available / 2
+  if (position === 'left' || position === 'top') return 0
+  if (position === 'right' || position === 'bottom') return available
+  const value = Number.parseFloat(position)
+  if (!Number.isFinite(value)) return available / 2
+  return position.endsWith('%') ? (available * value) / 100 : value
+}
+
+function drawMedia(
+  context: CanvasRenderingContext2D,
+  sample: HTMLCanvasElement,
+  source: Extract<BackdropSource, { kind: 'image' | 'video' | 'canvas' }>,
+  region: MediaBackdropRegion
+): boolean {
+  const element = source.element
+  const size = intrinsicSize(element)
+  if (!size) return false
+  const bounds = element.getBoundingClientRect()
+  if (bounds.width <= 0 || bounds.height <= 0) return false
+  if (sample.width !== region.width) sample.width = region.width
+  if (sample.height !== region.height) sample.height = region.height
+  context.setTransform?.(1, 0, 0, 1, 0, 0)
+  context.clearRect(0, 0, region.width, region.height)
+
+  const style = getComputedStyle(element)
+  const fit = style.objectFit || 'fill'
+  let drawWidth = bounds.width
+  let drawHeight = bounds.height
+  if (fit !== 'fill') {
+    const scaleX = bounds.width / size.width
+    const scaleY = bounds.height / size.height
+    const contain = Math.min(scaleX, scaleY)
+    const scale =
+      fit === 'cover'
+        ? Math.max(scaleX, scaleY)
+        : fit === 'none'
+          ? 1
+          : fit === 'scale-down'
+            ? Math.min(1, contain)
+            : contain
+    drawWidth = size.width * scale
+    drawHeight = size.height * scale
+  }
+  const positions = (style.objectPosition || '50% 50%').split(/\s+/)
+  const x = bounds.left + positionOffset(positions[0], bounds.width - drawWidth)
+  const y = bounds.top + positionOffset(positions[1], bounds.height - drawHeight)
+  try {
+    context.drawImage(element, x - region.x, y - region.y, drawWidth, drawHeight)
+  } catch {
+    return false
+  }
+  return true
+}
+
+/**
+ * Samples a marked image, video or canvas into the pane's viewport region and
+ * renders it through the shared WebGL refraction path. Sampling stops while
+ * the document is hidden, while the pane is offscreen, and for video while it
+ * is paused or ended. A canvas marked `data-liquid-glass-static` is painted
+ * once per resize or viewport change instead of every frame.
+ */
+export function useMediaOptics(options: MediaOpticsOptions): boolean {
+  const { enabled, root, canvas, source } = options
+  const [ready, setReady] = useState(false)
+  const optics = useRef<Optics>({
+    borderRadius: options.borderRadius,
+    distortionScale: options.distortionScale,
+    redOffset: options.redOffset,
+    greenOffset: options.greenOffset,
+    blueOffset: options.blueOffset,
+  })
+  const redraw = useRef<(() => void) | null>(null)
+
+  useEffect(() => {
+    optics.current = {
+      borderRadius: options.borderRadius,
+      distortionScale: options.distortionScale,
+      redOffset: options.redOffset,
+      greenOffset: options.greenOffset,
+      blueOffset: options.blueOffset,
+    }
+    redraw.current?.()
+  }, [
+    options.borderRadius,
+    options.distortionScale,
+    options.redOffset,
+    options.greenOffset,
+    options.blueOffset,
+  ])
+
+  const sourceKind = source?.kind ?? null
+  const sourceElement = source && source.kind !== 'element' ? source.element : null
+  const revision = useRef(0)
+
+  useEffect(() => {
+    setReady(false)
+    redraw.current = null
+    const element = root.current
+    const output = canvas.current
+    if (!enabled || !element || !output || !isMediaSource(source)) return
+    const renderer = createWebGLRefraction(output)
+    if (!renderer) return
+    const media = source
+    const target = media.element
+    let disposed = false
+    let intersecting = true
+    let drawFrame: number | undefined
+    let videoCallback: number | undefined
+    let loopFrame: number | undefined
+    let revisionCount = revision.current
+    const sample = document.createElement('canvas')
+    const context = sample.getContext('2d')
+    if (!context) {
+      renderer.dispose()
+      return
+    }
+
+    const canRun = () => !disposed && !document.hidden && intersecting
+
+    const drawNow = (): boolean => {
+      if (disposed) return false
+      const rect = element.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) return false
+      const currentOptics = optics.current
+      const maxShift = Math.max(
+        Math.abs(currentOptics.distortionScale + currentOptics.redOffset),
+        Math.abs(currentOptics.distortionScale + currentOptics.greenOffset),
+        Math.abs(currentOptics.distortionScale + currentOptics.blueOffset)
+      )
+      const apron = Math.max(24, Math.ceil(maxShift * 0.12) + 4)
+      const region: MediaBackdropRegion = {
+        x: Math.floor(rect.left - apron),
+        y: Math.floor(rect.top - apron),
+        width: Math.max(1, Math.ceil(rect.width + apron * 2)),
+        height: Math.max(1, Math.ceil(rect.height + apron * 2)),
+      }
+      if (!drawMedia(context, sample, media, region)) {
+        if (!disposed) setReady(false)
+        return false
+      }
+      revisionCount += 1
+      revision.current = revisionCount
+      let rendered = false
+      try {
+        rendered = renderer.render(sample, {
+          left: rect.left - region.x,
+          top: rect.top - region.y,
+          width: rect.width,
+          height: rect.height,
+          viewportWidth: region.width,
+          viewportHeight: region.height,
+          borderRadius: currentOptics.borderRadius,
+          distortionScale: currentOptics.distortionScale,
+          redOffset: currentOptics.redOffset,
+          greenOffset: currentOptics.greenOffset,
+          blueOffset: currentOptics.blueOffset,
+          frameId: revisionCount,
+        })
+      } catch {
+        rendered = false
+      }
+      if (!disposed) setReady(rendered)
+      return rendered
+    }
+
+    const cancelDrawFrame = () => {
+      if (drawFrame !== undefined) cancelAnimationFrame(drawFrame)
+      drawFrame = undefined
+    }
+    const scheduleDraw = () => {
+      if (disposed || drawFrame !== undefined) return
+      drawFrame = requestAnimationFrame(() => {
+        drawFrame = undefined
+        if (canRun()) drawNow()
+      })
+    }
+    redraw.current = () => {
+      if (canRun()) {
+        drawNow()
+      }
+    }
+
+    const cancelVideoLoop = () => {
+      if (videoCallback !== undefined) {
+        if (
+          target instanceof HTMLVideoElement &&
+          typeof target.cancelVideoFrameCallback === 'function'
+        ) {
+          target.cancelVideoFrameCallback(videoCallback)
+        }
+      }
+      videoCallback = undefined
+      if (loopFrame !== undefined) cancelAnimationFrame(loopFrame)
+      loopFrame = undefined
+    }
+
+    const scheduleVideo = () => {
+      if (!canRun() || !(target instanceof HTMLVideoElement)) return
+      if (!isLiveVideo(target)) return
+      if (typeof target.requestVideoFrameCallback === 'function') {
+        if (videoCallback !== undefined) return
+        videoCallback = target.requestVideoFrameCallback(() => {
+          videoCallback = undefined
+          if (!canRun() || !isLiveVideo(target)) return
+          drawNow()
+          scheduleVideo()
+        })
+        return
+      }
+      if (loopFrame !== undefined) return
+      loopFrame = requestAnimationFrame(() => {
+        loopFrame = undefined
+        if (!canRun() || !isLiveVideo(target)) return
+        drawNow()
+        scheduleVideo()
+      })
+    }
+
+    const scheduleCanvasLoop = () => {
+      if (!canRun() || !(target instanceof HTMLCanvasElement)) return
+      if (isStaticCanvas(target)) return
+      if (loopFrame !== undefined) return
+      loopFrame = requestAnimationFrame(() => {
+        loopFrame = undefined
+        if (!canRun() || !(target instanceof HTMLCanvasElement)) return
+        if (isStaticCanvas(target)) {
+          drawNow()
+          return
+        }
+        drawNow()
+        scheduleCanvasLoop()
+      })
+    }
+
+    const resumeLoop = () => {
+      if (!canRun()) return
+      if (media.kind === 'video') {
+        if (!isLiveVideo(target as HTMLVideoElement)) return
+        scheduleVideo()
+      } else if (media.kind === 'canvas') {
+        scheduleCanvasLoop()
+      }
+    }
+
+    const pauseLoop = () => {
+      cancelDrawFrame()
+      cancelVideoLoop()
+    }
+
+    const onViewportChange = () => {
+      if (canRun()) scheduleDraw()
+    }
+    const onVisibility = () => {
+      if (document.hidden) pauseLoop()
+      else {
+        scheduleDraw()
+        resumeLoop()
+      }
+    }
+    const onImageLoad = () => {
+      if (canRun()) scheduleDraw()
+    }
+    const onVideoPlay = () => {
+      if (!canRun()) return
+      scheduleVideo()
+    }
+    const onVideoFrameReady = () => {
+      if (canRun()) scheduleDraw()
+    }
+    const onVideoPause = () => {
+      if (!canRun()) return
+      cancelVideoLoop()
+    }
+    const onStaticChange = () => {
+      if (!canRun()) return
+      cancelVideoLoop()
+      cancelDrawFrame()
+      if (target instanceof HTMLCanvasElement) {
+        if (isStaticCanvas(target)) {
+          drawNow()
+        } else {
+          drawNow()
+          scheduleCanvasLoop()
+        }
+      }
+    }
+
+    window.addEventListener('scroll', onViewportChange, { capture: true, passive: true })
+    window.addEventListener('resize', onViewportChange)
+    document.addEventListener('visibilitychange', onVisibility)
+
+    let resizeObserver: ResizeObserver | undefined
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(onViewportChange)
+      resizeObserver.observe(element)
+      resizeObserver.observe(target)
+    }
+    let intersectionObserver: IntersectionObserver | undefined
+    if (typeof IntersectionObserver !== 'undefined') {
+      intersectionObserver = new IntersectionObserver((entries) => {
+        const entry = entries[0]
+        intersecting = entry ? entry.isIntersecting : true
+        if (intersecting) {
+          scheduleDraw()
+          resumeLoop()
+        } else pauseLoop()
+      })
+      intersectionObserver.observe(element)
+    }
+    let attributeObserver: MutationObserver | undefined
+
+    if (media.kind === 'image') {
+      target.addEventListener('load', onImageLoad)
+      target.addEventListener('error', onImageLoad)
+    } else if (media.kind === 'video') {
+      const video = target as HTMLVideoElement
+      video.addEventListener('play', onVideoPlay)
+      video.addEventListener('playing', onVideoPlay)
+      video.addEventListener('seeking', onVideoFrameReady)
+      video.addEventListener('seeked', onVideoFrameReady)
+      video.addEventListener('loadeddata', onVideoFrameReady)
+      video.addEventListener('pause', onVideoPause)
+      video.addEventListener('ended', onVideoPause)
+    } else {
+      attributeObserver = new MutationObserver(onStaticChange)
+      attributeObserver.observe(target, {
+        attributes: true,
+        attributeFilter: ['data-liquid-glass-static'],
+      })
+    }
+
+    if (canRun()) {
+      if (media.kind === 'image') {
+        drawNow()
+      } else if (media.kind === 'video') {
+        drawNow()
+        if (isLiveVideo(target as HTMLVideoElement)) scheduleVideo()
+      } else {
+        drawNow()
+        if (!isStaticCanvas(target as HTMLCanvasElement)) scheduleCanvasLoop()
+      }
+    }
+
+    return () => {
+      disposed = true
+      redraw.current = null
+      cancelDrawFrame()
+      cancelVideoLoop()
+      window.removeEventListener('scroll', onViewportChange, true)
+      window.removeEventListener('resize', onViewportChange)
+      document.removeEventListener('visibilitychange', onVisibility)
+      resizeObserver?.disconnect()
+      intersectionObserver?.disconnect()
+      attributeObserver?.disconnect()
+      if (media.kind === 'image') {
+        target.removeEventListener('load', onImageLoad)
+        target.removeEventListener('error', onImageLoad)
+      } else if (media.kind === 'video') {
+        const video = target as HTMLVideoElement
+        video.removeEventListener('play', onVideoPlay)
+        video.removeEventListener('playing', onVideoPlay)
+        video.removeEventListener('seeking', onVideoFrameReady)
+        video.removeEventListener('seeked', onVideoFrameReady)
+        video.removeEventListener('loadeddata', onVideoFrameReady)
+        video.removeEventListener('pause', onVideoPause)
+        video.removeEventListener('ended', onVideoPause)
+      }
+      renderer.dispose()
+    }
+  }, [enabled, root, canvas, sourceKind, sourceElement, source])
+
+  return ready
+}

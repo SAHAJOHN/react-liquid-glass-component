@@ -3,8 +3,8 @@ title: 'API Reference'
 project: 'react-liquid-glass-component'
 type: 'reference'
 status: '✅ Active'
-last_updated: '2026-11-09'
-ai_context: 'Complete API reference for LiquidGlass, LiquidGlassScene, Studio material props, and ScrollEdge.'
+last_updated: '2026-12-28'
+ai_context: 'Complete API reference for LiquidGlass, LiquidGlassScene, SegmentedControl, TabBar, Studio props, CSS tokens, media backdrops and ScrollEdge.'
 related:
   - 'architecture'
   - 'canvas-showcase'
@@ -16,9 +16,10 @@ tags:
 
 # API reference
 
-The managed scene, Studio material props, and `ScrollEdge` require the current `0.4.x` release
-or newer. Older npm releases may not contain these exports; install the current published
-package or use the local package during development.
+The managed scene, Studio material props, `ScrollEdge`, `SegmentedControl`, `TabBar` and the
+standalone media backdrop contract were added during the `0.4.x` line. Older npm releases may
+not contain these exports; install a release that includes them or use the local package during
+development.
 
 ## Imports
 
@@ -29,6 +30,8 @@ import {
   LiquidGlass,
   LiquidGlassScene,
   ScrollEdge,
+  SegmentedControl,
+  TabBar,
 } from 'react-liquid-glass-component'
 import type {
   GlassStudioProps,
@@ -38,6 +41,11 @@ import type {
   LiquidGlassSceneProps,
   LiquidGlassSceneStatus,
   ScrollEdgeProps,
+  SegmentedControlItem,
+  SegmentedControlProps,
+  StandaloneBackdropMode,
+  TabBarItem,
+  TabBarProps,
 } from 'react-liquid-glass-component'
 ```
 
@@ -50,12 +58,13 @@ import type {
 } from 'react-liquid-glass-component/scroll-edge'
 ```
 
-The root entry exports `LiquidGlass`, `LiquidGlassScene`, Studio constants and `ScrollEdge`.
-The `/scroll-edge` entry additionally exports `ScrollEdgePosition`, `ScrollEdgeCurve` and
-`ScrollEdgePreset`.
+The root entry exports `LiquidGlass`, `LiquidGlassScene`, `SegmentedControl`, `TabBar`, Studio
+constants and `ScrollEdge`. The `/scroll-edge` entry additionally exports `ScrollEdgePosition`,
+`ScrollEdgeCurve` and `ScrollEdgePreset`.
 
-In a Next.js App Router application, import these components from a client component or a
-module marked `'use client'`. The library does not require `styled-components`; it forwards
+Built entries carry the `"use client"` directive, so Next.js App Router files can import them
+directly; interactive children and callbacks still belong in Client Components. The package has
+zero runtime dependencies. The library does not require `styled-components`; it forwards
 `className`, `style`, refs, native HTML attributes, and runtime polymorphic `as` values to the
 root element so it can still be wrapped by a consumer's styling system.
 
@@ -96,6 +105,27 @@ These props apply when `LiquidGlass` is outside a `LiquidGlassScene`.
 | `redOffset`, `greenOffset`, `blueOffset` | `number`              |            `0` | Per-channel offsets.                                                 |
 | `xChannel`, `yChannel`                   | `'R' \| 'G' \| 'B'`   |   `'R'`, `'G'` | Displacement source channels.                                        |
 | `mixBlendMode`                           | CSS blend-mode string | `'difference'` | RGB layer blend mode; see `LiquidGlassProps` for the accepted union. |
+
+### Standalone backdrop modes
+
+`StandaloneBackdropMode` is `'svg-filter' | 'media-optics' | 'css-fallback'`.
+
+- Chromium uses `'svg-filter'`: CSS `backdrop-filter: url(#...)` refracts whatever DOM is behind
+  the pane. No backdrop marker is needed.
+- WebKit cannot apply SVG URL backdrop filters. Unmarked DOM uses `'css-fallback'`: CSS frost,
+  saturation and rim without the bend.
+- Mark an `img`, `video` or `canvas` behind standalone glass with `data-liquid-glass-backdrop`
+  to use `'media-optics'` on WebKit. The resolver picks the last marked element in document order
+  whose painted box contains the glass center and sits behind the glass. Legacy values
+  `data-liquid-glass-backdrop="canvas"` and `"video"` still resolve.
+- Marked images sample once and refresh on load, resize and scroll. Marked videos update from
+  `requestVideoFrameCallback` (rAF fallback) and stop while paused, ended, hidden or offscreen.
+  Marked canvases sample per animation frame and stop while hidden or offscreen. Add
+  `data-liquid-glass-static` to a marked canvas to paint once and stop; toggle the attribute to
+  resample it.
+- Mode classes are `.liquid-glass--svg`, `.liquid-glass--media` and `.liquid-glass--fallback`;
+  the WebGL canvas only becomes visible when rendering succeeds (`.liquid-glass--webgl`).
+- Standalone glass has no html2canvas path and performs no full-page DOM capture.
 
 ### Managed Studio props
 
@@ -509,6 +539,93 @@ unsupported layouts fall back. Other overlapping DOM content and shadows outside
 still render in the wrong order. Snapshot copying and stacking checks add work, so verify
 performance and visual ordering on the intended devices before adopting this experimental API.
 
+## `SegmentedControl`
+
+```tsx
+export interface SegmentedControlItem {
+  value: string
+  label: ReactNode
+  icon?: ReactNode
+}
+
+export interface SegmentedControlProps
+  extends Omit<HTMLAttributes<HTMLDivElement>, 'defaultValue' | 'onChange'> {
+  items: SegmentedControlItem[]
+  value?: string | null
+  defaultValue?: string | null
+  onValueChange?: (value: string) => void
+  glassProps?: Partial<LiquidGlassProps>
+}
+```
+
+- Renders `role="radiogroup"` with option buttons using `role="radio"`, `aria-checked` and
+  roving tabindex. `aria-label`, `aria-labelledby` and `aria-describedby` go to the radiogroup.
+- Arrow keys, Home and End select and move focus. Horizontal arrows flip under RTL.
+- Pointer press lifts the lens for at least 235 ms. Movement past 8 px scrubs with a 12 px rubber
+  band at factor 0.55. Pointerup commits the nearest slot; pointercancel restores the previous
+  value. Non-primary mouse buttons are ignored. The accent label window follows the lens during
+  the scrub and lands on the committed slot.
+- Uncontrolled `defaultValue` and controlled `value` both work. `onValueChange` fires only when
+  the value changes. Reduced motion snaps springs.
+
+## `TabBar`
+
+```tsx
+export interface TabBarItem {
+  value: string
+  label: ReactNode
+  icon?: ReactNode
+  href?: string
+}
+
+export interface TabBarProps
+  extends Omit<HTMLAttributes<HTMLDivElement>, 'defaultValue' | 'onChange'> {
+  items: TabBarItem[]
+  value?: string | null
+  defaultValue?: string | null
+  onValueChange?: (value: string) => void
+  link?: ElementType
+  minimized?: boolean
+  glassProps?: Partial<LiquidGlassProps>
+}
+```
+
+- If every item has `href`, the row has role `navigation` and renders anchors or the supplied
+  `link` component with `aria-current="page"` on the selected item.
+- Otherwise the row has role `tablist` with `role="tab"`, `aria-selected` and roving tabindex.
+  Mixed href and button items stay in tablist mode and anchors remain links.
+- Keyboard support matches `SegmentedControl` (horizontal arrows, Home, End, RTL aware). Enter
+  and Space follow native button behavior.
+- If any item has `icon`, the bar uses icon mode with an icon above a small label.
+- `minimized` renders only the selected tab, hides labels and the lens, and collapses the bar to
+  62 px. The selected control keeps an accessible name from a string label.
+- `glassProps` forwards `LiquidGlass` props to both glass panes, including `glareAngleMode`,
+  `lensProfile` and `lensMaterial`.
+
+## CSS tokens and accessibility
+
+Public tokens use the `--liquid-glass-*` namespace because `LiquidGlass` writes runtime
+`--glass-*` values inline. They are declared on `:root` with the demo defaults and inherit from
+any ancestor override.
+
+| Token | Default |
+| --- | --- |
+| `--liquid-glass-accent` | `#5ac8fa` |
+| `--liquid-glass-accent-contrast` | `#062133` |
+| `--liquid-glass-lens-tint` | `rgba(255, 255, 255, 0.35)` |
+| `--liquid-glass-radius` | `9999px` |
+| `--liquid-glass-shadow` | `0 1px 3px rgba(0, 0, 0, 0.25)` |
+| `--liquid-glass-focus-ring` | `#b4eaff` |
+| `--liquid-glass-tab-height` | `62px` |
+| `--liquid-glass-segment-height` | `38px` |
+
+The stylesheet also declares `color-scheme: light dark` and honors `prefers-reduced-motion`,
+`prefers-reduced-transparency`, `prefers-contrast: more` and `forced-colors: active`. Ready
+scenes listen for these preference changes and mark themselves dirty. Reduced motion snaps
+springs and disables transitions, reduced transparency makes surfaces opaque and disables
+backdrop filtering, increased contrast strengthens borders and focus outlines, and forced
+colors uses system color keywords for surfaces, indicators and focus.
+
 ## `ScrollEdge`
 
 `ScrollEdge` renders a root wrapper and an inner `.scroll-edge__scrollable` viewport. With the
@@ -576,10 +693,13 @@ parses the numeric value as seconds, even when a different CSS unit is supplied.
 ## CSS hooks and release status
 
 `LiquidGlass` exposes `.liquid-glass`, `.liquid-glass__content`, `.liquid-glass--managed`,
-`.liquid-glass--svg` and `.liquid-glass--fallback`. `ScrollEdge` exposes `.scroll-edge`,
+`.liquid-glass--svg`, `.liquid-glass--media`, `.liquid-glass--webgl` and
+`.liquid-glass--fallback`. `SegmentedControl` and `TabBar` expose `.liquid-glass-segmented*`
+and `.liquid-glass-tab-bar*` BEM classes. `ScrollEdge` exposes `.scroll-edge`,
 `.scroll-edge__scrollable`, mask wrappers and blur overlay classes. Treat these as styling
 hooks rather than a stable DOM contract.
 
-Older npm releases contain only part of this public API. The managed scene, Studio exports,
-interactive glare, experimental layered mode, and ScrollEdge documented here require the current
-`0.4.x` release or newer.
+Older npm releases contain only part of this public API. `SegmentedControl`, `TabBar`,
+standalone media backdrops, `--liquid-glass-*` tokens and static scene canvases are newer than
+the earliest `0.4.x` releases; check the installed package or use the local package during
+development.

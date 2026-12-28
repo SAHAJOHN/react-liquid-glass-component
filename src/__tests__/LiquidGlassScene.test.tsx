@@ -2,7 +2,6 @@ import { act, cleanup, render, screen } from '@testing-library/react'
 import { createRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GLASS_STUDIO_DEFAULTS, LiquidGlass, LiquidGlassScene } from '../index'
-import * as capture from '../backdrop-capture'
 import * as compilerModule from '../scene/dom-scene'
 import * as rendererModule from '../scene/renderer'
 import type { CompiledScene, GlassOptions, SceneFrame } from '../scene/types'
@@ -52,7 +51,6 @@ describe('LiquidGlassScene', () => {
       }),
       dispose: disposeCompiler,
     })
-    vi.spyOn(capture, 'subscribeBackdrop')
   })
 
   afterEach(() => {
@@ -153,7 +151,6 @@ describe('LiquidGlassScene', () => {
         (options) => options.magnification === 1 && options.thickness === 20
       )
     ).toBe(true)
-    expect(capture.subscribeBackdrop).not.toHaveBeenCalled()
     expect(container.querySelector('.liquid-glass__filter')).toBeNull()
     act(() => screen.getByRole('button', { name: 'Press' }).click())
     expect(onClick).toHaveBeenCalledOnce()

@@ -31,11 +31,20 @@ export default defineConfig({
   sourcemap: false,
   minify: true,
   target: 'es2020',
-  external: ['react', 'react-dom', 'html2canvas'],
+  external: ['react', 'react-dom'],
   treeshake: true,
   loader: { '.css': 'text' },
   esbuildPlugins: [shaderCompactPlugin],
   async onSuccess() {
+    const entries = ['dist/index.js', 'dist/index.cjs', 'dist/scroll-edge.js', 'dist/scroll-edge.cjs']
+    await Promise.all(
+      entries.map(async (file) => {
+        const source = await readFile(file, 'utf8')
+        if (!/^\s*(['"])use client\1/.test(source)) {
+          await writeFile(file, `'use client';\n${source}`)
+        }
+      })
+    )
     const files = ['src/styles/glass.css', 'src/styles/scene.css', 'src/styles/scroll-edge.css']
     const styles = await Promise.all(files.map((file) => readFile(file, 'utf8')))
     if (styles.some((style) => /<\/style/i.test(style)))
