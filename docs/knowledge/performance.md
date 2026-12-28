@@ -8,7 +8,7 @@ This table mirrors those constants exactly.
 ## Baseline
 
 The baseline is the latest published npm version before the release branch.
-At the time of writing the baseline is `0.4.18` (`npm view react-liquid-glass-component version`).
+For the release hardening pass the baseline is `0.4.25` (`npm view react-liquid-glass-component version`).
 The current version is the local `dist/` build plus the demo site in `web/` serving that build.
 Pass `--baseline <version>` to the bundle command when the baseline changes.
 
@@ -22,9 +22,9 @@ A run with no diagnostics report is invalid and must be rerun.
 | --- | --- | --- |
 | Primary. Median `frameWorkP95`. | Built-in diagnostics (`?glassPerf=1`, `liquid-glass:performance` event) during the scroll workload | At least 5% lower than baseline |
 | Guard. Median `rafP95`. | `requestAnimationFrame` deltas sampled in the page during the same workload | No more than 5% higher than baseline |
-| Guard. Median heap used after the workload. | `performance.memory.usedJSHeapSize` in the page | No more than 10% higher than baseline |
+| Guard. Median heap used after the workload. | Median of five `performance.memory.usedJSHeapSize` samples in the page after the workload | No more than 10% higher than baseline |
 | Guard. Median `fallbackFrames`. | Built-in diagnostics fallback counter | Not higher than baseline |
-| Guard. Total gzip size of ESM `dist/*.js` files. | `scripts/perf-gate.mjs bundle`, gzip level 9 | No more than 2% higher than baseline |
+| Guard. Tree-shaken consumer core gzip. | `scripts/perf-gate.mjs bundle`, esbuild bundle of `LiquidGlass`, `LiquidGlassScene` and `ScrollEdge`, gzip level 9 | No more than 2% higher than baseline |
 
 Verdict PASS requires the primary improvement and every guard.
 Anything else is FAIL, including missing diagnostics.
@@ -33,8 +33,14 @@ A version that cannot show better frame work has not met this gate.
 
 Why these thresholds.
 The 5% primary bar sits above typical run-to-run median noise for this workload.
-The bundle guard allows small growth from new features while blocking silent bloat.
-The heap and fallback guards block trading frame speed for memory or correctness.
+The bundle guard allows small growth from new features while blocking silent bloat in the shared
+entry. It measures a tree-shaken consumer import of the pre-existing core exports instead of the
+sum of every file under `dist/`. Raw `dist/*.js` gzip totals stay in the bundle report as
+information, not as a gate, because a release that adds packaged exports changes that sum by
+design.
+The heap guard uses a median of samples with start and end values and spread recorded so one
+noisy post-run reading does not decide the gate. The fallback guard blocks trading frame speed
+for correctness.
 
 ## Workload
 
@@ -45,15 +51,18 @@ At 1920x1200 the frame cost is measurable end to end.
 
 Each run loads `/?glassPerf=1`, waits for settle, then executes one fixed script.
 
-1. A 4000px spacer makes the page scrollable.
-2. Pointer move events sweep across the hero so interactive glare updates.
-3. The window scrolls down in twenty 150px steps, holds, then scrolls back up.
-4. The script waits past the 400ms diagnostics settle window so reports are emitted.
-5. The script returns rAF percentiles, longtask totals, heap, and the diagnostics aggregates.
+1. Three heap samples are recorded before the workload.
+2. A 4000px spacer makes the page scrollable.
+3. Pointer move events sweep across the hero so interactive glare updates.
+4. The window scrolls down in twenty 150px steps, holds, then scrolls back up.
+5. The script waits past the 400ms diagnostics settle window so reports are emitted.
+6. Five heap samples are recorded after the workload and reduced by median.
+7. The script returns rAF percentiles, longtask totals, heap median and spread, and the
+   diagnostics aggregates.
 
 The same page, workload, and machine serve both versions.
 Only the library build differs.
-The baseline run serves npm `0.4.18` through the same demo code.
+The baseline run serves npm `0.4.25` through the same demo code.
 The current run serves the local `file:..` build.
 
 ## Environment record
@@ -69,7 +78,7 @@ Real device checks stay a separate manual step before release.
 
 ```sh
 npm run build
-node scripts/perf-gate.mjs bundle --baseline 0.4.18 --out perf-bundle.json
+node scripts/perf-gate.mjs bundle --baseline 0.4.25 --out perf-bundle.json
 node scripts/perf-gate.mjs browser --label current --build-id "$(cat web/.next/BUILD_ID)" --runs 3 --out perf-current.json
 ```
 
@@ -77,7 +86,7 @@ For the baseline run, swap the demo dependency to the published version, rebuild
 
 ```sh
 cp web/package.json /tmp/web-package.json.bak
-# set "react-liquid-glass-component" in web/package.json to the baseline version, for example "0.4.18"
+# set "react-liquid-glass-component" in web/package.json to the baseline version, for example "0.4.25"
 cd web && yarn install && rm -rf .next && yarn build --webpack
 PORT=3000 yarn start -p 3000
 cd ..
@@ -407,3 +416,40 @@ improvement, the heap guard failed in this sample set while parity runs varied
 widely, and the bundle grew for the new controls, CSS tokens and accessibility
 rules. No scroll regression was measured in the primary or RAF metrics. Release
 steps stay pending user order.
+
+## Release hardening pass on 2026-12-28
+
+This pass keeps the gate method honest before the next release. The gate baseline moves to the
+latest published version before the branch, `0.4.25`. Heap now uses the median of three start
+samples and five end samples with the samples and spread stored in each run. The bundle gate now
+compares a tree-shaken consumer import of `LiquidGlass`, `LiquidGlassScene` and `ScrollEdge`
+against the same import from the baseline tarball. Raw `dist/*.js` gzip totals are still printed
+and stored, but they are informational.
+
+Browser build id: `WC8qumRcLSUTNWGXpMW6j`, measured 2026-12-28 on the local demo at
+`http://127.0.0.1:3100/?glassPerf=1`, three runs at 1920x1200 in headless Chrome.
+
+| Metric | Baseline 0.4.25 | Current | Delta | Rule | Result |
+| --- | ---: | ---: | ---: | --- | --- |
+| `frameWorkP95` median (ms) | not rerun this session | 5.3 | n/a | At least -5% | FAIL |
+| `rafP95` median (ms) | not rerun this session | 16.7 | n/a | Max +5% | not paired |
+| Heap used median (MB) | not rerun this session | 7.54 | n/a | Max +10% | not paired |
+| `fallbackFrames` median | not rerun this session | 0 | 0 | Not higher | PASS locally |
+| Consumer core gzip (bytes) | 136998 | 146790 | +7.15% | Max +2% | FAIL |
+| Raw dist ESM gzip (bytes) | 139217 | 148848 | +6.92% | informational | not gated |
+
+Per-run `frameWorkP95` values were 5.2, 5.3 and 5.3 ms. `rafP95` values were 16.7, 16.8 and
+16.7 ms. Heap medians were 7.543, 7.540 and 7.396 MB, with end-sample spreads of 1.136, 2.552
+and 2.608 MB. The baseline browser pairing from the parity pass remains recorded above
+(5.3 ms baseline against 5.2 ms parity current); the baseline demo was not rebuilt and rerun
+for this hardening pass.
+
+The verdict remains FAIL. No production scroll code changed in this pass because the
+profiling evidence did not identify a defensible smaller optimization. The consumer bundle
+grew with Firefox detection, generic container CSS sampling and static marker inheritance;
+raw dist grew by the same order. Release steps stay pending explicit user order.
+
+Verification for this pass: root typecheck, lint, 1665 tests, build and dist contract pass;
+web lint (0 warnings) and webpack build pass; all demo verification scripts pass except
+`verify-studio-renderer.mjs`, which requires an external reference checkout path and therefore
+was not runnable in this environment.

@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import styled, { keyframes } from 'styled-components'
+import styled from 'styled-components'
 import { fontWeight, fonts } from '@/lib/responsive'
 
 const AnimatedBackgroundStyled = styled.div`

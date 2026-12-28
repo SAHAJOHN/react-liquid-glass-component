@@ -136,8 +136,9 @@ async function verify(api) {
       (item) => item.kind === 'sprite' && item.rect.width === 80 && item.rect.height === 140
     )
     check(child.rect.y === 120, 'Nested scrolling updates child geometry when invalidated')
+    const childClips = child.clips ?? (child.clip ? [child.clip] : [])
     check(
-      child.clip.rect.y === 150 && child.clip.rect.height === 60,
+      childClips.some((clip) => clip.rect.y === 150 && clip.rect.height === 60),
       'Nested scroll retains viewport clip'
     )
     draw(scrolled)

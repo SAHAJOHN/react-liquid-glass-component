@@ -1,6 +1,13 @@
 'use client'
 
-import { Suspense, useEffect, useRef, useState, type CSSProperties } from 'react'
+import {
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type RefObject,
+} from 'react'
 import { useSearchParams } from 'next/navigation'
 import styled from 'styled-components'
 import { ArrowUpDown, Eye, Play } from 'lucide-react'
@@ -153,9 +160,91 @@ const LabStyled = styled.main`
     gap: 28px;
   }
 
+  .lab__container-backdrop {
+    border-radius: 18px;
+    background-color: #1e293b;
+    background-image: linear-gradient(135deg, #0ea5e9 0%, #7c3aed 48%, #f59e0b 100%);
+  }
+
+  .lab__container-backdrop--solid {
+    background-image: none;
+    background-color: #be123c;
+  }
+
   .lab__actions {
     display: flex;
     gap: 8px;
+  }
+
+  .lab__compare-grid {
+    display: grid;
+    gap: 24px;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    max-width: 960px;
+  }
+
+  .lab__compare-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .lab__compare-caption {
+    margin: 0;
+    font-size: 0.9rem;
+    font-weight: 600;
+  }
+
+  .lab__compare-note {
+    margin: 0;
+    color: rgba(255, 255, 255, 0.58);
+    font-size: 0.78rem;
+    line-height: 1.45;
+  }
+
+  .lab__compare-stage {
+    position: relative;
+    width: 100%;
+    height: 240px;
+    overflow: hidden;
+    border-radius: 18px;
+    background: #0f172a;
+  }
+
+  .lab__compare-scene {
+    width: 100%;
+    height: 240px;
+    min-height: 0;
+    border-radius: 18px;
+    overflow: hidden;
+  }
+
+  .lab__compare-stage-content {
+    position: relative;
+    width: 100%;
+    height: 240px;
+  }
+
+  .lab__compare-source {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .lab__compare-pane {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 176px;
+    height: 104px;
+    margin-top: -52px;
+    margin-left: -88px;
+  }
+
+  .lab__compare-pane .liquid-glass__content {
+    color: #fff;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
   }
 `
 
@@ -227,6 +316,74 @@ function drawSceneCanvas(canvas: HTMLCanvasElement) {
   context.fillText('Painted once into the scene snapshot', 32, 94)
 }
 
+function useDisplayFps() {
+  const [fps, setFps] = useState(0)
+  useEffect(() => {
+    let frame = 0
+    let frames = 0
+    let started = performance.now()
+    const tick = (now: number) => {
+      frames += 1
+      const elapsed = now - started
+      if (elapsed >= 500) {
+        setFps(Math.round((frames * 1000) / elapsed))
+        frames = 0
+        started = now
+      }
+      frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  }, [])
+  return fps
+}
+
+function useVideoFps(videoRef: RefObject<HTMLVideoElement | null>) {
+  const [fps, setFps] = useState(0)
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video) return
+    let cancelled = false
+    let frames = 0
+    let started = performance.now()
+    let handle: number | undefined
+    let usingVideoCallback = typeof video.requestVideoFrameCallback === 'function'
+    const cancel = () => {
+      if (handle === undefined) return
+      if (usingVideoCallback) video.cancelVideoFrameCallback?.(handle)
+      else cancelAnimationFrame(handle)
+      handle = undefined
+    }
+    const tick = () => {
+      if (cancelled) return
+      frames += 1
+      const now = performance.now()
+      if (now - started >= 500) {
+        setFps(Math.round((frames * 1000) / (now - started)))
+        frames = 0
+        started = now
+      }
+      schedule()
+    }
+    const schedule = () => {
+      if (cancelled) return
+      if (usingVideoCallback) {
+        handle = video.requestVideoFrameCallback(tick)
+      } else {
+        handle = requestAnimationFrame(tick)
+      }
+    }
+    usingVideoCallback =
+      typeof video.requestVideoFrameCallback === 'function'
+    schedule()
+    return () => {
+      cancelled = true
+      cancel()
+    }
+  }, [videoRef])
+  return fps
+}
+
 function SceneLab() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
@@ -270,6 +427,7 @@ function ImageLab() {
       <h1 className="lab__title">Marked image backdrop</h1>
       <p className="lab__hint">Standalone glass above an image marked data-liquid-glass-backdrop.</p>
       <div className="lab__media-stage">
+        {/* eslint-disable-next-line @next/next/no-img-element -- The SVG data URL is the marked standalone optics fixture. */}
         <img
           src={IMAGE_SOURCE}
           alt=""
@@ -296,6 +454,7 @@ function ImageLab() {
 function CanvasLab() {
   const [paused, setPaused] = useState(false)
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const displayFps = useDisplayFps()
   useEffect(() => {
     const canvas = canvasRef.current
     const context = canvas?.getContext('2d')
@@ -353,6 +512,51 @@ function CanvasLab() {
           {paused ? 'Play canvas' : 'Pause canvas'}
         </button>
       </div>
+      <output className="lab__output">
+        {paused ? 'paused' : `optics cadence ≈ ${displayFps} fps`}
+      </output>
+    </LabStyled>
+  )
+}
+
+function ContainerLab() {
+  const [variant, setVariant] = useState<'gradient' | 'solid'>('gradient')
+  return (
+    <LabStyled>
+      <h1 className="lab__title">Marked container backdrop</h1>
+      <p className="lab__hint">
+        Standalone glass samples the marked container CSS background and leaves descendants to
+        scenes.
+      </p>
+      <div className="lab__media-stage">
+        <div
+          className={`lab__media-source lab__container-backdrop ${
+            variant === 'solid' ? 'lab__container-backdrop--solid' : ''
+          }`}
+          data-liquid-glass-backdrop=""
+        />
+        <LiquidGlass
+          {...GLASS_STUDIO_DEFAULTS}
+          refThickness={26}
+          refDistance={0.05}
+          shapeRadius={100}
+          shapeRoundness={2}
+          className="lab__media-pane"
+        >
+          Container optics
+        </LiquidGlass>
+      </div>
+      <div className="lab__actions">
+        <button
+          type="button"
+          className="lab__button"
+          onClick={() =>
+            setVariant((value) => (value === 'gradient' ? 'solid' : 'gradient'))
+          }
+        >
+          {variant === 'gradient' ? 'Use solid background' : 'Use gradient background'}
+        </button>
+      </div>
     </LabStyled>
   )
 }
@@ -361,6 +565,8 @@ function VideoLab() {
   const [paused, setPaused] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
   const sourceRef = useRef<HTMLCanvasElement>(null)
+  const displayFps = useDisplayFps()
+  const videoFps = useVideoFps(videoRef)
   useEffect(() => {
     const video = videoRef.current
     const canvas = sourceRef.current
@@ -389,7 +595,7 @@ function VideoLab() {
     draw(performance.now())
     let stream: MediaStream | undefined
     if (typeof canvas.captureStream === 'function') {
-      stream = canvas.captureStream(30)
+      stream = canvas.captureStream(60)
       video.srcObject = stream
       video.muted = true
       video.loop = true
@@ -405,7 +611,9 @@ function VideoLab() {
   return (
     <LabStyled>
       <h1 className="lab__title">Marked video</h1>
-      <p className="lab__hint">Video frames drive optics through requestVideoFrameCallback.</p>
+      <p className="lab__hint">
+        60fps captureStream source; optics updates on each new video frame callback.
+      </p>
       <div className="lab__media-stage">
         <video
           ref={videoRef}
@@ -432,6 +640,9 @@ function VideoLab() {
           {paused ? 'Play video' : 'Pause video'}
         </button>
       </div>
+      <output className="lab__output">
+        display rAF ≈ {displayFps} fps · video frames ≈ {paused ? 0 : videoFps} fps
+      </output>
     </LabStyled>
   )
 }
@@ -491,13 +702,164 @@ function ControlsLab() {
   )
 }
 
+function drawCompareScene(canvas: HTMLCanvasElement, seconds: number) {
+  const context = canvas.getContext('2d')
+  if (!context) return
+  const width = canvas.width
+  const height = canvas.height
+  context.globalAlpha = 1
+  context.fillStyle = '#0b1220'
+  context.fillRect(0, 0, width, height)
+  const offset = (seconds * 90) % 64
+  for (let x = -64 + offset; x < width + 64; x += 64) {
+    context.fillStyle = '#facc15'
+    context.fillRect(x, 0, 32, height)
+    context.fillStyle = '#1d4ed8'
+    context.fillRect(x + 32, 0, 32, height)
+  }
+  context.strokeStyle = 'rgba(255, 255, 255, 0.28)'
+  context.lineWidth = 1
+  context.beginPath()
+  for (let x = 0; x <= width; x += 24) {
+    context.moveTo(x, 0)
+    context.lineTo(x, height)
+  }
+  for (let y = 0; y <= height; y += 24) {
+    context.moveTo(0, y)
+    context.lineTo(width, y)
+  }
+  context.stroke()
+  const radius = Math.min(width, height) * 0.25
+  context.globalAlpha = 0.85
+  context.beginPath()
+  context.arc(
+    width * 0.5 + Math.sin(seconds * 0.9) * width * 0.28,
+    height * 0.5 + Math.sin(seconds * 1.15) * height * 0.18,
+    radius,
+    0,
+    Math.PI * 2
+  )
+  context.fillStyle = '#22d3ee'
+  context.fill()
+  context.globalAlpha = 0.75
+  context.beginPath()
+  context.arc(
+    width * 0.5 + Math.cos(seconds * 0.75) * width * 0.3,
+    height * 0.5 + Math.cos(seconds * 0.95) * height * 0.2,
+    radius * 1.15,
+    0,
+    Math.PI * 2
+  )
+  context.fillStyle = '#f472b6'
+  context.fill()
+  context.globalAlpha = 1
+}
+
+function CompareLab() {
+  const [paused, setPaused] = useState(false)
+  const sceneCanvasRef = useRef<HTMLCanvasElement>(null)
+  const standaloneCanvasRef = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const canvases = [sceneCanvasRef.current, standaloneCanvasRef.current].filter(
+      (canvas): canvas is HTMLCanvasElement => canvas !== null
+    )
+    if (!canvases.length) return
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (paused || reducedMotion) {
+      const now = performance.now()
+      for (const canvas of canvases) drawCompareScene(canvas, now / 1000)
+      return
+    }
+    let frame = 0
+    const started = performance.now()
+    const draw = (now: number) => {
+      const seconds = (now - started) / 1000
+      for (const canvas of canvases) drawCompareScene(canvas, seconds)
+      frame = requestAnimationFrame(draw)
+    }
+    frame = requestAnimationFrame(draw)
+    return () => cancelAnimationFrame(frame)
+  }, [paused])
+
+  const glassProps = {
+    ...GLASS_STUDIO_DEFAULTS,
+    refThickness: 26,
+    refDistance: 0.05,
+    shapeRadius: 100,
+    shapeRoundness: 2,
+    borderRadius: 52,
+  }
+  return (
+    <LabStyled>
+      <h1 className="lab__title">Scene vs standalone 2D</h1>
+      <p className="lab__hint">
+        Same animated canvas and pane bounds. Scene captures DOM into the managed lens renderer.
+        Standalone samples the marked canvas through the 2D edge refraction path on WebKit and
+        Firefox, or the SVG backdrop filter on Chromium.
+      </p>
+      <div className="lab__compare-grid">
+        <div className="lab__compare-card">
+          <p className="lab__compare-caption">Scene 3D · LiquidGlassScene</p>
+          <LiquidGlassScene background="#0f172a" className="lab__compare-scene">
+            <div className="lab__compare-stage-content">
+              <canvas
+                ref={sceneCanvasRef}
+                width={640}
+                height={400}
+                className="lab__compare-source"
+              />
+              <LiquidGlass {...glassProps} className="lab__compare-pane">
+                Scene 3D
+              </LiquidGlass>
+            </div>
+          </LiquidGlassScene>
+          <p className="lab__compare-note">
+            Managed scene compiler plus Studio lens optics. The live canvas behind the pane is
+            captured and rendered through the full lens shader.
+          </p>
+        </div>
+        <div className="lab__compare-card">
+          <p className="lab__compare-caption">Standalone 2D · LiquidGlass</p>
+          <div className="lab__compare-stage">
+            <canvas
+              ref={standaloneCanvasRef}
+              width={640}
+              height={400}
+              data-liquid-glass-backdrop=""
+              className="lab__compare-source"
+            />
+            <LiquidGlass {...glassProps} className="lab__compare-pane">
+              2D standalone
+            </LiquidGlass>
+          </div>
+          <p className="lab__compare-note">
+            Standalone media optics bends near the rim with the 2D screen-space shader. On
+            Chromium this pane uses the SVG backdrop filter instead.
+          </p>
+        </div>
+      </div>
+      <div className="lab__actions" style={{ marginTop: 20 }}>
+        <button
+          type="button"
+          className="lab__button"
+          onClick={() => setPaused((value) => !value)}
+        >
+          {paused ? 'Play motion' : 'Pause motion'}
+        </button>
+      </div>
+    </LabStyled>
+  )
+}
+
 function LabContent() {
   const params = useSearchParams()
   const view = params.get('case') ?? 'controls'
   if (view === 'scene') return <SceneLab />
   if (view === 'image') return <ImageLab />
   if (view === 'canvas') return <CanvasLab />
+  if (view === 'container') return <ContainerLab />
   if (view === 'video') return <VideoLab />
+  if (view === 'compare') return <CompareLab />
   return <ControlsLab />
 }
 

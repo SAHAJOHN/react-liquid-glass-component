@@ -79,27 +79,92 @@ Rules:
 - The `background` prop sets the opaque snapshot base color. It defaults to the
   wrapper or page background.
 
+## Choose scene or standalone
+
+Use `LiquidGlassScene` (3D managed lens) when:
+
+- multiple panes must refract one shared backdrop of supported DOM: text, images, SVG, video,
+  canvas, gradients, borders and layout;
+- you need the Studio lens material: refraction thickness and distance, dispersion, Fresnel,
+  glare, blur radius, tint, shape radius and roundness, magnification or iOS lens profile;
+- you need `glass-only`, native foreground controls, layered pane content, scene scroll capture
+  or the grouped GPU paint path.
+
+Do not use a scene when:
+
+- the backdrop is one marked `img`, `video`, `canvas` or simple CSS background container and one
+  lightweight 2D pane is enough;
+- the page behind the pane is arbitrary DOM on WebKit or Firefox and you cannot add a backdrop
+  marker; standalone unmarked panes fall back to CSS frost and rim there;
+- the page relies on unsupported scene content (rotated or per-glyph DOM text, CSS filters,
+  masks, complex clipping, iframes, Shadow DOM) or writes DOM styles every frame; use standalone
+  glass, a marked canvas/video, or simplify the scene;
+- you only need packaged `SegmentedControl` or `TabBar`; both work without a scene.
+
+Scene constraints: the scene owns an opaque snapshot and its background layers must be inside the
+scene. Supported content falls back to native HTML with reasons when it cannot be proven. A
+contained scene host can use a host-local canvas; larger or viewport-dependent scenes use the
+fixed viewport canvas.
+
+Standalone constraints: Chromium refracts arbitrary DOM with an SVG backdrop filter. WebKit and
+Firefox use WebGL media optics only for marked `img`, `video`, `canvas` or supported container CSS
+backgrounds; unmarked DOM uses CSS frost and rim. Marked canvases and videos are live; images
+refresh on events; generic containers do not follow children or continuous CSS animation. Use
+`LiquidGlassScene` when arbitrary live DOM refraction is required.
+
 ## Standalone backdrops and browser contract
 
 - Chromium renders standalone glass with the SVG `backdrop-filter` path
   (`.liquid-glass--svg`). It refracts whatever DOM sits behind the pane and
   needs no marker.
-- WebKit, including Safari and iOS browsers, cannot apply SVG URL
-  `backdrop-filter`. Unmarked DOM panes render the CSS frost and rim fallback
-  (`.liquid-glass--fallback`) without bending the backdrop.
-- Mark an `img`, `video` or `canvas` behind standalone glass with
-  `data-liquid-glass-backdrop` to opt into WebGL media optics on WebKit. The
-  resolver picks the last marked element in document order whose painted box
-  contains the glass center and sits behind the glass. The legacy values
-  `data-liquid-glass-backdrop="canvas"` and `"video"` resolve too.
-- Marked images sample once and refresh on load, resize and scroll.
-- Marked videos drive updates from `requestVideoFrameCallback`, with an rAF
-  fallback. Sampling stops while the video is paused or ended, while the
-  document is hidden, and while the pane is offscreen. It resumes on play,
-  visibility and intersection changes.
+- WebKit, including Safari and iOS browsers, and Firefox cannot render SVG URL
+  `backdrop-filter`. `src/standalone-engine.ts` classifies those engines as
+  `media-optics` even when the CSSOM probe accepts the URL syntax. Unmarked DOM
+  panes render the CSS frost and rim fallback (`.liquid-glass--fallback`)
+  without bending the backdrop.
+- Mark an `img`, `video`, `canvas` or generic container behind standalone glass
+  with `data-liquid-glass-backdrop` to opt into WebGL media optics on WebKit and
+  Firefox. The resolver picks the last marked element in document order whose
+  painted box contains the glass center and sits behind the glass. Legacy
+  values `data-liquid-glass-backdrop="canvas"` and `"video"` resolve too.
+- A marked generic container samples its own CSS background only: solid color,
+  `linear-gradient(...)` layers and `url(...)` images with background size,
+  position and repeat. Descendants, borders, shadows, radial or conic
+  gradients and other unsupported layers keep the CSS fallback. Use
+  `LiquidGlassScene` for arbitrary DOM refraction.
+- Marked images sample once and refresh on load or error, resize and scroll.
+  Style, class or transform changes on the image or glass do not schedule a
+  redraw unless they change size or cause a resize or scroll event. Marked
+  videos drive updates from `requestVideoFrameCallback`, with an rAF fallback.
+  Sampling stops while the video is paused or ended, while the document is
+  hidden, and while the pane is offscreen. It resumes on play, visibility and
+  intersection changes. A paused video does not redraw when only a CSS
+  transform moves the glass or source.
 - Marked canvases sample per animation frame while live. Add
-  `data-liquid-glass-static` to paint the canvas once and stop the loop.
-  Toggle the attribute again to resample it after changing its pixels.
+  `data-liquid-glass-static` to the canvas or to an ancestor container inside
+  the same document to paint every descendant canvas once and stop the loop.
+  Toggling the attribute on the canvas or a marked ancestor resamples or stops
+  the loop; hidden and offscreen rules still apply.
+- Standalone media optics draws its own rounded SDF rim, inner shadow, dark
+  outline, directional top-left specular edge, cool lower-right fill and soft
+  sheen, plus stronger bevel refraction, so the 2D pane still reads as glass
+  over flat backgrounds. The managed scene lens keeps the full Studio optics.
+- Standalone 2D refresh triggers on WebKit and Firefox:
+  - Window scroll, window resize, a size change on the pane or source observed
+    by `ResizeObserver`, visibility or intersection changes, and optics prop
+    changes redraw all static sources.
+  - Marked images redraw on load or error and when replaced.
+  - Marked videos redraw on play, pause, seek, loadeddata and ended events,
+    plus each new video frame while playing.
+  - Marked generic containers redraw when their own `style` or `class`
+    attribute changes. Child DOM changes, ancestor class changes and CSS
+    transforms of the container or pane do not trigger a redraw.
+  - Live marked canvases redraw every animation frame and read the current
+    pane and source rectangles, so movement is followed while live. Static
+    canvases (`data-liquid-glass-static`) redraw only on scroll, resize,
+    visibility, prop changes or marker toggles.
+  - Chromium standalone glass uses SVG `backdrop-filter`, so the browser
+    recomputes it automatically after style or transform changes.
 - Standalone glass does not use html2canvas or full-page DOM captures. The
   package has no runtime dependencies.
 
@@ -118,10 +183,19 @@ Rules:
   carries `data-liquid-glass-static`.
 - A static canvas is painted once into a normal sprite snapshot and excluded
   from compiled live media, so a scene containing only static content stops
-  scheduling frames. Changing that canvas later requires a scene recompile:
-  toggle the attribute or cause another layout/style change that marks the
-  scene dirty. The internal `repaint()` call only resubmits the compiled scene
-  and does not resample canvas pixels.
+  scheduling frames. Put `data-liquid-glass-static` on the canvas or on any
+  ancestor container inside the scene to opt every descendant canvas out of
+  live sampling. Plain HTML elements are already static; the marker only
+  changes canvas sampling. Changing a marked canvas later requires a scene
+  recompile: toggle the attribute or cause another layout/style change that
+  marks the scene dirty. The internal `repaint()` call only resubmits the
+  compiled scene and does not resample canvas pixels.
+- Contained scenes use a host-local canvas. When a `presentation="scene"` host fits
+  inside the viewport, has no internal scroll overflow, has no live geometry and
+  contains only document-space paints, the canvas sits absolutely inside the host
+  and matches the host size. It scrolls with the page on the compositor and page
+  scroll does not schedule scene re-renders. Larger scenes, viewport-space paints
+  and live-geometry scenes keep the fixed viewport canvas clipped to host bounds.
 - Packaged controls apply per-frame lens motion inside a scene with the fast
   path. A glass pane marked `data-liquid-glass-fast-pane` updates its compiled
   rectangle and optics through the scene controller without a DOM compile, and
@@ -130,7 +204,12 @@ Rules:
   rectangles and radii in the same refresh call, which is how the control tint
   window follows the lens during a scrub without recompiling. Keep these
   subtrees small. This path is for regular scene presentation; glass-only and
-  scroll-certified scenes fall back to a full compile.
+  scroll-certified or region-rendered scenes fall back to the normal compile
+  path. It also requires an error-free compiled scene whose fast pane has a
+  translation-only transform and whose owner is present in the compiled paint
+  list. Missing any condition causes a normal dirty compile. Mutation
+  filtering ignores only `style` attribute writes inside marked fast subtrees;
+  aria, state and other attributes still recompile once.
 
 ## Packaged controls
 
@@ -296,8 +375,8 @@ Controls that work:
   caps, not the frame rate.
 - Keep one background canvas. Each additional live canvas is another
   per-frame upload.
-- Mark non-animated canvases with `data-liquid-glass-static` inside a scene so
-  they paint once and drop out of live media.
+- Mark non-animated canvases with `data-liquid-glass-static` on the canvas or an
+  ancestor container inside a scene so they paint once and drop out of live media.
 - Cap the scene backing store with `maxPixelRatio` / `maxCanvasPixels`
   (defaults 2 / 2,000,000 in `src/LiquidGlassScene.tsx`; demo uses
   2 / 4,000,000 on all form factors). The scene backing resolution is the
@@ -354,7 +433,8 @@ anywhere.
 - A `paused` prop that freezes the background to one static frame is the
   pattern the demo uses for its Motion toggle.
 - Marked standalone video optics stop while paused, ended, hidden or offscreen.
-  Marked canvas optics stop while hidden or offscreen.
+  Marked canvas optics stop while hidden or offscreen; a static canvas marked
+  directly or through an ancestor container paints once and schedules no loop.
 
 ## Mobile checklist
 
@@ -379,7 +459,17 @@ anywhere.
 
 - Use the built-in diagnostics (`?glassPerf=1`) and the release gate in
   `docs/knowledge/performance.md` on GitHub. The primary metric is median
-  `frameWorkP95`; guards are `rafP95`, heap, `fallbackFrames`, and bundle gzip.
+  `frameWorkP95`; guards are `rafP95`, heap, `fallbackFrames`, and the
+  tree-shaken consumer import gzip for `LiquidGlass`, `LiquidGlassScene` and
+  `ScrollEdge`. Raw `dist/*.js` gzip totals are reported but not gated.
+- The release gate baseline is the latest published version before the branch.
+  For this hardening pass it is `0.4.25`.
+- Heap is sampled three times before the workload and five times after it,
+  then reduced by median. The raw samples and spread are stored in the run
+  result so a noisy sample is visible instead of hiding in one number.
+- Fast pane and fast clip behavior is covered by unit tests plus scene
+  controller integration tests for ignored style mutations, single compile on
+  other attributes, combined pane and clip refresh, and fallback to compile.
 - Add a `MutationObserver` counter over the scene subtree, a
   `PerformanceObserver` for longtasks, and `performance.memory` sampling for
   leak checks. Run at least 20 seconds and compare early versus late buckets:
@@ -387,9 +477,10 @@ anywhere.
   per-frame work.
 - Do not trust fps alone. A page capped at 60fps can still be recompiling the
   scene every frame and melting a phone.
-- WebKit claims need WebKit or a real Safari device test. Headless Chromium
-  cannot prove iPhone behavior, and the installed headless WebKit builds are
-  not an oracle for iPhone backdrop parity.
+- WebKit claims need WebKit or a real Safari device test. Chromium headless
+  cannot prove iPhone behavior. Firefox detection has unit coverage; attempt a
+  Firefox runtime check when a launchable browser is available and label it
+  unverified when it is not. Headless metrics never replace a real phone run.
 
 ## Routing
 

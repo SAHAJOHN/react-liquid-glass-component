@@ -112,17 +112,30 @@ These props apply when `LiquidGlass` is outside a `LiquidGlassScene`.
 
 - Chromium uses `'svg-filter'`: CSS `backdrop-filter: url(#...)` refracts whatever DOM is behind
   the pane. No backdrop marker is needed.
-- WebKit cannot apply SVG URL backdrop filters. Unmarked DOM uses `'css-fallback'`: CSS frost,
-  saturation and rim without the bend.
-- Mark an `img`, `video` or `canvas` behind standalone glass with `data-liquid-glass-backdrop`
-  to use `'media-optics'` on WebKit. The resolver picks the last marked element in document order
-  whose painted box contains the glass center and sits behind the glass. Legacy values
-  `data-liquid-glass-backdrop="canvas"` and `"video"` still resolve.
-- Marked images sample once and refresh on load, resize and scroll. Marked videos update from
-  `requestVideoFrameCallback` (rAF fallback) and stop while paused, ended, hidden or offscreen.
-  Marked canvases sample per animation frame and stop while hidden or offscreen. Add
-  `data-liquid-glass-static` to a marked canvas to paint once and stop; toggle the attribute to
-  resample it.
+- WebKit, including Safari and iOS browsers, and Firefox cannot render SVG URL backdrop filters.
+  `src/standalone-engine.ts` classifies those engines as `'media-optics'` even when CSSOM accepts
+  the URL syntax. Unmarked DOM uses `'css-fallback'`: CSS frost, saturation and rim without the
+  bend.
+- Mark an `img`, `video`, `canvas` or generic container behind standalone glass with
+  `data-liquid-glass-backdrop` to use `'media-optics'` on WebKit and Firefox. The resolver picks
+  the last marked element in document order whose painted box contains the glass center and sits
+  behind the glass. Legacy values `data-liquid-glass-backdrop="canvas"` and `"video"` still
+  resolve.
+- Marked images sample once and refresh on load or error, resize and scroll. Style, class or
+  transform changes do not redraw unless size changes or a resize/scroll event occurs. Marked
+  videos update from `requestVideoFrameCallback` (rAF fallback) and stop while paused, ended,
+  hidden or offscreen; a paused video does not redraw for a transform-only movement. Marked
+  canvases sample per animation frame and stop while hidden or offscreen; live canvases read the
+  current pane and source rectangles every frame. Add `data-liquid-glass-static` to a marked
+  canvas or an ancestor container in the same document to paint every descendant canvas once and
+  stop the loop; toggling the marker resamples or stops it.
+- Marked generic containers redraw when their own `style` or `class` attribute changes. Child DOM
+  changes, ancestor class changes and CSS transforms of the container or pane do not trigger a
+  redraw. Chromium standalone glass uses SVG `backdrop-filter` and updates natively.
+- A marked generic container samples its own CSS background only: solid color,
+  `linear-gradient(...)` layers, and `url(...)` images with background size, position and
+  repeat. Descendants, borders, shadows, radial or conic gradients and other unsupported layers
+  keep the CSS fallback. Use `LiquidGlassScene` for arbitrary DOM refraction.
 - Mode classes are `.liquid-glass--svg`, `.liquid-glass--media` and `.liquid-glass--fallback`;
   the WebGL canvas only becomes visible when rendering succeeds (`.liquid-glass--webgl`).
 - Standalone glass has no html2canvas path and performs no full-page DOM capture.
@@ -207,6 +220,13 @@ defaults for `width` and `height`; explicit `width` or `height` props take prece
 `GLASS_STUDIO_RANGES` contains numeric `[min, max, step]` tuples.
 
 ## `LiquidGlassScene`
+
+`LiquidGlassScene` captures supported HTML behind its panes and draws one managed WebGL canvas.
+A contained scene whose host fits the viewport, has no internal scroll overflow, has no live
+geometry and contains only document-space paints uses a host-local absolute canvas, so page
+scroll moves it with the host without per-scroll scene re-renders. Larger scenes and
+viewport-dependent or live-geometry content keep the fixed viewport canvas clipped to the host.
+The canvas tracks host bounds changes when the layout resizes or content changes.
 
 `LiquidGlassScene` owns one composed canvas and reads supported HTML, text, images, SVG, video
 and canvas content from its children. Consumers do not create a canvas or add markers.
@@ -703,3 +723,16 @@ Older npm releases contain only part of this public API. `SegmentedControl`, `Ta
 standalone media backdrops, `--liquid-glass-*` tokens and static scene canvases are newer than
 the earliest `0.4.x` releases; check the installed package or use the local package during
 development.
+
+Marker contracts:
+
+- `data-liquid-glass-backdrop` on an `img`, `video`, `canvas` or generic container selects the
+  standalone media optics source on WebKit and Firefox. A generic container samples only its own
+  supported CSS background layers and falls back otherwise.
+- `data-liquid-glass-static` on a canvas or an ancestor container paints descendant canvases
+  once. It applies inside a scene and to standalone marked canvases in the same document.
+  Toggle the marker to resample or stop it.
+- `data-liquid-glass-fast-pane` on a managed glass pane and `data-liquid-glass-fast-clip` on a
+  clipped control row let `scene.refresh` patch geometry, optics and clip rectangles without a
+  scene compile in regular scene presentation. Unsupported presentations or missing compiled
+  owners fall back to a normal dirty compile.

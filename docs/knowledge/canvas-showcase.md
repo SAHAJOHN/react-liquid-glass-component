@@ -14,6 +14,15 @@ composition, not a general way to refract unsupported DOM.
 require the current `0.4.x` package or newer.
 `LiquidGlass` keeps its standalone rendering path outside a scene.
 
+The showcase homepage has a `Mode` segmented control with `3D` and `2D` choices. Both modes use
+the same animated `ShowcaseBackdrop` canvas, including its canvas-drawn curved `GLASS • LIQUID
+GLASS` rows. `3D` captures that live canvas into the managed `LiquidGlassScene` renderer. `2D`
+renders the same homepage panes as standalone `LiquidGlass` surfaces over the same canvas marked
+as a backdrop, using the SVG backdrop filter on Chromium and media optics WebGL on WebKit and
+Firefox. Both modes keep the same controls, layout, background motion and pause behavior.
+Per-glyph rotated DOM text remains unsupported inside `LiquidGlassScene` and falls back; curved
+text must be painted in canvas or supplied as an image.
+
 Managed surfaces accept the material props listed in the API reference. `GLASS_STUDIO_DEFAULTS`
 and `GLASS_STUDIO_RANGES` provide values to controls and reset actions. The center is flat by
 default. `convexity` is optional. `shapeWidth` and `shapeHeight` are sizing aliases; explicit
@@ -114,6 +123,18 @@ overlays and supports `shadowColor` for that mode.
 The demo separates the effects into four examples: vertical fade, vertical blur, four-edge
 fade, and four-edge blur.
 
+## Lab cases
+
+`/lab` exercises the packaged components and standalone paths without a scene wrapper:
+`?case=controls` (packaged controls), `?case=image` (marked image), `?case=container` (marked
+generic container CSS background with gradient and solid variants), `?case=canvas` (live marked
+canvas with FPS readout), `?case=video` (marked video from a 60fps captureStream source with
+display and video frame FPS readouts), `?case=scene` (static scene canvas) and `?case=compare`
+(side-by-side managed scene lens against standalone 2D optics over the same animated canvas and
+pane bounds, with a pause control that also respects reduced motion). The container case toggles
+the container background class to verify that standalone media optics refreshes on style changes
+and stops requesting frames when idle.
+
 ## Verification
 
 ```bash
@@ -129,6 +150,13 @@ From `web/`, run the responsive browser check against a running build:
 ```bash
 node scripts/verify-responsive-pages.mjs http://127.0.0.1:3102
 ```
+
+The responsive check covers 33 route and viewport combinations including 320px compact layouts,
+the compact bottom tab bar, desktop navbar, four native ScrollEdge modes and route cleanup.
+The managed scene and viewport asset scripts accept the current multi-clip scene shape. The
+showcase renderer check passes. The studio renderer check needs a clean pinned reference
+checkout passed as an argument or through `LIQUID_GLASS_REFERENCE`; without it the script
+exits before running browser assertions.
 
 The shader comparison script needs a clean pinned reference checkout passed as an argument or
 through `LIQUID_GLASS_REFERENCE`. The checkout is used only for verification. License and

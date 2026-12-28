@@ -6,7 +6,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
-import styled from 'styled-components'
+import styled, { css } from 'styled-components'
 import { Pause, Play } from 'lucide-react'
 import Navbar from '@/components/navbar'
 import { colors, fonts, fontSize, fontWeight, sectionPadding } from '@/lib/responsive'
@@ -16,14 +16,24 @@ import {
   LiquidGlassScene,
   SegmentedControl,
 } from '@/components/liquid-glass-client'
-import AnimatedBackground from './animated-background'
+import ShowcaseBackdrop from './showcase-backdrop'
 
-const CanvasShowcaseStyled = styled(LiquidGlassScene)`
+const showcaseStyles = css`
   position: relative;
   isolation: isolate;
   min-height: 100dvh;
   color: ${colors.foreground};
   background: #101c2b;
+
+  .canvas-showcase__backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
 
   .canvas-showcase__main {
     position: relative;
@@ -245,6 +255,10 @@ const CanvasShowcaseStyled = styled(LiquidGlassScene)`
     width: 180px;
   }
 
+  .canvas-showcase__mode-segmented {
+    width: 120px;
+  }
+
   .canvas-showcase__icon-pane {
     width: 44px;
     height: 44px;
@@ -384,11 +398,26 @@ const CanvasShowcaseStyled = styled(LiquidGlassScene)`
   }
 `
 
+const CanvasShowcaseStyled = styled(LiquidGlassScene)`
+  ${showcaseStyles}
+`
+
+const CanvasShowcaseStandaloneStyled = styled.div`
+  ${showcaseStyles}
+
+
+`
+
 const packageName = 'react-liquid-glass-component'
 const installCommand = `npm install ${packageName}`
 
 const EDGE_THICKNESS = { light: 8, bold: 20, max: 48 } as const
 type EdgeOption = keyof typeof EDGE_THICKNESS
+type RenderMode = '3d' | '2d'
+const renderModeOptions = [
+  { value: '3d', label: '3D' },
+  { value: '2d', label: '2D' },
+]
 const edgeOptions: { id: EdgeOption; label: string }[] = [
   { id: 'light', label: 'Light' },
   { id: 'bold', label: 'Bold' },
@@ -412,6 +441,13 @@ function useSpring(
   )
   const springRef = useRef({ value: initialValue, velocity: 0, target: targetValue, response, dampingRatio })
   const frameRef = useRef<number | null>(null)
+  const onValueRef = useRef(onValue)
+  const refOnlyRef = useRef(refOnly)
+
+  useEffect(() => {
+    onValueRef.current = onValue
+    refOnlyRef.current = refOnly
+  }, [onValue, refOnly])
 
   useEffect(
     () => () => {
@@ -434,7 +470,7 @@ function useSpring(
       if (frameRef.current === null) {
         frameRef.current = requestAnimationFrame(() => {
           frameRef.current = null
-          onValue?.(springRef.current.target)
+          onValueRef.current?.(springRef.current.target)
           setValue(springRef.current.target)
         })
       }
@@ -458,12 +494,12 @@ function useSpring(
         current.value = current.target
         current.velocity = 0
         frameRef.current = null
-        onValue?.(current.target)
+        onValueRef.current?.(current.target)
         setValue(current.target)
         return
       }
-      if (onValue) onValue(current.value)
-      if (!refOnly) setValue(current.value)
+      if (onValueRef.current) onValueRef.current(current.value)
+      if (!refOnlyRef.current) setValue(current.value)
       frameRef.current = requestAnimationFrame(tick)
     }
     frameRef.current = requestAnimationFrame(tick)
@@ -506,10 +542,16 @@ function CopyControl({
   text,
   label,
   glareAngleMode,
+  borderRadius,
+  glassColor,
+  backgroundOpacity,
 }: {
   text: string
   label: string
   glareAngleMode: 'interactive' | 'manual'
+  borderRadius?: number
+  glassColor?: string
+  backgroundOpacity?: number
 }) {
   const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle')
   const [pressed, setPressed] = useState(false)
@@ -552,6 +594,9 @@ function CopyControl({
       shapeRadius={100}
       shapeRoundness={2}
       glareAngleMode={glareAngleMode}
+      borderRadius={borderRadius}
+      glassColor={glassColor}
+      backgroundOpacity={backgroundOpacity}
       ref={paneRef}
       className="canvas-showcase__copy-pane"
     >
@@ -590,10 +635,12 @@ function SwitchControl({
   checked,
   glareAngleMode,
   onCommit,
+  borderRadius,
 }: {
   checked: boolean
   glareAngleMode: 'interactive' | 'manual'
   onCommit: (next: boolean) => void
+  borderRadius?: number
 }) {
   const [knobDragX, setKnobDragX] = useState<number | null>(null)
   const [lensOn, setLensOn] = useState(false)
@@ -758,6 +805,7 @@ function SwitchControl({
           shapeRadius={100}
           shapeRoundness={2}
           glareAngleMode={glareAngleMode}
+          borderRadius={borderRadius}
           className="canvas-showcase__switch-pane"
         >
           <span className="canvas-showcase__switch-track" aria-hidden="true" />
@@ -775,6 +823,9 @@ function SwitchControl({
           shapeRadius={100}
           shapeRoundness={2}
           glareAngleMode={glareAngleMode}
+          borderRadius={borderRadius}
+          glassColor={borderRadius ? '#ffffff' : undefined}
+          backgroundOpacity={borderRadius ? 0.92 - 0.74 * knobLift : undefined}
           ref={knobPaneRef}
           className="canvas-showcase__switch-knob-pane"
         >
@@ -794,6 +845,7 @@ function SwitchControl({
 }
 
 export default function CanvasShowcase() {
+  const [renderMode, setRenderMode] = useState<RenderMode>('3d')
   const [glareFollowsMouse, setGlareFollowsMouse] = useState(true)
   const [edge, setEdge] = useState<EdgeOption>('bold')
   const [motionPaused, setMotionPaused] = useState(false)
@@ -815,14 +867,14 @@ export default function CanvasShowcase() {
     true
   )
 
-  return (
-    <CanvasShowcaseStyled background="#101c2b" maxPixelRatio={2} maxCanvasPixels={4_000_000}>
-      <AnimatedBackground paused={sceneMotionPaused} />
+  const content = (
+    <>
       <main className="canvas-showcase__main">
         <LiquidGlass
           {...GLASS_STUDIO_DEFAULTS}
           refThickness={EDGE_THICKNESS[sceneEdge]}
           glareAngleMode={glareAngleMode}
+          borderRadius={renderMode === '2d' ? 56 : undefined}
           className="canvas-showcase__hero"
           aria-labelledby="showcase-title"
         >
@@ -845,6 +897,9 @@ export default function CanvasShowcase() {
               text={installCommand}
               label="install command"
               glareAngleMode={glareAngleMode}
+              borderRadius={renderMode === '2d' ? 9999 : undefined}
+              glassColor={renderMode === '2d' ? '#e8a33d' : undefined}
+              backgroundOpacity={renderMode === '2d' ? 0.5 : undefined}
             />
           </div>
           <div className="canvas-showcase__controls-row">
@@ -852,6 +907,7 @@ export default function CanvasShowcase() {
               checked={glareFollowsMouse}
               glareAngleMode={glareAngleMode}
               onCommit={setGlareFollowsMouse}
+              borderRadius={renderMode === '2d' ? 9999 : undefined}
             />
             <div className="canvas-showcase__control-group canvas-showcase__edge-group">
               <span className="canvas-showcase__control-label" id="edge-label">
@@ -865,8 +921,27 @@ export default function CanvasShowcase() {
                 value={edge}
                 onValueChange={(value) => setEdge(value as EdgeOption)}
                 aria-labelledby="edge-label"
-                glassProps={{ glareAngleMode }}
+                glassProps={{
+                  glareAngleMode,
+                  ...(renderMode === '2d' ? { borderRadius: 9999 } : {}),
+                }}
                 className="canvas-showcase__segmented"
+              />
+            </div>
+            <div className="canvas-showcase__control-group">
+              <span className="canvas-showcase__control-label" id="mode-label">
+                Mode
+              </span>
+              <SegmentedControl
+                items={renderModeOptions}
+                value={renderMode}
+                onValueChange={(value) => setRenderMode(value as RenderMode)}
+                aria-labelledby="mode-label"
+                glassProps={{
+                  glareAngleMode,
+                  ...(renderMode === '2d' ? { borderRadius: 9999 } : {}),
+                }}
+                className="canvas-showcase__mode-segmented"
               />
             </div>
             <div className="canvas-showcase__control-group">
@@ -876,6 +951,7 @@ export default function CanvasShowcase() {
                 refThickness={6}
                 shapeRadius={100} shapeRoundness={2}
                 glareAngleMode={glareAngleMode}
+                borderRadius={renderMode === '2d' ? 9999 : undefined}
                 ref={iconPaneRef}
                 className="canvas-showcase__icon-pane"
               >
@@ -905,7 +981,28 @@ export default function CanvasShowcase() {
           </div>
         </LiquidGlass>
       </main>
-      <Navbar current="showcase" settings={GLASS_STUDIO_DEFAULTS} glareAngleMode={glareAngleMode} />
+      <Navbar
+        current="showcase"
+        settings={GLASS_STUDIO_DEFAULTS}
+        glareAngleMode={glareAngleMode}
+        standaloneBorderRadius={renderMode === '2d' ? 9999 : undefined}
+      />
+    </>
+  )
+
+  if (renderMode === '2d') {
+    return (
+      <CanvasShowcaseStandaloneStyled className="canvas-showcase--2d">
+        <ShowcaseBackdrop paused={sceneMotionPaused} marked />
+        {content}
+      </CanvasShowcaseStandaloneStyled>
+    )
+  }
+
+  return (
+    <CanvasShowcaseStyled background="#101c2b" maxPixelRatio={2} maxCanvasPixels={4_000_000}>
+      <ShowcaseBackdrop paused={sceneMotionPaused} />
+      {content}
     </CanvasShowcaseStyled>
   )
 }

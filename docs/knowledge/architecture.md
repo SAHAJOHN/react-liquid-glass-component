@@ -3,7 +3,7 @@ title: 'Architecture'
 project: 'react-liquid-glass-component'
 type: 'architecture'
 status: '✅ Active'
-last_updated: '2026-06-21'
+last_updated: '2026-12-28'
 ai_context: 'Internal architecture of LiquidGlass. SVG filter pipeline, standalone media optics, scene compiler, fallback chain and SSR considerations.'
 related:
   - 'api'
@@ -85,7 +85,7 @@ After displacement, `feColorMatrix` isolates each channel:
 
 ## Fallback Chain
 
-On mount, the component checks the SVG backdrop-filter syntax and uses a WebKit-specific feature as an engine heuristic. WebKit takes the CSS path because it can accept SVG filter syntax without rendering the effect. The syntax check is not a pixel-level rendering test.
+On mount, `src/standalone-engine.ts` checks the SVG backdrop-filter syntax and engine classification. WebKit and Firefox take the media-optics or CSS fallback path because SVG URL backdrop filters are unusable there even when CSSOM accepts the syntax. The syntax check is not a pixel-level rendering test.
 
 ### Tier 1: SVG Filters (`liquid-glass--svg`)
 
@@ -93,24 +93,33 @@ On mount, the component checks the SVG backdrop-filter syntax and uses a WebKit-
 - CSS custom properties `--glass-frost` and `--glass-saturation` configure the glass
 - Multiple inset/ambient box-shadows for depth
 
-### Tier 2: Marked media optics on WebKit (`liquid-glass--media` and `liquid-glass--webgl`)
+### Tier 2: Marked media optics on WebKit and Firefox (`liquid-glass--media` and `liquid-glass--webgl`)
 
 - Standalone glass resolves a backdrop element marked with `data-liquid-glass-backdrop` through
-  `src/backdrop-target.ts`. The topmost marked element in document order whose painted box
-  contains the glass center and sits behind the glass wins. Legacy `="canvas"` and `="video"`
-  values resolve too.
+  `src/backdrop-target.ts`, `src/standalone-engine.ts` and `src/container-backdrop.ts`. The
+  engine helper classifies Firefox and WebKit as media-optics even when the CSSOM URL probe
+  accepts the syntax. The topmost marked element in document order whose painted box contains the
+  glass center and sits behind the glass wins. Legacy `="canvas"` and `="video"` values resolve
+  too.
 - Images sample into a viewport region canvas and render through the shared WebGL refraction
   path. Videos drive updates from `requestVideoFrameCallback` with an rAF fallback. Canvases
   update from rAF while live.
+- Generic marked containers sample their own CSS background: solid color, `linear-gradient`
+  layers and `url()` images with background size, position and repeat. Descendants, borders,
+  shadows, radial or conic gradients and unsupported layers return to the CSS fallback.
+- The standalone shader adds an SDF rim with dark outline, inner shadow, top-left specular
+  highlight, cool lower-right fill, soft sheen and stronger bevel refraction so the 2D pane reads
+  as glass even over flat backgrounds.
 - Sampling stops while the document is hidden, while the pane is offscreen, and for video while
-  paused or ended. A canvas marked `data-liquid-glass-static` paints once and stops.
+  paused or ended. A canvas marked `data-liquid-glass-static` on itself or an ancestor paints
+  once and stops; toggling the marker resamples or stops the loop.
 - There is no html2canvas or full-page DOM capture path. The package has zero runtime
   dependencies. If WebGL creation or rendering fails, the CSS fallback stays active.
 
 ### Tier 3: CSS `backdrop-filter` (`liquid-glass--fallback`)
 
 - Subtle backdrop blur, saturation, tint and a lit rim
-- Used for WebKit unmarked DOM and fallback cases; it approximates glass without displacing the
+- Used for WebKit and Firefox unmarked DOM and fallback cases; it approximates glass without displacing the
   backdrop
 
 ### Managed scene path
@@ -118,9 +127,14 @@ On mount, the component checks the SVG backdrop-filter syntax and uses a WebKit-
 `LiquidGlassScene` compiles supported DOM into a snapshot and draws every pane through the
 shared WebGL scene renderer. `src/scene/media-optics` is standalone only; inside a scene, live
 canvases and videos are sampled by the scene compiler unless a canvas carries
-`data-liquid-glass-static`, which paints it once into a sprite snapshot. Glass panes marked
-`data-liquid-glass-fast-pane` can patch their compiled rectangle and optics through the scene
-controller without a DOM recompile; the packaged control lens panes use this fast path.
+`data-liquid-glass-static` on the canvas or an ancestor container, which paints it once into a
+sprite snapshot. Standalone canvases inherit the same marker contract. A contained
+`presentation="scene"` host that fits the viewport, has no internal scroll overflow, no live
+geometry and only document-space paints renders into a host-local absolute canvas that scrolls
+with the page; larger or viewport-dependent scenes keep the fixed viewport canvas clipped to
+host bounds. Glass panes marked `data-liquid-glass-fast-pane` can patch their compiled rectangle
+and optics through the scene controller without a DOM recompile; the packaged control lens panes
+use this fast path.
 
 ### Tier 4: No `backdrop-filter` support (`@supports not`)
 

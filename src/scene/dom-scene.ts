@@ -3313,7 +3313,7 @@ export function createSceneCompiler(
             }
             if (
               element instanceof HTMLCanvasElement &&
-              element.hasAttribute('data-liquid-glass-static')
+              element.closest('[data-liquid-glass-static]') !== null
             ) {
               const contentWidth = Math.max(0, mediaRect.width / geometry.scaleX)
               const contentHeight = Math.max(0, mediaRect.height / geometry.scaleY)

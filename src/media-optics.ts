@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { BackdropSource } from './backdrop-target'
+import {
+  createContainerBackdropPainter,
+  type ContainerBackdropPainter,
+} from './container-backdrop'
 import { createWebGLRefraction } from './webgl-refraction'
 
 export interface MediaBackdropRegion {
@@ -44,18 +48,8 @@ interface Optics {
 
 type MediaElement = HTMLImageElement | HTMLVideoElement | HTMLCanvasElement
 
-function isMediaSource(
-  source: BackdropSource | null
-): source is Extract<BackdropSource, { kind: 'image' | 'video' | 'canvas' }> {
-  return source !== null && source.kind !== 'element'
-}
-
-function isLiveVideo(video: HTMLVideoElement): boolean {
-  return !video.paused && !video.ended
-}
-
 function isStaticCanvas(canvas: HTMLCanvasElement): boolean {
-  return canvas.hasAttribute('data-liquid-glass-static')
+  return canvas.closest('[data-liquid-glass-static]') !== null
 }
 
 function intrinsicSize(element: MediaElement): { width: number; height: number } | null {
@@ -78,6 +72,10 @@ function positionOffset(position: string | undefined, available: number): number
   const value = Number.parseFloat(position)
   if (!Number.isFinite(value)) return available / 2
   return position.endsWith('%') ? (available * value) / 100 : value
+}
+
+function isLiveVideo(video: HTMLVideoElement): boolean {
+  return !video.paused && !video.ended
 }
 
 function drawMedia(
@@ -127,11 +125,13 @@ function drawMedia(
 }
 
 /**
- * Samples a marked image, video or canvas into the pane's viewport region and
- * renders it through the shared WebGL refraction path. Sampling stops while
- * the document is hidden, while the pane is offscreen, and for video while it
- * is paused or ended. A canvas marked `data-liquid-glass-static` is painted
- * once per resize or viewport change instead of every frame.
+ * Samples a marked image, video, canvas or generic container into the pane's
+ * viewport region and renders it through the shared WebGL refraction path.
+ * Sampling stops while the document is hidden, while the pane is offscreen,
+ * and for video while it is paused or ended. A canvas marked
+ * `data-liquid-glass-static` on itself or on an ancestor is painted once per
+ * resize or viewport change instead of every frame. A generic container
+ * samples its own CSS background only; unsupported backgrounds fall back.
  */
 export function useMediaOptics(options: MediaOpticsOptions): boolean {
   const { enabled, root, canvas, source } = options
@@ -171,7 +171,7 @@ export function useMediaOptics(options: MediaOpticsOptions): boolean {
     redraw.current = null
     const element = root.current
     const output = canvas.current
-    if (!enabled || !element || !output || !isMediaSource(source)) return
+    if (!enabled || !element || !output || !source) return
     const renderer = createWebGLRefraction(output)
     if (!renderer) return
     const media = source
@@ -182,6 +182,7 @@ export function useMediaOptics(options: MediaOpticsOptions): boolean {
     let videoCallback: number | undefined
     let loopFrame: number | undefined
     let revisionCount = revision.current
+    let painter: ContainerBackdropPainter | null = null
     const sample = document.createElement('canvas')
     const context = sample.getContext('2d')
     if (!context) {
@@ -208,7 +209,15 @@ export function useMediaOptics(options: MediaOpticsOptions): boolean {
         width: Math.max(1, Math.ceil(rect.width + apron * 2)),
         height: Math.max(1, Math.ceil(rect.height + apron * 2)),
       }
-      if (!drawMedia(context, sample, media, region)) {
+      let drawn = true
+      if (media.kind === 'element') {
+        if (sample.width !== region.width) sample.width = region.width
+        if (sample.height !== region.height) sample.height = region.height
+        drawn = painter?.paint(context, region) === 'ready'
+      } else {
+        drawn = drawMedia(context, sample, media, region)
+      }
+      if (!drawn) {
         if (!disposed) setReady(false)
         return false
       }
@@ -246,6 +255,11 @@ export function useMediaOptics(options: MediaOpticsOptions): boolean {
       drawFrame = requestAnimationFrame(() => {
         drawFrame = undefined
         if (canRun()) drawNow()
+      })
+    }
+    if (media.kind === 'element') {
+      painter = createContainerBackdropPainter(target, () => {
+        if (canRun()) scheduleDraw()
       })
     }
     redraw.current = () => {
@@ -395,11 +409,25 @@ export function useMediaOptics(options: MediaOpticsOptions): boolean {
       video.addEventListener('loadeddata', onVideoFrameReady)
       video.addEventListener('pause', onVideoPause)
       video.addEventListener('ended', onVideoPause)
-    } else {
+    } else if (media.kind === 'canvas') {
       attributeObserver = new MutationObserver(onStaticChange)
+      let node: Element | null = target
+      const root = target.ownerDocument.documentElement
+      while (node) {
+        attributeObserver.observe(node, {
+          attributes: true,
+          attributeFilter: ['data-liquid-glass-static'],
+        })
+        if (node === root) break
+        node = node.parentElement
+      }
+    } else {
+      attributeObserver = new MutationObserver(() => {
+        if (canRun()) scheduleDraw()
+      })
       attributeObserver.observe(target, {
         attributes: true,
-        attributeFilter: ['data-liquid-glass-static'],
+        attributeFilter: ['style', 'class'],
       })
     }
 
@@ -409,15 +437,19 @@ export function useMediaOptics(options: MediaOpticsOptions): boolean {
       } else if (media.kind === 'video') {
         drawNow()
         if (isLiveVideo(target as HTMLVideoElement)) scheduleVideo()
-      } else {
+      } else if (media.kind === 'canvas') {
         drawNow()
         if (!isStaticCanvas(target as HTMLCanvasElement)) scheduleCanvasLoop()
+      } else {
+        drawNow()
       }
     }
 
     return () => {
       disposed = true
       redraw.current = null
+      painter?.dispose()
+      painter = null
       cancelDrawFrame()
       cancelVideoLoop()
       window.removeEventListener('scroll', onViewportChange, true)

@@ -9,6 +9,13 @@ const context = {
   setTransform: vi.fn(),
   clearRect: vi.fn(),
   drawImage: vi.fn(),
+  save: vi.fn(),
+  restore: vi.fn(),
+  beginPath: vi.fn(),
+  rect: vi.fn(),
+  clip: vi.fn(),
+  fillRect: vi.fn(),
+  createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
 }
 
 function options(source: BackdropSource, overrides: Partial<MediaOpticsOptions> = {}): MediaOpticsOptions {
@@ -157,5 +164,44 @@ describe('media optics for images', () => {
     expect(lost.result.current).toBe(false)
     lost.unmount()
     expect(dispose).toHaveBeenCalled()
+  })
+
+  it('samples a marked generic container background through WebGL', () => {
+    const container = document.createElement('div')
+    document.body.append(container)
+    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 400))
+    vi.spyOn(globalThis, 'getComputedStyle').mockReturnValue({
+      backgroundColor: 'rgb(20, 40, 60)',
+      backgroundImage: 'none',
+      backgroundSize: 'auto',
+      backgroundPosition: '50% 50%',
+      backgroundRepeat: 'repeat',
+    } as unknown as CSSStyleDeclaration)
+    const opts = options({ kind: 'element', element: container })
+    const { result, unmount } = renderHook(() => useMediaOptics(opts))
+    expect(render).toHaveBeenCalledOnce()
+    expect(result.current).toBe(true)
+    expect(context.fillRect).toHaveBeenCalled()
+    unmount()
+    container.remove()
+  })
+
+  it('falls back when a marked container has an unsupported background', () => {
+    const container = document.createElement('div')
+    document.body.append(container)
+    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 400))
+    vi.spyOn(globalThis, 'getComputedStyle').mockReturnValue({
+      backgroundColor: 'rgba(0, 0, 0, 0)',
+      backgroundImage: 'radial-gradient(circle, red, blue)',
+      backgroundSize: 'auto',
+      backgroundPosition: '50% 50%',
+      backgroundRepeat: 'repeat',
+    } as unknown as CSSStyleDeclaration)
+    const opts = options({ kind: 'element', element: container })
+    const { result, unmount } = renderHook(() => useMediaOptics(opts))
+    expect(result.current).toBe(false)
+    expect(render).not.toHaveBeenCalled()
+    unmount()
+    container.remove()
   })
 })

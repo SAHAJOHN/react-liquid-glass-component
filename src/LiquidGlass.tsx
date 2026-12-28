@@ -13,6 +13,7 @@ import {
 } from 'react'
 import { GlassStyles } from './styles'
 import { resolveBackdropSource, type BackdropSource } from './backdrop-target'
+import { detectStandaloneEngine } from './standalone-engine'
 import { useMediaOptics } from './media-optics'
 import { LiquidGlassSceneContext } from './scene/context'
 import { interactiveGlareOffset, subscribeInteractiveGlare } from './scene/interactive-glare'
@@ -226,7 +227,7 @@ const LiquidGlass = forwardRef<HTMLDivElement, LiquidGlassProps>((props, forward
     ? null
     : svgSupported
       ? 'svg-filter'
-      : backdropSource && backdropSource.kind !== 'element'
+      : backdropSource
         ? 'media-optics'
         : 'css-fallback'
   const webglReady = useMediaOptics({
@@ -425,28 +426,20 @@ const LiquidGlass = forwardRef<HTMLDivElement, LiquidGlassProps>((props, forward
       return
     }
 
-    // WebKit accepts the URL syntax but does not apply SVG backdrop filters.
-    // This also covers third-party browsers on iOS, which use WebKit.
     const userAgent = typeof navigator === 'undefined' ? '' : navigator.userAgent
-    const webKitUserAgent =
-      /AppleWebKit/i.test(userAgent) &&
-      !/(Chrome|Chromium|Edg|OPR|jsdom)\//i.test(userAgent)
-    const webKitHook =
-      typeof window !== 'undefined' &&
-      typeof (window as unknown as { webkitConvertPointFromNodeToPage?: unknown })
-        .webkitConvertPointFromNodeToPage === 'function'
-    if (
-      window.CSS?.supports?.('-webkit-touch-callout', 'none') ||
-      webKitUserAgent ||
-      webKitHook
-    ) {
-      setSvgSupported(false)
-      return
-    }
-
-    const div = document.createElement('div')
-    div.style.backdropFilter = `url(#${filterId})`
-    setSvgSupported(div.style.backdropFilter !== '')
+    const probe = document.createElement('div')
+    probe.style.backdropFilter = `url(#${filterId})`
+    const engine = detectStandaloneEngine({
+      userAgent,
+      supportsSvgBackdropUrl: probe.style.backdropFilter !== '',
+      webkitTouchCallout: Boolean(
+        window.CSS?.supports?.('-webkit-touch-callout', 'none')
+      ),
+      webkitPointHook:
+        typeof (window as unknown as { webkitConvertPointFromNodeToPage?: unknown })
+          .webkitConvertPointFromNodeToPage === 'function',
+    })
+    setSvgSupported(engine === 'svg-filter')
   }, [filterId, scene])
 
   useEffect(() => {

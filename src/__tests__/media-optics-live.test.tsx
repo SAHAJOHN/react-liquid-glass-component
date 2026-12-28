@@ -174,4 +174,36 @@ describe('live media optics', () => {
     expect(dispose).toHaveBeenCalledOnce()
     expect(callbacks.size).toBe(0)
   })
+
+  it('inherits the static marker from an ancestor container and observes toggles', async () => {
+    const container = document.createElement('div')
+    container.setAttribute('data-liquid-glass-static', '')
+    const still = canvasSource(false)
+    container.append(still.canvas)
+    document.body.append(container)
+    const opts = baseOptions(still.source)
+    const { unmount } = renderHook(() => useMediaOptics(opts))
+    expect(render).toHaveBeenCalledOnce()
+    expect(callbacks.size).toBe(0)
+
+    await act(async () => {
+      container.removeAttribute('data-liquid-glass-static')
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(callbacks.size).toBe(1)
+    expect(render).toHaveBeenCalledTimes(2)
+    tick()
+    expect(render).toHaveBeenCalledTimes(3)
+    expect(callbacks.size).toBe(1)
+
+    await act(async () => {
+      container.setAttribute('data-liquid-glass-static', '')
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(callbacks.size).toBe(0)
+    unmount()
+    container.remove()
+  })
 })

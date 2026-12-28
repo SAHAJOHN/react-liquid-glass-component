@@ -1,0 +1,227 @@
+{
+  "generatedAt": "2026-12-28T06:30:24.304Z",
+  "commit": "65bd040",
+  "url": "http://127.0.0.1:3100/",
+  "samples": [
+    {
+      "generatedAt": "2026-12-28T06:30:00.822Z",
+      "commit": "65bd040",
+      "viewport": {
+        "label": "mobile",
+        "width": 390,
+        "height": 844,
+        "dpr": 3
+      },
+      "package": {
+        "jsGzipBytes": 145978,
+        "cssGzipBytes": 3030,
+        "tarballBytes": 312770,
+        "fileCount": 17,
+        "runtimeDependencies": []
+      },
+      "idle": {
+        "rafCount": 897,
+        "mutations": 0,
+        "heapMB": 7.755
+      },
+      "interaction": {
+        "bottomTab": {
+          "mutations": 913,
+          "longTasks": 0,
+          "slowFrames": 0
+        },
+        "segmented": {
+          "mutations": 909,
+          "longTasks": 0,
+          "slowFrames": 0
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-12-28T06:30:23.912Z",
+      "commit": "65bd040",
+      "viewport": {
+        "label": "desktop",
+        "width": 1920,
+        "height": 1200,
+        "dpr": 1
+      },
+      "package": {
+        "jsGzipBytes": 145978,
+        "cssGzipBytes": 3030,
+        "tarballBytes": 312770,
+        "fileCount": 17,
+        "runtimeDependencies": []
+      },
+      "idle": {
+        "rafCount": 897,
+        "mutations": 0,
+        "heapMB": 9.015
+      },
+      "interaction": {
+        "bottomTab": {
+          "mutations": 0,
+          "longTasks": 0,
+          "slowFrames": 0
+        },
+        "segmented": {
+          "mutations": 897,
+          "longTasks": 0,
+          "slowFrames": 1
+        }
+      }
+    }
+  ],
+  "repeatRuns": [
+    {
+      "generatedAt": "2026-12-28T06:30:24.304Z",
+      "commit": "65bd040",
+      "url": "http://127.0.0.1:3100/",
+      "samples": [
+        {
+          "generatedAt": "2026-12-28T06:30:00.822Z",
+          "commit": "65bd040",
+          "viewport": {
+            "label": "mobile",
+            "width": 390,
+            "height": 844,
+            "dpr": 3
+          },
+          "package": {
+            "jsGzipBytes": 145978,
+            "cssGzipBytes": 3030,
+            "tarballBytes": 312770,
+            "fileCount": 17,
+            "runtimeDependencies": []
+          },
+          "idle": {
+            "rafCount": 897,
+            "mutations": 0,
+            "heapMB": 7.755
+          },
+          "interaction": {
+            "bottomTab": {
+              "mutations": 913,
+              "longTasks": 0,
+              "slowFrames": 0
+            },
+            "segmented": {
+              "mutations": 909,
+              "longTasks": 0,
+              "slowFrames": 0
+            }
+          }
+        },
+        {
+          "generatedAt": "2026-12-28T06:30:23.912Z",
+          "commit": "65bd040",
+          "viewport": {
+            "label": "desktop",
+            "width": 1920,
+            "height": 1200,
+            "dpr": 1
+          },
+          "package": {
+            "jsGzipBytes": 145978,
+            "cssGzipBytes": 3030,
+            "tarballBytes": 312770,
+            "fileCount": 17,
+            "runtimeDependencies": []
+          },
+          "idle": {
+            "rafCount": 897,
+            "mutations": 0,
+            "heapMB": 9.015
+          },
+          "interaction": {
+            "bottomTab": {
+              "mutations": 0,
+              "longTasks": 0,
+              "slowFrames": 0
+            },
+            "segmented": {
+              "mutations": 897,
+              "longTasks": 0,
+              "slowFrames": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "generatedAt": "2026-12-28T06:31:13.819Z",
+      "commit": "65bd040",
+      "url": "http://127.0.0.1:3100/",
+      "samples": [
+        {
+          "generatedAt": "2026-12-28T06:30:50.122Z",
+          "commit": "65bd040",
+          "viewport": {
+            "label": "mobile",
+            "width": 390,
+            "height": 844,
+            "dpr": 3
+          },
+          "package": {
+            "jsGzipBytes": 145978,
+            "cssGzipBytes": 3030,
+            "tarballBytes": 312770,
+            "fileCount": 17,
+            "runtimeDependencies": []
+          },
+          "idle": {
+            "rafCount": 900,
+            "mutations": 0,
+            "heapMB": 6.302
+          },
+          "interaction": {
+            "bottomTab": {
+              "mutations": 925,
+              "longTasks": 0,
+              "slowFrames": 0
+            },
+            "segmented": {
+              "mutations": 897,
+              "longTasks": 0,
+              "slowFrames": 1
+            }
+          }
+        },
+        {
+          "generatedAt": "2026-12-28T06:31:13.209Z",
+          "commit": "65bd040",
+          "viewport": {
+            "label": "desktop",
+            "width": 1920,
+            "height": 1200,
+            "dpr": 1
+          },
+          "package": {
+            "jsGzipBytes": 145978,
+            "cssGzipBytes": 3030,
+            "tarballBytes": 312770,
+            "fileCount": 17,
+            "runtimeDependencies": []
+          },
+          "idle": {
+            "rafCount": 897,
+            "mutations": 0,
+            "heapMB": 8.638
+          },
+          "interaction": {
+            "bottomTab": {
+              "mutations": 0,
+              "longTasks": 0,
+              "slowFrames": 0
+            },
+            "segmented": {
+              "mutations": 918,
+              "longTasks": 0,
+              "slowFrames": 0
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

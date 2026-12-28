@@ -19,13 +19,20 @@ vi.mock('../scene/paint-box', async (original) => ({
 
 const frame: SceneFrame = { width: 400, height: 800, pixelRatio: 2, scrollX: 0, scrollY: 0 }
 
-function fixture(staticCanvas: boolean) {
+function fixture(staticCanvas: boolean, viaContainer = false) {
   const root = document.createElement('main')
   const canvas = document.createElement('canvas')
   canvas.width = 50
   canvas.height = 40
-  if (staticCanvas) canvas.setAttribute('data-liquid-glass-static', '')
-  root.append(canvas)
+  if (staticCanvas && !viaContainer) canvas.setAttribute('data-liquid-glass-static', '')
+  if (viaContainer) {
+    const container = document.createElement('div')
+    container.setAttribute('data-liquid-glass-static', '')
+    container.append(canvas)
+    root.append(container)
+  } else {
+    root.append(canvas)
+  }
   const defaults: Record<string, string> = {
     display: 'block',
     visibility: 'visible',
@@ -75,6 +82,11 @@ function fixture(staticCanvas: boolean) {
     [root, style()],
     [canvas, style()],
   ])
+  const container = canvas.parentElement
+  if (container && container !== root) {
+    styles.set(container, style())
+    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 20, 50, 40))
+  }
   const pseudo = style()
   Object.defineProperty(pseudo, 'content', { value: 'none' })
   vi.spyOn(globalThis, 'getComputedStyle').mockImplementation((element, name) => {
@@ -115,6 +127,17 @@ describe('scene static canvas opt-in', () => {
     )
     expect(drawImage).toHaveBeenCalledWith(canvas, 0, 0, 50, 40)
     expect(result.scene.items.some((item) => item.kind === 'media')).toBe(false)
+    compiler.dispose()
+  })
+
+  it('inherits the static marker from an ancestor container', () => {
+    const { root, canvas, compiler } = fixture(true, true)
+    const result = compiler.compile(root, new Map(), frame, 'white')
+    expect(result.issues).toEqual([])
+    expect(result.media).not.toContain(canvas)
+    expect(result.scene.items).toContainEqual(
+      expect.objectContaining({ kind: 'sprite', bitmap: expect.any(HTMLCanvasElement) })
+    )
     compiler.dispose()
   })
 

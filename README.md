@@ -22,10 +22,10 @@ If you are an AI coding agent integrating this library, read [AGENT-GUIDE.md](AG
 - Built entries carry `"use client"` and the package has zero runtime dependencies. You can import the components directly in Next.js App Router files; keep interactive children in Client Components.
 - Background layers that must appear inside glass must live **inside** `LiquidGlassScene`. The scene canvas paints an opaque snapshot, so fixed siblings behind the scene root are covered.
 - Never write DOM styles every frame inside a scene. A `MutationObserver` recompiles the whole scene on any descendant style change. Animate inside a `<canvas>` instead (live media is sampled without mutations), or with compiler-safe CSS animations.
-- Mark non-animated canvases inside a scene with `data-liquid-glass-static` so they paint once and the scene can stop scheduling frames.
+- Mark non-animated canvases inside a scene with `data-liquid-glass-static` on the canvas or an ancestor container so they paint once and the scene can stop scheduling frames.
 - CSS animations inside a scene may only use translate transforms and plain-number opacity. `scale()`, `calc(var(...))` in keyframes, filters, masks, and rotated DOM text send the scene to native fallback.
 - Budget live media: one background canvas with DPR capped at 1.5, and deliberate `maxPixelRatio` / `maxCanvasPixels` scene caps. A live canvas or video keeps the renderer running every frame and heats phones.
-- For standalone glass on WebKit, mark an `img`, `video` or `canvas` behind it with `data-liquid-glass-backdrop`. Chromium refracts unmarked DOM with the SVG backdrop filter. WebKit unmarked DOM shows frost and rim without the bend.
+- For standalone glass on WebKit and Firefox, mark an `img`, `video`, `canvas` or generic container behind it with `data-liquid-glass-backdrop`. Chromium refracts unmarked DOM with the SVG backdrop filter. WebKit and Firefox unmarked DOM shows frost and rim without the bend; generic containers support solid, linear-gradient and URL image backgrounds only.
 - Honor `prefers-reduced-motion`, reduced transparency, increased contrast and forced colors. Packaged controls and scene preferences include support for all four.
 
 Full guide: [AGENT-GUIDE.md](AGENT-GUIDE.md). Complete API reference: [docs/knowledge/api.md](https://github.com/SAHAJOHN/react-liquid-glass-component/blob/main/docs/knowledge/api.md).
@@ -96,7 +96,7 @@ Both accept `items`, controlled `value` or `defaultValue`, `onValueChange` and `
 
 ## Standalone backdrops
 
-On Chromium, standalone `LiquidGlass` refracts whatever DOM sits behind it through an SVG backdrop filter. On WebKit, unmarked DOM panes show a CSS frost and rim without the bend. Mark an `img`, `video` or `canvas` behind standalone glass with `data-liquid-glass-backdrop` to sample it through the WebGL media optics path on WebKit:
+On Chromium, standalone `LiquidGlass` refracts whatever DOM sits behind it through an SVG backdrop filter. On WebKit and Firefox, unmarked DOM panes show a CSS frost and rim without the bend. Mark an `img`, `video`, `canvas` or generic container behind standalone glass with `data-liquid-glass-backdrop` to sample it through the WebGL media optics path on WebKit and Firefox:
 
 ```tsx
 <div style={{ position: 'relative' }}>
@@ -105,7 +105,7 @@ On Chromium, standalone `LiquidGlass` refracts whatever DOM sits behind it throu
 </div>
 ```
 
-Marked videos stop sampling while paused, ended, hidden or offscreen. Marked canvases sample per animation frame; add `data-liquid-glass-static` to paint once and stop. Standalone glass no longer uses html2canvas or full-page DOM captures, and the package has zero runtime dependencies.
+A marked generic container samples its own CSS background only: solid color, `linear-gradient(...)` layers and `url(...)` images with background size, position and repeat. Descendants, borders, shadows, radial or conic gradients and other unsupported layers keep the CSS fallback. Use `LiquidGlassScene` for arbitrary DOM refraction. Marked videos stop sampling while paused, ended, hidden or offscreen. Marked canvases sample per animation frame; add `data-liquid-glass-static` to the canvas or an ancestor container in the same document to paint every descendant canvas once and stop. Toggling the marker resamples or stops the loop. Standalone glass no longer uses html2canvas or full-page DOM captures, and the package has zero runtime dependencies.
 
 ## Refract page content
 
@@ -201,7 +201,7 @@ If any pane uses `nativeContent`, enable it on every managed pane in that scene.
 
 Scene rendering supports common text, images, SVG, video, canvas, backgrounds, borders, and layout changes. Some CSS and DOM combinations cannot be captured safely. In that case the scene keeps the original HTML visible and reports `fallback` through `onStatusChange`; the native fallback does not refract the background. Cross-origin media needs CORS permission. See the [scene support and limitations](https://github.com/SAHAJOHN/react-liquid-glass-component/blob/main/docs/knowledge/api.md#liquidglassscene) for the supported single-leaf text effects, color-only image filter, quarter-turned leaf images, bounded blurred image, and regional deferral rules.
 
-Add `data-liquid-glass-static` to a `<canvas>` inside a scene to paint it once into the snapshot instead of sampling it every frame. A scene with only static content stops scheduling animation frames. Redrawing that canvas later requires toggling the attribute or another change that recompiles the scene.
+Add `data-liquid-glass-static` to a `<canvas>` or an ancestor container inside a scene, or an ancestor container in the same document for a standalone canvas, to paint every descendant canvas once into the snapshot instead of sampling it every frame. Plain HTML elements are already static and need no marker. A scene with only static content stops scheduling animation frames. Redrawing that canvas later requires toggling the attribute or another change that recompiles the scene.
 
 The scene also has a bounded GPU path for grouped artwork. It can capture ordered sprites, solid paints, nested Gaussian blur groups, and proven `backdrop-filter` layers into depth-limited offscreen targets before compositing the result into the glass. A backdrop layer inside a rounded overflow clip can sample the already-painted clipped foreground, then the renderer applies the rounded clip once; this avoids a backdrop crossing the curved edge of the Logistics-style card. The shared GPU budget includes nested targets, blur working targets, backdrop scratch targets, and source textures. A proven inner overflow clip can be isolated as an ordered zero-blur subgroup before the parent blur, subject to the same depth and pixel budgets. Groups containing media, glass panes, unsupported masks, native controls, ambiguous stacking, or effects that cross a backdrop root remain native HTML fallback. This path is internal; consumers still use `LiquidGlassScene` without creating a canvas.
 
@@ -327,7 +327,7 @@ export function Page() {
 
 ## Browser behavior
 
-Managed scenes and marked standalone media use WebGL. Chromium standalone glass uses an SVG backdrop filter. WebKit standalone glass falls back to CSS frost and rim for unmarked DOM and uses WebGL media optics for marked images, videos and canvases. Performance depends on the page, device, and effects behind the glass; no frame rate is guaranteed.
+Managed scenes and marked standalone media use WebGL. Chromium standalone glass uses an SVG backdrop filter. WebKit and Firefox standalone glass fall back to CSS frost and rim for unmarked DOM and use WebGL media optics for marked images, videos, canvases and supported container CSS backgrounds. Performance depends on the page, device, and effects behind the glass; no frame rate is guaranteed.
 
 ## Local development
 

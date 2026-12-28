@@ -37,14 +37,22 @@ const open = (path) => {
 const metrics = () =>
   evaluate(`(()=>{
  const rect=e=>{const r=e.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}};
- const scene=document.querySelector('[data-liquid-glass-scene]');const nav=document.querySelector('[role="navigation"]');
+ const scene=document.querySelector('[data-liquid-glass-scene]');const nav=document.querySelector('.navbar[role="navigation"]');
+ const bottomRow=document.querySelector('.bottom-tab__bar .liquid-glass-tab-bar__row');
  const controls=document.querySelector('.glass-controls__header')?.parentElement;
+ const style=nav?getComputedStyle(nav):null;
  return {route:location.pathname,width:innerWidth,height:innerHeight,scrollWidth:document.documentElement.scrollWidth,
  scenes:document.querySelectorAll('[data-liquid-glass-scene]').length,canvases:document.querySelectorAll('canvas').length,
+ sceneCanvases:document.querySelectorAll('.liquid-glass-scene__canvas').length,
+ decorativeCanvases:document.querySelectorAll('.animated-background__snake, .canvas-showcase__backdrop').length,
  panes:document.querySelectorAll('.liquid-glass').length,managed:document.querySelectorAll('.liquid-glass--managed').length,
  standalone:document.querySelectorAll('.liquid-glass__webgl').length,ready:scene?.dataset.liquidGlassSceneReady,
  inputsInScene:scene?.querySelectorAll('input,select,textarea').length,
- nav:rect(nav),navOverflow:nav.scrollWidth-nav.clientWidth,active:[...nav.querySelectorAll('[aria-current="page"]')].map(a=>a.getAttribute('href')),
+ nav:rect(nav),navVisible:Boolean(style&&style.display!=='none'&&nav.getClientRects().length>0),
+ navOverflow:nav.scrollWidth-nav.clientWidth,active:[...nav.querySelectorAll('[aria-current="page"]')].map(a=>a.getAttribute('href')),
+ bottomBar:bottomRow?.getClientRects().length?rect(bottomRow):null,
+ bottomBarVisible:Boolean(bottomRow&&bottomRow.getClientRects().length>0&&bottomRow.getBoundingClientRect().width>0),
+ selectedBottomTab:document.querySelector('.bottom-tab__bar [role="tab"][aria-selected="true"]')?.getAttribute('data-segment-value')??null,
  controls:controls?.getClientRects().length?rect(controls):null,
  videos:[...document.querySelectorAll('video')].map(v=>({ready:v.readyState,paused:v.paused})),
  nativeViewports:document.querySelectorAll('[data-native-scroll-viewport]').length,
@@ -53,24 +61,51 @@ const metrics = () =>
 function checkLayout(data, route) {
   assert.equal(data.ready, 'true', JSON.stringify(data))
   assert.equal(data.scenes, 1, 'One scene per page')
-  assert.equal(data.canvases, 1, 'No video mirror or per-pane canvases')
+  assert.equal(data.sceneCanvases, 1, 'One managed scene canvas')
+  assert.equal(
+    data.canvases,
+    1 + data.decorativeCanvases,
+    'No video mirror or per-pane canvases'
+  )
   assert.equal(data.standalone, 0, 'No legacy per-pane renderer')
   assert.ok(data.panes > 0 && data.panes === data.managed, 'Every glass pane is managed')
   assert.equal(data.inputsInScene, 0, 'Native controls remain outside the scene')
   assert.ok(data.scrollWidth <= data.width + 1, `Horizontal overflow: ${JSON.stringify(data)}`)
-  assert.ok(
-    data.nav.left >= 15 && data.nav.right <= data.width - 15 && data.nav.top >= 15,
-    'Navbar retains its outer gap'
-  )
-  assert.ok(data.navOverflow <= 1, `Navbar content overflow: ${JSON.stringify(data)}`)
-  assert.ok(data.active.includes(route), 'Current navigation link is correct')
+  const expectedTab =
+    route === '/' ? 'showcase' : route === '/demo' ? 'demo' : 'scroll-edge'
+  if (data.width <= 700) {
+    assert.equal(data.navVisible, false, 'Top navbar hides on compact viewports')
+    assert.equal(data.bottomBarVisible, true, 'Bottom tab bar is visible on compact viewports')
+    assert.ok(
+      data.bottomBar.left >= 0 &&
+        data.bottomBar.right <= data.width + 1 &&
+        data.bottomBar.top >= 0 &&
+        data.bottomBar.bottom <= data.height,
+      `Bottom tab bar fits the viewport: ${JSON.stringify(data.bottomBar)}`
+    )
+    assert.equal(
+      data.selectedBottomTab,
+      expectedTab,
+      'Bottom tab selection matches the current route'
+    )
+  } else {
+    assert.equal(data.navVisible, true, 'Top navbar is visible on wide viewports')
+    assert.ok(
+      data.nav.left >= 15 && data.nav.right <= data.width - 15 && data.nav.top >= 15,
+      'Navbar retains its outer gap'
+    )
+    assert.ok(data.navOverflow <= 1, `Navbar content overflow: ${JSON.stringify(data)}`)
+    if (route === '/') assert.ok(data.active.includes('/'), 'Showcase link is current on /')
+    else assert.ok(data.active.every((href) => href === '/'), 'No unrelated active link')
+  }
   if (data.controls) {
     assert.ok(
       data.controls.left >= -1 && data.controls.right <= data.width + 1,
       'Controls fit horizontally'
     )
+    const navBottom = data.navVisible ? data.nav.bottom : 0
     assert.ok(
-      data.controls.top >= data.nav.bottom + 15 && data.controls.bottom <= data.height + 1,
+      data.controls.top >= navBottom + 15 && data.controls.bottom <= data.height + 1,
       'Controls remain below navigation and inside viewport'
     )
   }
@@ -117,23 +152,28 @@ try {
   console.log(`PASS responsive layout: ${rows.length} route/viewport combinations`)
 
   browser(['set', 'viewport', '390', '844'])
-  for (const route of ['/', '/demo', '/scroll-edge']) {
-    open(route)
-    browser(['click', '.navbar__toggle'])
-    settle()
-    const menu = evaluate(
-      `(()=>{const nav=document.querySelector('[role="navigation"]');const panel=document.querySelector('.glass-controls__header')?.parentElement;return {expanded:nav.querySelector('.navbar__toggle').getAttribute('aria-expanded'),links:[...nav.querySelectorAll('.navbar__mobile a')].every(a=>{const r=a.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight}),controlsHidden:!panel||!panel.getClientRects().length}})()`
-    )
-    assert.equal(menu.expanded, 'true')
-    assert.ok(menu.links && menu.controlsHidden)
-    browser(['press', 'Escape'])
-    settle()
-    assert.equal(evaluate(`document.activeElement?.classList.contains('navbar__toggle')`), true)
-    assert.equal(
-      evaluate(`document.querySelector('.navbar__toggle').getAttribute('aria-expanded')`),
-      'false'
-    )
-  }
+  open('/')
+  evaluate(
+    `document.querySelector('.bottom-tab__bar [role="tab"][data-segment-value="demo"]').click()`
+  )
+  settle()
+  assert.equal(
+    evaluate(
+      `document.querySelector('.bottom-tab__bar [role="tab"][aria-selected="true"]')?.getAttribute('data-segment-value')`
+    ),
+    'demo',
+    'Bottom tab selection responds to click'
+  )
+  evaluate(
+    `document.querySelector('.bottom-tab__bar [role="tab"][data-segment-value="showcase"]').click()`
+  )
+  settle()
+  assert.equal(
+    evaluate(
+      `document.querySelector('.bottom-tab__bar [role="tab"][aria-selected="true"]')?.getAttribute('data-segment-value')`
+    ),
+    'showcase'
+  )
 
   open('/scroll-edge')
   evaluate(`document.querySelector('video').pause()`)
@@ -173,25 +213,25 @@ try {
   )
   settle()
   const clipped = evaluate(
-    `(()=>{const l=document.querySelector('[data-native-scroll-viewport="fade"]');const r=l.getBoundingClientRect();return {clip:l.style.clipPath,covered:Boolean(document.elementFromPoint(r.left+20,30)?.closest('[data-native-scroll-viewport]'))}})()`
+    `(()=>{const l=document.querySelector('[data-native-scroll-viewport="fade"]');const r=l.getBoundingClientRect();const nav=document.querySelector('.navbar');return {clip:l.style.clipPath,navVisible:Boolean(nav&&nav.getClientRects().length>0&&getComputedStyle(nav).display!=='none'),covered:Boolean(document.elementFromPoint(r.left+20,30)?.closest('[data-native-scroll-viewport]'))}})()`
   )
-  assert.ok(
-    !clipped.covered && !clipped.clip.startsWith('inset(0px'),
-    'Native viewport cannot cover the navbar'
-  )
-  browser(['click', '.navbar__toggle'])
-  settle()
-  browser(['click', '.navbar__mobile a[href="/demo"]'])
-  browser(['wait', '--url', '**/demo'])
-  settle()
+  assert.ok(clipped.clip.startsWith('inset('), 'Native scroll viewport keeps its clip path')
+  if (clipped.navVisible) {
+    assert.ok(
+      !clipped.covered && !clipped.clip.startsWith('inset(0px'),
+      `Native viewport cannot cover the navbar: ${JSON.stringify(clipped)}`
+    )
+  }
+  browser(['open', new URL('/demo', base).href])
+  assert.equal(settle(), 'true', 'Demo page loads after ScrollEdge')
   assert.equal(
     evaluate(`document.querySelectorAll('[data-native-scroll-viewport]').length`),
     0,
-    'SPA navigation removes native portals'
+    'Navigating away removes native portals'
   )
   checkLayout(metrics(), '/demo')
   console.log(
-    'PASS interactions: navigation, menu/Escape, four native scroll modes, alignment, nav clipping and portal cleanup'
+    'PASS interactions: bottom tabs, four native scroll modes, alignment, clipping and route cleanup'
   )
   console.log(JSON.stringify(rows))
 } catch (error) {

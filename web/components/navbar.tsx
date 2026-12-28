@@ -165,6 +165,7 @@ interface NavbarProps {
   glareAngleMode?: 'manual' | 'interactive'
   lensProfile?: 'studio' | 'ios'
   lensMaterial?: 'regular' | 'clear'
+  standaloneBorderRadius?: number
   onMenuOpenChange?: (open: boolean) => void
 }
 
@@ -238,12 +239,14 @@ function BottomTabBar({
   glareAngleMode,
   lensProfile,
   lensMaterial,
+  standaloneBorderRadius,
 }: {
   current: NavbarPage
   settings: GlassStudioProps
   glareAngleMode: 'manual' | 'interactive'
   lensProfile: 'studio' | 'ios'
   lensMaterial: 'regular' | 'clear'
+  standaloneBorderRadius?: number
 }) {
   const [minimized, setMinimized] = useState(false)
   const lastScrollYRef = useRef(0)
@@ -273,7 +276,13 @@ function BottomTabBar({
           items={items}
           defaultValue={current}
           minimized={minimized}
-          glassProps={{ ...settings, lensProfile, lensMaterial, glareAngleMode }}
+          glassProps={{
+            ...settings,
+            lensProfile,
+            lensMaterial,
+            glareAngleMode,
+            ...(standaloneBorderRadius ? { borderRadius: standaloneBorderRadius } : {}),
+          }}
           className="bottom-tab__bar"
           aria-label="Main navigation"
         />
@@ -285,6 +294,7 @@ function BottomTabBar({
         shapeRadius={100}
         shapeRoundness={2}
         glareAngleMode={glareAngleMode}
+        borderRadius={standaloneBorderRadius}
         className="bottom-tab__search"
       >
         <a
@@ -308,6 +318,7 @@ export default function Navbar({
   glareAngleMode = 'manual',
   lensProfile = 'studio',
   lensMaterial = 'regular',
+  standaloneBorderRadius,
   onMenuOpenChange,
 }: NavbarProps) {
   const rootRef = useRef<HTMLDivElement>(null)
@@ -385,6 +396,7 @@ export default function Navbar({
       shapeRoundness={2}
       convexity={convexity}
       glareAngleMode={glareAngleMode}
+      borderRadius={standaloneBorderRadius}
       ref={rootRef}
       className="navbar"
       role="navigation"
@@ -418,6 +430,7 @@ export default function Navbar({
       glareAngleMode={glareAngleMode}
       lensProfile={lensProfile}
       lensMaterial={lensMaterial}
+      standaloneBorderRadius={standaloneBorderRadius}
     />
     </>
   )

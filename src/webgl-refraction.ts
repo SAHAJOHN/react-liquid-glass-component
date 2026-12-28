@@ -49,12 +49,17 @@ void main() {
   vec2 size = u_lens.zw;
   vec2 local = vec2(v_position.x, 1.0 - v_position.y) * size;
   vec2 p = local - size * 0.5;
-  float radius = clamp(u_radius, 0.0, min(size.x, size.y) * 0.5);
+  float minSide = min(size.x, size.y);
+  float radius = clamp(u_radius, 0.0, minSide * 0.5);
   vec2 q = abs(p) - size * 0.5 + radius;
   float distance = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+  float inside = max(-distance, 0.0);
+  float coverage = 1.0 - smoothstep(-0.75, 0.75, distance);
+  if (coverage <= 0.001) {
+    gl_FragColor = vec4(0.0);
+    return;
+  }
 
-  // Estimate the outward normal of the rounded rectangle and bend the
-  // sampled background most strongly near its edge.
   vec2 normal;
   if (q.x > 0.0 || q.y > 0.0) {
     vec2 corner = max(q, 0.0);
@@ -62,15 +67,18 @@ void main() {
   } else {
     normal = q.x > q.y ? vec2(sign(p.x), 0.0) : vec2(0.0, sign(p.y));
   }
-  float edgeDepth = max(8.0, min(size.x, size.y) * 0.15);
-  float edge = 1.0 - smoothstep(0.0, edgeDepth, max(-distance, 0.0));
+  float bevel = 1.0 - smoothstep(0.0, max(10.0, minSide * 0.22), inside);
+  float rimBand = 1.0 - smoothstep(0.0, clamp(minSide * 0.035, 2.5, 6.0), inside);
+  float innerShadow = 1.0 - smoothstep(0.0, clamp(minSide * 0.12, 6.0, 18.0), inside);
+  float outline = 1.0 - smoothstep(0.0, 1.25, inside);
+
   vec2 uv = vec2((u_lens.x + local.x) / u_viewport.x,
                  1.0 - (u_lens.y + local.y) / u_viewport.y);
   if (!inViewport(uv)) {
     gl_FragColor = vec4(0.0);
     return;
   }
-  vec2 offset = vec2(normal.x, -normal.y) * edge * 0.12 / u_viewport;
+  vec2 offset = vec2(normal.x, -normal.y) * bevel * 0.15 / u_viewport;
   vec4 center = texture2D(u_source, uv);
   vec2 redUv = uv + offset * u_scales.r;
   vec2 greenUv = uv + offset * u_scales.g;
@@ -78,7 +86,26 @@ void main() {
   float red = inViewport(redUv) ? texture2D(u_source, redUv).r : center.r;
   float green = inViewport(greenUv) ? texture2D(u_source, greenUv).g : center.g;
   float blue = inViewport(blueUv) ? texture2D(u_source, blueUv).b : center.b;
-  gl_FragColor = vec4(red, green, blue, center.a);
+  vec3 color = vec3(red, green, blue);
+
+  color *= mix(0.72, 1.0, 1.0 - innerShadow);
+  color *= mix(1.0, 0.48, outline);
+
+  vec2 lightDir = normalize(vec2(-0.55, -0.85));
+  vec2 fillDir = normalize(vec2(0.58, 0.82));
+  float facing = max(dot(normal, lightDir), 0.0);
+  float fill = max(dot(normal, fillDir), 0.0);
+  vec3 rimColor =
+    vec3(1.0) * rimBand * 0.22 +
+    vec3(1.0, 0.985, 0.95) * rimBand * pow(facing, 1.6) * 0.95 +
+    vec3(0.45, 0.74, 1.0) * rimBand * pow(fill, 2.5) * 0.24;
+  color += rimColor;
+
+  vec2 unit = local / max(size, vec2(1.0));
+  float sheen = 1.0 - smoothstep(0.0, 0.42, length((unit - vec2(0.26, 0.2)) * vec2(1.0, 1.9)));
+  color += vec3(1.0, 0.99, 0.97) * sheen * 0.15;
+
+  gl_FragColor = vec4(clamp(color, 0.0, 1.0), clamp(center.a * coverage, 0.0, 1.0));
 }
 `)
 

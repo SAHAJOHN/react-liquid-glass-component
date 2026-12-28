@@ -60,6 +60,18 @@ describe('LiquidGlass', () => {
     expect(root).not.toHaveClass('liquid-glass--webgl')
   })
 
+  it('uses the CSS frost and rim fallback in Firefox even when the URL syntax parses', () => {
+    vi.stubGlobal('CSS', { supports: () => false })
+    vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:147.0) Gecko/20100101 Firefox/147.0'
+    )
+    vi.spyOn(renderer, 'createWebGLRefraction').mockReturnValue(null)
+    const { container } = render(<LiquidGlass>x</LiquidGlass>)
+    const root = container.firstChild as HTMLElement
+    expect(root).toHaveClass('liquid-glass--fallback')
+    expect(root).not.toHaveClass('liquid-glass--svg')
+  })
+
   it('detects WebKit from the Safari user agent even without the callout hook', () => {
     vi.stubGlobal('CSS', { supports: () => false })
     vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(
@@ -87,6 +99,13 @@ describe('LiquidGlass', () => {
       setTransform: vi.fn(),
       clearRect: vi.fn(),
       drawImage: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      rect: vi.fn(),
+      clip: vi.fn(),
+      fillRect: vi.fn(),
+      createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
     }
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
       this: HTMLCanvasElement,
@@ -95,6 +114,48 @@ describe('LiquidGlass', () => {
       return kind === '2d' ? (context as unknown as CanvasRenderingContext2D) : null
     } as typeof HTMLCanvasElement.prototype.getContext)
     return { image, context }
+  }
+
+  function setupBackdropContainer() {
+    vi.stubGlobal('CSS', { supports: (property: string) => property === '-webkit-touch-callout' })
+    const container = document.createElement('div')
+    container.setAttribute('data-liquid-glass-backdrop', '')
+    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 400, 400)
+    )
+    document.body.append(container)
+    const original = window.getComputedStyle.bind(window)
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => {
+      if (element === container) {
+        return {
+          backgroundColor: 'rgb(10, 20, 30)',
+          backgroundImage: 'none',
+          backgroundSize: 'auto',
+          backgroundPosition: '50% 50%',
+          backgroundRepeat: 'repeat',
+        } as unknown as CSSStyleDeclaration
+      }
+      return original(element)
+    })
+    const context = {
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      drawImage: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      rect: vi.fn(),
+      clip: vi.fn(),
+      fillRect: vi.fn(),
+      createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+    }
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+      kind: string
+    ) {
+      return kind === '2d' ? (context as unknown as CanvasRenderingContext2D) : null
+    } as typeof HTMLCanvasElement.prototype.getContext)
+    return { container, context }
   }
 
   function stubFrames() {
@@ -131,6 +192,26 @@ describe('LiquidGlass', () => {
     unmount()
     expect(dispose).toHaveBeenCalledOnce()
     image.remove()
+  })
+
+  it('renders a marked generic container background through media optics', () => {
+    const { container: backdrop, context } = setupBackdropContainer()
+    const { flush } = stubFrames()
+    const draw = vi.fn().mockReturnValue(true)
+    const dispose = vi.fn()
+    vi.spyOn(renderer, 'createWebGLRefraction').mockReturnValue({ render: draw, dispose })
+    const { container, unmount } = render(<LiquidGlass>Content</LiquidGlass>)
+    const root = container.firstChild as HTMLElement
+    vi.spyOn(root, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 20, 120, 60))
+    expect(root).toHaveClass('liquid-glass--media')
+    act(() => window.dispatchEvent(new Event('resize')))
+    flush()
+    expect(context.fillRect).toHaveBeenCalledWith(6, 6, 400, 400)
+    expect(draw).toHaveBeenCalled()
+    expect(root).toHaveClass('liquid-glass--webgl')
+    unmount()
+    expect(dispose).toHaveBeenCalledOnce()
+    backdrop.remove()
   })
 
   it('redraws changed optics without recreating the renderer', () => {

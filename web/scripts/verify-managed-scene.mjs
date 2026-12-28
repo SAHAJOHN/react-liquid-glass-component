@@ -199,13 +199,33 @@ async function verifyScene(api) {
       cached.scene.items.filter((item) => item.kind === 'sprite').map((item) => item.bitmap)
     )
     textElement.style.transform = 'translate(7px, 13px)'
-    textElement.style.opacity = '0.5'
-    const translated = compile()
-    check(translated.issues.length === 0, 'Translation and opacity are supported')
-    const newSprites = translated.scene.items.filter(
+    const translatedOnly = compile()
+    check(translatedOnly.issues.length === 0, 'Translation is supported')
+    const translatedOnlySprites = translatedOnly.scene.items.filter(
       (item) => item.kind === 'sprite' && !cachedSprites.has(item.bitmap)
     )
-    check(newSprites.length === 0, 'Translation and opacity reuse cached text bitmaps')
+    check(
+      translatedOnlySprites.length === 0,
+      'Translation reuses cached text bitmaps'
+    )
+    textElement.style.opacity = '0.5'
+    const translated = compile()
+    check(translated.issues.length === 0, 'Opacity is supported')
+    const composedSprites = translated.scene.items.filter(
+      (item) => item.kind === 'sprite' && !cachedSprites.has(item.bitmap)
+    )
+    check(
+      composedSprites.length === 1 && composedSprites.every((item) => item.opacity === 0.5),
+      'Group opacity composites one sprite from the cached text bitmap'
+    )
+    const repeatedTranslated = compile()
+    const repeatedSprites = repeatedTranslated.scene.items.filter(
+      (item) => item.kind === 'sprite' && !cachedSprites.has(item.bitmap)
+    )
+    check(
+      repeatedSprites.length === 1 && repeatedSprites[0]?.bitmap === composedSprites[0]?.bitmap,
+      'Repeated group opacity reuses the composed sprite bitmap'
+    )
     check(
       translated.scene.items.some((item) => item.kind === 'sprite' && item.opacity === 0.5),
       'Inherited opacity reaches text primitives'

@@ -56,8 +56,12 @@ installed `package.json` reflects those changes as well.
 
 The current `0.4.x` release includes the managed scene, Studio material exports, interactive
 glare, layered foreground experiments, the `maxCanvasPixels` scene budget, and the `ScrollEdge`
-subpath. Restore the published dependency and run `yarn install` inside `web/` before deploying
-the demo.
+subpath. The local branch also adds packaged `SegmentedControl` and `TabBar`, standalone media
+optics for WebKit and Firefox, generic container CSS background sampling and the static canvas
+ancestor contract for the next release. The package includes `AGENT-GUIDE.md` in its tarball.
+Restore the published dependency and run `yarn install` inside `web/` before deploying the demo.
+After building the root package, clear `web/.next` when the bundled local dependency changes so
+Next does not reuse an old webpack chunk.
 
 `maxCanvasPixels` defaults to 2,000,000 and is capped at 4096². Raising it can make a scene use
 device DPR on high-density displays, but it also increases WebGL memory and render cost. Treat it
@@ -195,11 +199,12 @@ git push origin vX.Y.Z
 
 - `dist/` (main and ScrollEdge compiled output)
 - `README.md`
+- `AGENT-GUIDE.md`
 - `THIRD_PARTY_NOTICES.md`
 - `LICENSE`
 - `package.json`
 
-No source files, configs, or demos are included.
+No source files, configs, or demos are included. Runtime `dependencies` stays empty.
 
 ---
 
@@ -209,7 +214,10 @@ No source files, configs, or demos are included.
 - [ ] `npm run typecheck` — 0 errors
 - [ ] `npm run test` — all tests pass
 - [ ] `npm run build` — ESM + CJS + .d.ts generated
-- [ ] `npm pack --dry-run` — includes `dist/` and `THIRD_PARTY_NOTICES.md`
-- [ ] `npm run build`, then sync `dist/` into `web/node_modules/react-liquid-glass-component/dist/`
+- [ ] `node scripts/check-dist.mjs` — entry and client directive contract passes
+- [ ] `npm pack --dry-run` — includes `dist/`, `AGENT-GUIDE.md` and `THIRD_PARTY_NOTICES.md`, zero runtime dependencies
+- [ ] `npm run build`, then sync `dist/` into `web/node_modules/react-liquid-glass-component/dist/` or reinstall the local dependency and clear `web/.next`
 - [ ] `cd web && yarn lint` — demo lint passes
 - [ ] `cd web && LIQUID_GLASS_DIST_DIR=.next-preview-check yarn build --webpack` — demo site builds
+- [ ] `cd web && node scripts/verify-responsive-pages.mjs <url>` — responsive checks pass
+- [ ] `node scripts/perf-gate.mjs bundle --baseline <published-version> --out <tmp>/bundle.json` — record gate result

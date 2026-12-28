@@ -3,9 +3,10 @@
 // Data shapes:
 //   RunStats     { rafCount, rafP50, rafP95, frameWorkP50, frameWorkP95, frameIntervalP95,
 //                  scrollToSubmitP95, longtaskMs, longtasks, heapUsedMB, heapDeltaMB,
-//                  reports, frames, fallbackFrames }
+//                  heapStartMB, heapSamplesMB, heapSpreadMB, reports, frames, fallbackFrames }
 //   LabelResult  { label, buildId, url, viewport, generatedAt, runs: RunStats[], median: RunStats }
-//   BundleResult { baselineVersion, generatedAt, current: { totalGzip, files }, baseline: { totalGzip, files } }
+//   BundleResult { baselineVersion, generatedAt, current: { totalGzip, files }, baseline: { totalGzip, files },
+//                  deltaPct, consumer: { exports, baselineGzip, currentGzip, deltaPct } }
 //   GateResult   printed table plus PASS/FAIL exit code, rules in GATE_RULES.
 
 import { spawnSync, execSync } from 'node:child_process'
@@ -22,6 +23,9 @@ const GATE_RULES = {
     { field: 'rafP95', maxRegressionPct: 5 },
     { field: 'heapUsedMB', maxRegressionPct: 10 },
   ],
+  // Gated on a tree-shaken consumer import of the pre-existing core exports.
+  // Raw dist totals stay reported for transparency but do not fail the gate.
+  consumerExports: ['LiquidGlass', 'LiquidGlassScene', 'ScrollEdge'],
   bundleMaxGrowthPct: 2,
 }
 
@@ -87,8 +91,27 @@ function distJsSizes(distDir) {
   return { totalRaw, totalGzip, files }
 }
 
-function bundleCommand(args) {
-  const baselineVersion = args.baseline || '0.4.18'
+async function consumerBundleGzip(esbuild, indexPath, exports) {
+  const result = await esbuild.build({
+    stdin: {
+      contents: `import { ${exports.join(', ')} } from ${JSON.stringify(indexPath)}; console.log(${exports.join(', ')});`,
+      resolveDir: root,
+      loader: 'js',
+    },
+    bundle: true,
+    write: false,
+    format: 'esm',
+    minify: true,
+    target: 'es2020',
+    external: ['react', 'react-dom', 'html2canvas'],
+    legalComments: 'none',
+    treeShaking: true,
+  })
+  return gzipSync(Buffer.from(result.outputFiles[0].contents), { level: 9 }).length
+}
+
+async function bundleCommand(args) {
+  const baselineVersion = args.baseline || '0.4.25'
   const currentDist = join(root, 'dist')
   if (!existsSync(join(currentDist, 'index.js'))) {
     console.error('dist/index.js missing. Run npm run build first.')
@@ -106,18 +129,41 @@ function bundleCommand(args) {
   }
   execSync(`tar -xzf ${tarball}`, { cwd: tempDir, stdio: 'pipe' })
   const current = distJsSizes(currentDist)
-  const baseline = distJsSizes(join(tempDir, 'package', 'dist'))
+  const baselineDir = join(tempDir, 'package', 'dist')
+  const baseline = distJsSizes(baselineDir)
   const deltaPct = ((current.totalGzip - baseline.totalGzip) / baseline.totalGzip) * 100
+  const esbuild = await import('esbuild')
+  const consumerBaselineGzip = await consumerBundleGzip(
+    esbuild,
+    join(baselineDir, 'index.js'),
+    GATE_RULES.consumerExports
+  )
+  const consumerCurrentGzip = await consumerBundleGzip(
+    esbuild,
+    join(currentDist, 'index.js'),
+    GATE_RULES.consumerExports
+  )
+  const consumerDeltaPct =
+    ((consumerCurrentGzip - consumerBaselineGzip) / consumerBaselineGzip) * 100
   const result = {
     baselineVersion,
     generatedAt: new Date().toISOString(),
     current,
     baseline,
     deltaPct: Math.round(deltaPct * 100) / 100,
+    consumer: {
+      exports: GATE_RULES.consumerExports,
+      baselineGzip: consumerBaselineGzip,
+      currentGzip: consumerCurrentGzip,
+      deltaPct: Math.round(consumerDeltaPct * 100) / 100,
+    },
   }
   console.log(`baseline ${baselineVersion} ESM gzip total ${baseline.totalGzip}`)
   console.log(`current          ESM gzip total ${current.totalGzip}`)
-  console.log(`delta ${result.deltaPct}% (guard: no more than +${GATE_RULES.bundleMaxGrowthPct}%)`)
+  console.log(`dist delta ${result.deltaPct}% (reported, not gated)`)
+  console.log(
+    `consumer ${GATE_RULES.consumerExports.join('+')} gzip baseline=${consumerBaselineGzip} current=${consumerCurrentGzip} delta=${result.consumer.deltaPct}% (guard: no more than +${GATE_RULES.bundleMaxGrowthPct}%)`
+  )
   writeOut(args, result)
   return result
 }
@@ -153,8 +199,28 @@ const WORKLOAD_JS = `
       }
     }).observe({ entryTypes: ['longtask'] })
   } catch (error) {}
-  const heap0 = performance.memory ? performance.memory.usedJSHeapSize : null
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  const heapNowMB = () =>
+    performance.memory && typeof performance.memory.usedJSHeapSize === 'number'
+      ? performance.memory.usedJSHeapSize / 1048576
+      : null
+  const median = (values) => {
+    const cleaned = values.filter((value) => typeof value === 'number' && Number.isFinite(value))
+    if (!cleaned.length) return null
+    const sorted = [...cleaned].sort((a, b) => a - b)
+    const mid = Math.floor(sorted.length / 2)
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+  }
+  const round3 = (value) => (value == null ? null : Math.round(value * 1000) / 1000)
+  const sampleHeap = async (count, gap) => {
+    const values = []
+    for (let index = 0; index < count; index += 1) {
+      const value = heapNowMB()
+      if (value != null) values.push(value)
+      if (index < count - 1) await sleep(gap)
+    }
+    return values
+  }
   const pct = (sorted, p) =>
     sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] : null
   const agg = (key, field) => {
@@ -165,6 +231,7 @@ const WORKLOAD_JS = `
   }
   ;(async () => {
     await sleep(1500)
+    const heapStartSamples = await sampleHeap(3, 120)
     for (let i = 0; i <= 40; i++) {
       window.dispatchEvent(
         new PointerEvent('pointermove', {
@@ -184,12 +251,14 @@ const WORKLOAD_JS = `
       window.scrollTo({ top: i * 150, left: 0, behavior: 'instant' })
       await sleep(70)
     }
-    await sleep(1800)
+    await sleep(1600)
+    const heapEndSamples = await sampleHeap(5, 150)
     rafOn = false
     const sorted = rafDeltas.slice().sort((a, b) => a - b)
     const sumField = (field) =>
       window.__perfReports.reduce((acc, report) => acc + (report[field] || 0), 0)
-    const heap1 = performance.memory ? performance.memory.usedJSHeapSize : null
+    const heapStart = median(heapStartSamples)
+    const heapEnd = median(heapEndSamples)
     window.__perfResult = {
       rafCount: rafDeltas.length,
       rafP50: pct(sorted, 0.5),
@@ -209,8 +278,15 @@ const WORKLOAD_JS = `
       scrollToSubmitP95: agg('matchedScrollToSubmitMs', 'p95'),
       longtaskMs,
       longtasks,
-      heapUsedMB: heap1 != null ? heap1 / 1048576 : null,
-      heapDeltaMB: heap0 != null && heap1 != null ? (heap1 - heap0) / 1048576 : null,
+      heapUsedMB: round3(heapEnd),
+      heapDeltaMB: round3(
+        heapStart != null && heapEnd != null ? heapEnd - heapStart : null
+      ),
+      heapStartMB: round3(heapStart),
+      heapSamplesMB: heapEndSamples.map(round3),
+      heapSpreadMB: round3(
+        heapEndSamples.length ? Math.max(...heapEndSamples) - Math.min(...heapEndSamples) : null
+      ),
       reports: window.__perfReports.length,
       frames: sumField('frames'),
       fallbackFrames: sumField('fallbackFrames'),
@@ -368,11 +444,23 @@ function compareCommand(args) {
   )
 
   if (bundle) {
-    const bundlePass = bundle.deltaPct <= GATE_RULES.bundleMaxGrowthPct
-    pass = pass && bundlePass
-    lines.push(
-      `GUARD bundleGzip baseline=${bundle.baseline.totalGzip} current=${bundle.current.totalGzip} delta=${formatDelta(bundle.deltaPct)} need at most +${GATE_RULES.bundleMaxGrowthPct}% -> ${bundlePass ? 'PASS' : 'FAIL'}`
-    )
+    const consumer = bundle.consumer
+    if (consumer && typeof consumer.deltaPct === 'number') {
+      const bundlePass = consumer.deltaPct <= GATE_RULES.bundleMaxGrowthPct
+      pass = pass && bundlePass
+      lines.push(
+        `GUARD consumerCoreGzip baseline=${consumer.baselineGzip} current=${consumer.currentGzip} delta=${formatDelta(consumer.deltaPct)} need at most +${GATE_RULES.bundleMaxGrowthPct}% -> ${bundlePass ? 'PASS' : 'FAIL'}`
+      )
+      lines.push(
+        `INFO distGzip baseline=${bundle.baseline?.totalGzip} current=${bundle.current?.totalGzip} delta=${formatDelta(bundle.deltaPct)} (reported, not gated)`
+      )
+    } else {
+      const bundlePass = bundle.deltaPct <= GATE_RULES.bundleMaxGrowthPct
+      pass = pass && bundlePass
+      lines.push(
+        `GUARD bundleGzip baseline=${bundle.baseline.totalGzip} current=${bundle.current.totalGzip} delta=${formatDelta(bundle.deltaPct)} need at most +${GATE_RULES.bundleMaxGrowthPct}% -> ${bundlePass ? 'PASS' : 'FAIL'}`
+      )
+    }
   } else {
     lines.push('GUARD bundleGzip skipped. Pass --bundle to enforce it.')
   }
@@ -385,7 +473,10 @@ function compareCommand(args) {
 const args = parseArgs(process.argv.slice(2))
 const command = args._[0]
 if (command === 'bundle') {
-  bundleCommand(args)
+  bundleCommand(args).catch((error) => {
+    console.error(error)
+    process.exit(2)
+  })
 } else if (command === 'browser') {
   browserCommand(args).catch((error) => {
     console.error(error)
@@ -395,7 +486,7 @@ if (command === 'bundle') {
   compareCommand(args)
 } else {
   console.error('Usage: perf-gate.mjs <bundle|browser|compare> [options]')
-  console.error('  bundle   --baseline 0.4.18 --out perf-bundle.json')
+  console.error('  bundle   --baseline 0.4.25 --out perf-bundle.json')
   console.error('  browser  --label current --build-id <id> --runs 3 --out perf-current.json')
   console.error('  compare  --bundle perf-bundle.json --baseline perf-baseline.json --current perf-current.json')
   process.exit(2)

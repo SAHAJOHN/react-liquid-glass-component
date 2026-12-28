@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { patchFastClipScene, patchFastPaneScene } from '../scene/fast-pane'
 import { GLASS_STUDIO_DEFAULTS } from '../studio-props'
-import type { CompiledScene, GlassOptions, SceneItem } from '../scene/types'
+import type { CompiledScene, GlassOptions, SceneClip, SceneItem } from '../scene/types'
 
 function options(overrides: Partial<GlassOptions> = {}): GlassOptions {
   return {
@@ -204,6 +204,74 @@ describe('fast pane scene patch', () => {
     const child = group.items[0]
     if (!child || child.kind !== 'sprite') throw new Error('Expected nested sprite')
     expect(child.clips?.[0]?.rect.x).toBe(40)
+  })
+
+  it('updates multiple fast clip owners across nested opacity groups', () => {
+    const firstOwner = document.createElement('div')
+    const secondOwner = document.createElement('div')
+    document.body.append(firstOwner, secondOwner)
+    vi.spyOn(firstOwner, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 40, 20))
+    vi.spyOn(secondOwner, 'getBoundingClientRect').mockReturnValue(new DOMRect(80, 50, 60, 30))
+    const clip = (owner: Element): SceneClip => ({
+      rect: { x: 0, y: 0, width: 20, height: 20 },
+      space: 'document',
+      radius: 10,
+      owner,
+    })
+    const compiled: CompiledScene = {
+      scene: {
+        background: [0, 0, 0, 1],
+        items: [
+          {
+            kind: 'sprite',
+            rect: { x: 0, y: 0, width: 10, height: 10 },
+            space: 'viewport',
+            opacity: 1,
+            bitmap: document.createElement('canvas'),
+            clips: [clip(firstOwner), clip(secondOwner)],
+          },
+          {
+            kind: 'opacity-group',
+            rect: { x: 0, y: 0, width: 100, height: 100 },
+            space: 'viewport',
+            opacity: 0.5,
+            items: [
+              {
+                kind: 'sprite',
+                rect: { x: 0, y: 0, width: 10, height: 10 },
+                space: 'viewport',
+                opacity: 1,
+                bitmap: document.createElement('canvas'),
+                clip: clip(secondOwner),
+              },
+            ],
+          },
+        ],
+      },
+      targets: [],
+      issues: [],
+      liveGeometry: false,
+      media: [],
+    }
+    const updated = patchFastClipScene(compiled, [firstOwner, secondOwner], {
+      scrollX: 5,
+      scrollY: 7,
+      pixelRatio: 1,
+    })
+    expect(updated).not.toBeNull()
+    const sprite = updated?.scene.items[0]
+    if (!sprite || sprite.kind !== 'sprite') throw new Error('Expected sprite')
+    expect(sprite.clips?.map((entry) => entry.rect)).toEqual([
+      { x: 15, y: 17, width: 40, height: 20 },
+      { x: 85, y: 57, width: 60, height: 30 },
+    ])
+    expect(sprite.clips?.map((entry) => entry.radius)).toEqual([10, 15])
+    const group = updated?.scene.items[1]
+    if (!group || group.kind !== 'opacity-group') throw new Error('Expected group')
+    const child = group.items[0]
+    if (!child || child.kind !== 'sprite') throw new Error('Expected nested sprite')
+    expect(child.clip?.rect).toEqual({ x: 85, y: 57, width: 60, height: 30 })
+    expect(patchFastClipScene(updated!, [], { scrollX: 0, scrollY: 0, pixelRatio: 1 })).toBeNull()
   })
 
   it('updates glass items nested in an opacity group and keeps other items intact', () => {

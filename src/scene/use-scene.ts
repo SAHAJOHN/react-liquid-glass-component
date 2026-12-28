@@ -41,7 +41,7 @@ import {
   viewportRect,
   type ScrollCapture,
 } from './scroll-reuse'
-import type { CompiledScene, GlassOptions, SceneFrame, SceneRect } from './types'
+import type { CompiledScene, GlassOptions, SceneFrame, SceneItem, SceneRect } from './types'
 
 interface Options {
   root: RefObject<HTMLDivElement>
@@ -69,6 +69,18 @@ type GlassOnlyGeometry =
       host: SceneRect
     }
   | { status: 'fallback'; reason: string }
+
+function sceneUsesViewportSpace(items: readonly SceneItem[]): boolean {
+  for (const item of items) {
+    if (item.space === 'viewport') return true
+    if (item.clip?.space === 'viewport') return true
+    if (item.clips?.some((clip) => clip.space === 'viewport')) return true
+    if ('items' in item && Array.isArray(item.items) && sceneUsesViewportSpace(item.items)) {
+      return true
+    }
+  }
+  return false
+}
 
 function measureGlassOnlyGeometry(
   host: HTMLElement,
@@ -256,6 +268,49 @@ export function useScene(options: Options): void {
     let pendingSince: number | undefined
     let pendingTimer: ReturnType<typeof setTimeout> | undefined
     let protectedDocumentContent = false
+    let canvasContained = false
+    const setContainedCanvas = (contained: boolean, bounds?: SceneRect) => {
+      if (!contained) {
+        if (!canvasContained) return
+        canvasContained = false
+        output.style.removeProperty('position')
+        output.style.removeProperty('top')
+        output.style.removeProperty('left')
+        output.style.removeProperty('width')
+        output.style.removeProperty('height')
+        return
+      }
+      if (!bounds) return
+      const width = `${bounds.width}px`
+      const height = `${bounds.height}px`
+      if (
+        canvasContained &&
+        output.style.width === width &&
+        output.style.height === height
+      )
+        return
+      canvasContained = true
+      output.style.position = 'absolute'
+      output.style.top = '0px'
+      output.style.left = '0px'
+      output.style.width = width
+      output.style.height = height
+      output.style.removeProperty('clip-path')
+    }
+    const maxPixels =
+      Number.isFinite(maxCanvasPixels) && maxCanvasPixels >= 1
+        ? Math.min(maxCanvasPixels, 4096 * 4096)
+        : 2_000_000
+    const maxRatio =
+      Number.isFinite(maxPixelRatio) && maxPixelRatio > 0 ? maxPixelRatio : 2
+    const resolvePixelRatio = (width: number, height: number) =>
+      Math.min(
+        window.devicePixelRatio || 1,
+        maxRatio,
+        Math.sqrt(maxPixels / Math.max(1, width * height)),
+        4096 / Math.max(1, width),
+        4096 / Math.max(1, height)
+      )
     const ancestorMotionCounts = new Map<Element, number>()
     const attached = foreground === 'attached' && presentation === 'glass-only' && !canvasContainer
     const nativeForegroundRoot =
@@ -426,17 +481,7 @@ export function useScene(options: Options): void {
           if (output.style.getPropertyValue(key) !== value) output.style.setProperty(key, value)
         }
       }
-      const pixelRatio = Math.min(
-        window.devicePixelRatio || 1,
-        Number.isFinite(maxPixelRatio) && maxPixelRatio > 0 ? maxPixelRatio : 2,
-        Math.sqrt(
-          (Number.isFinite(maxCanvasPixels) && maxCanvasPixels >= 1
-            ? Math.min(maxCanvasPixels, 4096 * 4096)
-            : 2_000_000) / Math.max(1, width * height)
-        ),
-        4096 / Math.max(1, width),
-        4096 / Math.max(1, height)
-      )
+      const pixelRatio = resolvePixelRatio(width, height)
       syncPaneObservers()
       const current: SceneFrame = {
         width,
@@ -859,13 +904,22 @@ export function useScene(options: Options): void {
           : (compiled?.media.some(
               (media) => media instanceof HTMLCanvasElement || (!media.paused && !media.ended)
             ) ?? false)
+      const viewportScrollOnly =
+        canvasContained &&
+        scrolled &&
+        !requestedRepaint &&
+        !remeasure &&
+        !viewportChanged &&
+        !mediaPlaying &&
+        pendingSince === undefined
       if (
-        requestedRepaint ||
-        remeasure ||
-        scrolled ||
-        viewportChanged ||
-        mediaPlaying ||
-        pendingSince !== undefined
+        !viewportScrollOnly &&
+        (requestedRepaint ||
+          remeasure ||
+          scrolled ||
+          viewportChanged ||
+          mediaPlaying ||
+          pendingSince !== undefined)
       ) {
         try {
           if (projected) {
@@ -1058,6 +1112,34 @@ export function useScene(options: Options): void {
               else setScene()
             }
           }
+          const contained =
+            presentation === 'scene' &&
+            foreground === 'canvas' &&
+            !canvasContainer &&
+            !hostFixed &&
+            !!bounds &&
+            !!compiled &&
+            compiled.issues.length === 0 &&
+            !compiled.liveGeometry &&
+            bounds.width > 0 &&
+            bounds.height > 0 &&
+            bounds.width <= width + 0.5 &&
+            bounds.height <= height + 0.5 &&
+            host.scrollHeight <= host.clientHeight + 1 &&
+            host.scrollWidth <= host.clientWidth + 1 &&
+            !sceneUsesViewportSpace(compiled.scene.items)
+          setContainedCanvas(contained, bounds)
+          const renderFrame: SceneFrame =
+            contained && bounds
+              ? {
+                  ...current,
+                  width: bounds.width,
+                  height: bounds.height,
+                  pixelRatio: resolvePixelRatio(bounds.width, bounds.height),
+                  scrollX: bounds.x,
+                  scrollY: bounds.y,
+                }
+              : current
           const canExpand =
             !attached &&
             presentation === 'glass-only' &&
@@ -1148,8 +1230,8 @@ export function useScene(options: Options): void {
           } else if (
             !renderer ||
             !(diagnostics
-              ? diagnostics.measure('renderSubmitMs', () => renderer?.render(current) ?? false)
-              : renderer.render(current))
+              ? diagnostics.measure('renderSubmitMs', () => renderer?.render(renderFrame) ?? false)
+              : renderer.render(renderFrame))
           ) {
             fallback(['WebGL could not render this scene. Check media CORS and device support.'])
             renderer?.dispose()
@@ -1160,7 +1242,9 @@ export function useScene(options: Options): void {
             hasCompleteFrame = true
             if (presentation === 'glass-only' && !attached && !bouncing)
               elasticBaseline = elasticGeometry()
-            if (bounds && presentation === 'scene') {
+            if (canvasContained) {
+              if (output.style.clipPath) output.style.removeProperty('clip-path')
+            } else if (bounds && presentation === 'scene') {
               const x = bounds.x - (hostFixed ? 0 : current.scrollX)
               const y = bounds.y - (hostFixed ? 0 : current.scrollY)
               const clip = `inset(${Math.min(height, Math.max(0, y))}px ${Math.min(width, Math.max(0, width - x - bounds.width))}px ${Math.min(height, Math.max(0, height - y - bounds.height))}px ${Math.min(width, Math.max(0, x))}px)`
@@ -1215,6 +1299,7 @@ export function useScene(options: Options): void {
     }
     const onWindowScroll = () => {
       diagnostics?.onScroll(window)
+      if (canvasContained) return
       scrollingUntil = performance.now() + 120
       start()
     }
@@ -1506,6 +1591,7 @@ export function useScene(options: Options): void {
       for (const query of preferenceQueries) query.removeEventListener('change', markDirty)
       output.removeEventListener('webglcontextlost', onLost)
       output.removeEventListener('webglcontextrestored', onRestored)
+      if (canvasContained) setContainedCanvas(false)
       renderer?.dispose()
       compiler.dispose()
       viewportCompiler?.dispose()
