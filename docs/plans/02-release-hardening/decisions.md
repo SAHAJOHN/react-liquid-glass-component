@@ -62,3 +62,12 @@ this pass, so comparison verdict remains FAIL without a fresh baseline pairing.
 3. Re-run a fresh 0.4.25 baseline browser pairing on hardware where Firefox can launch if a
    complete runtime gate pairing is required; current gate verdict is honestly FAIL.
 4. Do not commit `web/public/__review__/` or screenshot artifacts.
+
+## Release 0.5.0
+
+- Published: 2026-12-28 via npm web login and passkey authentication.
+- Git commit: `b255cb4 feat: harden standalone optics and scene rendering` pushed to `origin/main`.
+- Registry: `react-liquid-glass-component@0.5.0`, shasum `2b1678478725bc177f1beaea3c78bbb5f77b2048`, tarball 17 files, zero runtime dependencies.
+- Tarball check: `AGENT-GUIDE.md` included with 26.0 kB; root exports include `LiquidGlass`, `LiquidGlassScene`, `ScrollEdge`, `SegmentedControl` and `TabBar`; subpath exports for `./scroll-edge` and `./styles.css` preserved.
+- Pre-publish checks: typecheck, lint, 149 test files / 1669 tests, build, dist contract, web lint and webpack build passed.
+- Web pin updated from `file:..` to `0.5.0`; `web/yarn.lock` refreshed; `web/vercel.json` install command restored to `yarn install`.

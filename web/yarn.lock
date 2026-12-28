@@ -2764,8 +2764,10 @@ react-is@^16.13.1, react-is@^16.7.0:
   resolved "https://registry.yarnpkg.com/react-is/-/react-is-16.13.1.tgz#789729a4dc36de2999dc156dd6c1d9c18cea56a4"
   integrity sha512-24e6ynE2H+OKt4kqsOvNd8kBpV65zoxbA4BVsEOB3ARVWQki/DHzaUoC5KuON/BiccDaCCTZBuOcfZs70kR8bQ==
 
-"react-liquid-glass-component@file:..":
-  version "0.4.25"
+react-liquid-glass-component@0.5.0:
+  version "0.5.0"
+  resolved "https://registry.yarnpkg.com/react-liquid-glass-component/-/react-liquid-glass-component-0.5.0.tgz#2b1678478725bc177f1beaea3c78bbb5f77b2048"
+  integrity sha512-rnCuk/4DTHf7FCjZMLaDos9Wl4uFxB2a/eF8Ph3MxFexh5PPSzYcZvx1n4aRBo3gCCRBo6kNv7a1n2uxtEIpng==
 
 react@19.2.4:
   version "19.2.4"
