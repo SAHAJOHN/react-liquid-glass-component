@@ -239,6 +239,70 @@ describe('nested GPU backdrop', () => {
     renderer.dispose()
   })
 
+  it('passes ordered filter operations to the nested backdrop pass', () => {
+    const { renderer, item } = fixture()
+    delete item.blur
+    item.rect = { x: 22, y: 22, width: 5, height: 5 }
+    const mask = document.createElement('canvas')
+    mask.width = mask.height = 1
+    const backdrop: SceneBackdrop = {
+      kind: 'backdrop',
+      space: 'viewport',
+      opacity: 1,
+      rect: { x: 24, y: 21, width: 8, height: 8 },
+      sigma: 1,
+      radius: 2,
+      bitmap: mask,
+      filterOps: [
+        { kind: 'contrast', amount: 1.2 },
+        { kind: 'hue-rotate', amount: 90 },
+      ],
+    }
+    const group: SceneFilteredGroup = {
+      kind: 'filtered-group',
+      space: 'viewport',
+      opacity: 1,
+      sourceRect: { x: 20, y: 20, width: 20, height: 10 },
+      rect: { x: 16, y: 16, width: 28, height: 18 },
+      rasterScale: 1,
+      sigma: 1,
+      items: [item, backdrop],
+    }
+    renderer.setScene({ background: [1, 1, 1, 1], items: [group] })
+    expect(renderer.render(frame)).toBe(true)
+    expect(backdropMock.render).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filterOps: [
+          { kind: 'contrast', amount: 1.2 },
+          { kind: 'hue-rotate', amount: 90 },
+        ],
+      })
+    )
+    renderer.dispose()
+  })
+
+  it('passes ordered filter operations at the top level without legacy fields', () => {
+    const { renderer } = fixture()
+    const mask = document.createElement('canvas')
+    mask.width = mask.height = 1
+    const backdrop: SceneBackdrop = {
+      kind: 'backdrop',
+      space: 'viewport',
+      opacity: 1,
+      rect: { x: 10, y: 10, width: 20, height: 20 },
+      sigma: 2,
+      radius: 0,
+      bitmap: mask,
+      filterOps: [{ kind: 'invert', amount: 1 }],
+    }
+    renderer.setScene({ background: [1, 1, 1, 1], items: [backdrop] })
+    expect(renderer.render(frame)).toBe(true)
+    expect(backdropMock.render).toHaveBeenCalledWith(
+      expect.objectContaining({ filterOps: [{ kind: 'invert', amount: 1 }] })
+    )
+    renderer.dispose()
+  })
+
   it('rejects nested backdrop scratch allocations that exceed the combined budget', () => {
     const { renderer } = fixture()
     const mask = document.createElement('canvas')

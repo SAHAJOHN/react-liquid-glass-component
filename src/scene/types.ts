@@ -1,5 +1,6 @@
 import type { DisplacementMapOptions } from '../displacement-map'
 import type { GlassStudioProps } from '../studio-props'
+import type { BackdropOperation } from './backdrop-filter'
 
 export interface SceneRect {
   x: number
@@ -93,8 +94,11 @@ export type SceneBackdrop = SceneBase & {
   bitmap: HTMLCanvasElement
   sigma: number
   radius: number
+  /** Legacy pair kept only when the chain is exactly the legacy subset. */
   filterSaturation?: number
   filterBrightness?: number
+  /** Ordered color operations after blur; when present it replaces the legacy pair. */
+  filterOps?: readonly BackdropOperation[]
 }
 export type SceneOpacityGroupPaint = SceneOpacityPaint | SceneGlass | SceneBackdrop
 export type SceneFilteredPaint =

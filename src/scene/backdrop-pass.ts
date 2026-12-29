@@ -1,4 +1,9 @@
 import type { SceneClip, SceneFrame, SceneRect } from './types'
+import {
+  isSupportedBackdropOps,
+  MAX_BACKDROP_FILTER_OPS,
+  type BackdropOperation,
+} from './backdrop-filter'
 import { MAX_SCENE_CLIPS, packSceneClips } from './clip-stack'
 import { studioSdfSource, studioVertexSource } from './studio-shader'
 import { compactShader } from '../shader-source'
@@ -39,6 +44,12 @@ export interface BackdropPassInput {
   saturation?: number
   /** CSS brightness multiplier following saturation. Defaults to one. */
   brightness?: number
+  /**
+   * Ordered color operations after blur, replacing saturation/brightness when
+   * present. Affine operations run unpremultiplied so contrast and invert
+   * keep their CSS meaning at partial alpha.
+   */
+  filterOps?: readonly BackdropOperation[]
   /** Alpha texture in the element's local coordinates; uploaded with Y flipped. */
   mask: WebGLTexture
   clips: readonly SceneClip[]
@@ -108,6 +119,10 @@ ${capacity ? 'uniform vec2 u_ratioScale;' : 'uniform float u_ratio;'}
 uniform float u_opacity;
 uniform float u_saturation;
 uniform float u_brightness;
+uniform bool u_useOps;
+uniform int u_opCount;
+uniform vec4 u_opKinds[2];
+uniform vec4 u_opAmounts[2];
 uniform bool u_foregroundOnly;
 uniform int u_clipCount;
 uniform vec4 u_clips[${MAX_SCENE_CLIPS}];
@@ -118,6 +133,53 @@ float coverage(vec2 point, vec2 size, float radius, float roundness) {
   float distance = studioSdf(point, size, radius, roundness);
   float aa = 0.75 / ${capacity ? 'u_ratioScale.x' : 'u_ratio'};
   return 1.0 - smoothstep(-aa, aa, distance);
+}
+float opKind(int index) {
+  if (index == 0) return u_opKinds[0].x;
+  if (index == 1) return u_opKinds[0].y;
+  if (index == 2) return u_opKinds[0].z;
+  if (index == 3) return u_opKinds[0].w;
+  if (index == 4) return u_opKinds[1].x;
+  if (index == 5) return u_opKinds[1].y;
+  if (index == 6) return u_opKinds[1].z;
+  return u_opKinds[1].w;
+}
+float opAmount(int index) {
+  if (index == 0) return u_opAmounts[0].x;
+  if (index == 1) return u_opAmounts[0].y;
+  if (index == 2) return u_opAmounts[0].z;
+  if (index == 3) return u_opAmounts[0].w;
+  if (index == 4) return u_opAmounts[1].x;
+  if (index == 5) return u_opAmounts[1].y;
+  if (index == 6) return u_opAmounts[1].z;
+  return u_opAmounts[1].w;
+}
+vec3 applyBackdropOp(vec3 rgb, float kind, float amount) {
+  float luminance = dot(rgb, vec3(0.213, 0.715, 0.072));
+  if (kind < 0.5) return mix(vec3(luminance), rgb, amount);
+  if (kind < 1.5) return rgb * amount;
+  if (kind < 2.5) return (rgb - 0.5) * amount + 0.5;
+  if (kind < 3.5) return mix(rgb, vec3(luminance), amount);
+  if (kind < 4.5) {
+    vec3 sepia = vec3(dot(rgb, vec3(0.393, 0.769, 0.189)),
+                      dot(rgb, vec3(0.349, 0.686, 0.168)),
+                      dot(rgb, vec3(0.272, 0.534, 0.131)));
+    return mix(rgb, sepia, amount);
+  }
+  if (kind < 5.5) return mix(rgb, vec3(1.0) - rgb, amount);
+  float angle = amount * 0.017453292519943295;
+  float cosine = cos(angle);
+  float sine = sin(angle);
+  return vec3(
+    dot(rgb, vec3(0.213 + cosine * 0.787 - sine * 0.213,
+                  0.715 - cosine * 0.715 - sine * 0.715,
+                  0.072 - cosine * 0.072 + sine * 0.928)),
+    dot(rgb, vec3(0.213 - cosine * 0.213 - sine * 0.715,
+                  0.715 + cosine * 0.285 + sine * 0.715,
+                  0.072 - cosine * 0.072 - sine * 0.072)),
+    dot(rgb, vec3(0.213 - cosine * 0.213 + sine * 0.072,
+                  0.715 - cosine * 0.715 - sine * 0.072,
+                  0.072 + cosine * 0.072 - sine * 0.928)));
 }
 void main() {
   vec2 local = (v_screen - ${capacity ? 'u_rect' : 'u_box'}.xy) / ${capacity ? 'u_rect' : 'u_box'}.zw;
@@ -133,9 +195,19 @@ void main() {
   vec2 uv = vec2(v_screen.x / u_viewport.x, 1.0 - v_screen.y / u_viewport.y);
   vec4 original = texture2D(u_original, uv);
   vec4 blurred = texture2D(u_blurred, ${capacity ? 'uv * vec2(1.0, u_ratioScale.y)' : 'uv'});
-  float luminance = dot(blurred.rgb, vec3(0.213, 0.715, 0.072));
-  blurred.rgb = clamp(mix(vec3(luminance), blurred.rgb, u_saturation), 0.0, blurred.a);
-  blurred.rgb = clamp(blurred.rgb * u_brightness, 0.0, blurred.a);
+  if (u_useOps) {
+    float alpha = blurred.a;
+    vec3 rgb = alpha > 0.0 ? blurred.rgb / alpha : vec3(0.0);
+    for (int i = 0; i < ${MAX_BACKDROP_FILTER_OPS}; i++) {
+      if (i >= u_opCount) break;
+      rgb = clamp(applyBackdropOp(rgb, opKind(i), opAmount(i)), 0.0, 1.0);
+    }
+    blurred.rgb = rgb * alpha;
+  } else {
+    float luminance = dot(blurred.rgb, vec3(0.213, 0.715, 0.072));
+    blurred.rgb = clamp(mix(vec3(luminance), blurred.rgb, u_saturation), 0.0, blurred.a);
+    blurred.rgb = clamp(blurred.rgb * u_brightness, 0.0, blurred.a);
+  }
   vec4 foreground = blurred * amount;
   gl_FragColor = u_foregroundOnly ? foreground : foreground + original * (1.0 - foreground.a);
 }
@@ -263,6 +335,10 @@ export function createBackdropPass(gl: WebGLRenderingContext, snapshot: WebGLTex
           opacity: composite.uniform('u_opacity'),
           saturation: composite.uniform('u_saturation'),
           brightness: composite.uniform('u_brightness'),
+          useOps: composite.uniform('u_useOps'),
+          opCount: composite.uniform('u_opCount'),
+          opKinds: composite.uniform('u_opKinds[0]'),
+          opAmounts: composite.uniform('u_opAmounts[0]'),
           foregroundOnly: composite.uniform('u_foregroundOnly'),
           clipCount: composite.uniform('u_clipCount'),
           clips: composite.uniform('u_clips[0]'),
@@ -417,6 +493,7 @@ export function createBackdropPass(gl: WebGLRenderingContext, snapshot: WebGLTex
           sigma,
           saturation = 1,
           brightness = 1,
+          filterOps,
           mask,
           clips,
           radius,
@@ -434,6 +511,7 @@ export function createBackdropPass(gl: WebGLRenderingContext, snapshot: WebGLTex
           (foregroundOver && !foregroundOnly)
         )
           return false
+        if (filterOps !== undefined && !isSupportedBackdropOps(filterOps)) return false
         if (
           ![
             rect.x,
@@ -692,6 +770,34 @@ export function createBackdropPass(gl: WebGLRenderingContext, snapshot: WebGLTex
         gl.uniform1f(cu.opacity, opacity)
         gl.uniform1f(cu.saturation, saturation)
         gl.uniform1f(cu.brightness, brightness)
+        gl.uniform1i(cu.useOps, filterOps ? 1 : 0)
+        gl.uniform1i(cu.opCount, filterOps?.length ?? 0)
+        if (filterOps) {
+          const code = (kind: BackdropOperation['kind']) =>
+            kind === 'saturate'
+              ? 0
+              : kind === 'brightness'
+                ? 1
+                : kind === 'contrast'
+                  ? 2
+                  : kind === 'grayscale'
+                    ? 3
+                    : kind === 'sepia'
+                      ? 4
+                      : kind === 'invert'
+                        ? 5
+                        : 6
+          gl.uniform4fv(
+            cu.opKinds,
+            Float32Array.from({ length: 8 }, (_value, index) =>
+              filterOps[index] ? code(filterOps[index].kind) : 0
+            )
+          )
+          gl.uniform4fv(
+            cu.opAmounts,
+            Float32Array.from({ length: 8 }, (_value, index) => filterOps[index]?.amount ?? 0)
+          )
+        }
         gl.uniform1i(cu.foregroundOnly, foregroundOnly ? 1 : 0)
         gl.uniform1i(cu.clipCount, clips.length)
         if (clips.length) {

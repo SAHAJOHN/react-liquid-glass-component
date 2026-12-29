@@ -145,10 +145,22 @@ describe('legacy zero-area clip', () => {
     compiler.dispose()
   })
 
-  it.each(['absolute', 'fixed'])('preserves fallback for visible %s legacy clips', (position) => {
-    const { root, compiler } = fixture(position, 'rect(0px, 12px, 12px, 0px)')
+  it.each(['absolute', 'fixed'])('clips visible %s legacy rect clips', (position) => {
+    const { root, button, canvas, compiler, textBitmap } = fixture(
+      position,
+      'rect(0px, 12px, 12px, 0px)'
+    )
     const result = compiler.compile(root, new Map(), frame, 'white')
-    expect(result.issues).toContain(clipError)
+    expect(result.issues).not.toContain(clipError)
+    expect(result.targets.some((target) => target.element === button)).toBe(true)
+    expect(result.media).toContain(canvas)
+    const textItem = result.scene.items.find(
+      (item) => item.kind === 'sprite' && item.bitmap === textBitmap
+    )
+    expect(textItem?.clips?.[0]).toMatchObject({
+      rect: { x: 10, y: 10, width: 12, height: 12 },
+      radius: 0,
+    })
     compiler.dispose()
   })
 

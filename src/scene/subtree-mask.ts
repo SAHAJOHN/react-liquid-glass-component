@@ -1,3 +1,10 @@
+import { isSafeMaskGradient } from './backdrop-mask'
+import {
+  paintMaskLayers,
+  paintMaskLayersFromStyle,
+  parseMaskLayers,
+  type MaskLayerPlan,
+} from './mask-layers'
 import { splitCss } from './paint-box'
 
 const MAX_MASK_DIMENSION = 4096
@@ -19,7 +26,8 @@ function maskImages(style: CSSStyleDeclaration): string[] | null {
     return null
   const value = standard && standard !== 'none' ? standard : prefixed
   const images = splitCss(value)
-  return images.length > 0 && images.every((image) => /^linear-gradient\(/.test(image))
+  return images.length > 0 &&
+    images.every((image) => /^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i.test(image))
     ? images
     : null
 }
@@ -135,7 +143,7 @@ function parseGradient(image: string, width: number, height: number): MaskGradie
   if (!firstStop || !lastStop) return null
   firstStop.offset ??= 0
   lastStop.offset ??= 1
-  for (let start = 0; start < pending.length - 1; ) {
+  for (let start = 0; start < pending.length - 1;) {
     const left = pending[start]?.offset
     if (left === null || left === undefined) return null
     let end = start + 1
@@ -202,6 +210,86 @@ function resolveSubtreeMask(
   return { first, ...(second ? { second } : {}), canvasWidth, canvasHeight }
 }
 
+function genericSingleMaskImage(style: CSSStyleDeclaration): string | null {
+  const images = maskImages(style)
+  if (!images || images.length !== 1) return null
+  const image = images[0] ?? ''
+  if (/^linear-gradient\(/i.test(image)) return null
+  if (!validMaskProperties(style, 1)) return null
+  if (
+    !compatibleList(style, 'mask-composite', ['add'], 1) ||
+    !compatibleList(style, '-webkit-mask-composite', ['add', 'source-over'], 1)
+  )
+    return null
+  return image
+}
+
+function genericMaskDimensions(width: number, height: number, ratio: number): boolean {
+  return (
+    [width, height, ratio].every(Number.isFinite) &&
+    width > 0 &&
+    height > 0 &&
+    ratio > 0 &&
+    Math.ceil(width * ratio) <= MAX_MASK_DIMENSION &&
+    Math.ceil(height * ratio) <= MAX_MASK_DIMENSION &&
+    Math.ceil(width * ratio) * Math.ceil(height * ratio) <= MAX_COMBINED_MASK_PIXELS
+  )
+}
+
+function achromaticStopColor(color: string): boolean {
+  const value = color.trim().toLowerCase()
+  if (value === 'black' || value === 'white' || value === 'transparent') return true
+  if (/^#(?:000|000000|fff|ffffff)$/.test(value)) return true
+  return /^rgba?\(\s*(?:0\s*,\s*0\s*,\s*0|255\s*,\s*255\s*,\s*255)\s*(?:,\s*[^)]+)?\)$/.test(value)
+}
+
+function sharedLayerSafe(image: string): boolean {
+  try {
+    if (!isSafeMaskGradient(image)) return false
+    const match = /^(?:repeating-)?(linear|radial|conic)-gradient\((.*)\)$/.exec(image)
+    if (!match?.[1] || !match?.[2]) return false
+    const linear = match[1].toLowerCase() === 'linear'
+    const parts = splitCss(match[2])
+    const first = parts[0] ?? ''
+    if (linear) {
+      if (/^(?:to\s|[-+]?[\d.]+(?:deg|rad|grad|turn)$)/i.test(first)) parts.shift()
+    } else if (
+      typeof CSS === 'undefined' ||
+      typeof CSS.supports !== 'function' ||
+      !CSS.supports('color', first.replace(/\s+-?[\d.]+(?:%|deg|rad|grad|turn).*$/, ''))
+    ) {
+      parts.shift()
+    }
+    if (parts.length < 2) return false
+    let previous = Number.NEGATIVE_INFINITY
+    for (const part of parts) {
+      const stop = /^(.*?)(?:\s+(-?[\d.]+%))?(?:\s+(-?[\d.]+%))?$/.exec(part)
+      if (!stop?.[1]) return false
+      if (linear && !achromaticStopColor(stop[1])) return false
+      for (const position of [stop[2], stop[3]]) {
+        if (!position) continue
+        const offset = Number.parseFloat(position)
+        if (!Number.isFinite(offset) || offset < previous) return false
+        previous = offset
+      }
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+function sharedMaskPlan(
+  style: CSSStyleDeclaration,
+  width: number,
+  height: number,
+  ratio: number
+): MaskLayerPlan | null {
+  const plan = parseMaskLayers(style, width, height, ratio)
+  if (plan.status !== 'ready') return null
+  return plan.layers.every((layer) => sharedLayerSafe(layer.image)) ? plan : null
+}
+
 /** Test whether a mask can be painted without allocating a canvas. */
 export function canPaintSubtreeMask(
   style: CSSStyleDeclaration,
@@ -209,18 +297,29 @@ export function canPaintSubtreeMask(
   height: number,
   ratio: number
 ): boolean {
-  return resolveSubtreeMask(style, width, height, ratio) !== null
+  if (resolveSubtreeMask(style, width, height, ratio) !== null) return true
+  if (genericSingleMaskImage(style) !== null && genericMaskDimensions(width, height, ratio))
+    return true
+  return sharedMaskPlan(style, width, height, ratio) !== null
 }
 
-/** Alpha-only linear gradients that can be applied after group compositing. */
+/** Alpha-only gradients that can be applied after group compositing. */
 export function paintSubtreeMask(
   style: CSSStyleDeclaration,
   width: number,
   height: number,
   ratio: number
 ): HTMLCanvasElement | null {
+  const generic = genericSingleMaskImage(style)
+  if (generic) {
+    if (!genericMaskDimensions(width, height, ratio)) return null
+    return paintMaskLayersFromStyle(style, width, height, ratio)
+  }
   const resolved = resolveSubtreeMask(style, width, height, ratio)
-  if (!resolved) return null
+  if (!resolved) {
+    const shared = sharedMaskPlan(style, width, height, ratio)
+    return shared ? paintMaskLayers(shared) : null
+  }
   const { first, second, canvasWidth, canvasHeight } = resolved
   const canvas = document.createElement('canvas')
   canvas.width = canvasWidth

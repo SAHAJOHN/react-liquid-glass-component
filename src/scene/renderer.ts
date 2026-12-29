@@ -272,14 +272,15 @@ const webgl2Outputs = new WeakSet<HTMLCanvasElement>()
 
 function sceneContext(
   canvas: HTMLCanvasElement,
-  preferWebGL2: boolean
+  preferWebGL2: boolean,
+  options?: { alpha?: boolean; preserveDrawingBuffer?: boolean }
 ): WebGLRenderingContext | null {
   const attributes: WebGLContextAttributes = {
-    alpha: false,
+    alpha: options?.alpha ?? false,
     antialias: false,
     depth: false,
     stencil: false,
-    preserveDrawingBuffer: false,
+    preserveDrawingBuffer: options?.preserveDrawingBuffer ?? false,
   }
   if (preferWebGL2 || webgl2Outputs.has(canvas)) {
     try {
@@ -345,9 +346,10 @@ function uploadCanvasRegion(
 export function createSceneRenderer(
   canvas: HTMLCanvasElement,
   preferWebGL2 = false,
-  output: 'viewport' | 'panes' = 'viewport'
+  output: 'viewport' | 'panes' = 'viewport',
+  contextOptions?: { alpha?: boolean; preserveDrawingBuffer?: boolean }
 ): SceneRenderer | null {
-  const context = sceneContext(canvas, preferWebGL2)
+  const context = sceneContext(canvas, preferWebGL2, contextOptions)
   if (!context) return null
   let nativeUpload =
     typeof WebGL2RenderingContext !== 'undefined' && context instanceof WebGL2RenderingContext
@@ -1515,6 +1517,7 @@ export function createSceneRenderer(
                 sigma: child.sigma,
                 saturation: child.filterSaturation ?? 1,
                 brightness: child.filterBrightness ?? 1,
+                ...(child.filterOps ? { filterOps: child.filterOps } : {}),
                 mask: mask.texture,
                 clips: sceneClips(child),
                 radius: child.radius,
@@ -1781,6 +1784,7 @@ export function createSceneRenderer(
               sigma: child.sigma,
               saturation: child.filterSaturation ?? 1,
               brightness: child.filterBrightness ?? 1,
+              ...(child.filterOps ? { filterOps: child.filterOps } : {}),
               mask: mask.texture,
               clips: sceneClips(child),
               radius: child.radius,
@@ -2287,6 +2291,7 @@ export function createSceneRenderer(
                   sigma: item.sigma,
                   saturation: item.filterSaturation ?? 1,
                   brightness: item.filterBrightness ?? 1,
+                  ...(item.filterOps ? { filterOps: item.filterOps } : {}),
                   mask,
                   clips: sceneClips(item),
                   radius: item.radius,
@@ -2416,6 +2421,7 @@ export function createSceneRenderer(
                       sigma: child.sigma,
                       saturation: child.filterSaturation ?? 1,
                       brightness: child.filterBrightness ?? 1,
+                      ...(child.filterOps ? { filterOps: child.filterOps } : {}),
                       mask,
                       clips: sceneClips(child),
                       radius: child.radius,

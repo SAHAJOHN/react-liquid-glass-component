@@ -4,7 +4,7 @@ This file ships inside the `react-liquid-glass-component` package
 (`node_modules/react-liquid-glass-component/AGENT-GUIDE.md`). If you are an AI
 agent integrating this library, read it before writing UI or scene code. It
 describes the current behavior verified against the source and the demo on
-2026-12-28. For complete prop tables use the
+2026-12-29. For complete prop tables use the
 [API reference](https://github.com/SAHAJOHN/react-liquid-glass-component/blob/main/docs/knowledge/api.md).
 
 ## Minimal usage
@@ -92,13 +92,14 @@ Use `LiquidGlassScene` (3D managed lens) when:
 
 Do not use a scene when:
 
-- the backdrop is one marked `img`, `video`, `canvas` or simple CSS background container and one
-  lightweight 2D pane is enough;
+- the backdrop is one marked `img`, `video`, `canvas`, simple CSS background container or
+  supported marked container DOM snapshot and one lightweight 2D pane is enough;
 - the page behind the pane is arbitrary DOM on WebKit or Firefox and you cannot add a backdrop
   marker; standalone unmarked panes fall back to CSS frost and rim there;
-- the page relies on unsupported scene content (rotated or per-glyph DOM text, CSS filters,
-  masks, complex clipping, iframes, Shadow DOM) or writes DOM styles every frame; use standalone
-  glass, a marked canvas/video, or simplify the scene;
+- the page relies on unsupported scene content (group transforms, group color filters,
+  `mix-blend-mode`, per-glyph rotated DOM text, closed Shadow DOM, complex masks or clipping,
+  iframes) or writes DOM styles every frame; use standalone glass, a marked canvas/video, or
+  simplify the scene;
 - you only need packaged `SegmentedControl` or `TabBar`; both work without a scene.
 
 Scene constraints: the scene owns an opaque snapshot and its background layers must be inside the
@@ -107,10 +108,11 @@ contained scene host can use a host-local canvas; larger or viewport-dependent s
 fixed viewport canvas.
 
 Standalone constraints: Chromium refracts arbitrary DOM with an SVG backdrop filter. WebKit and
-Firefox use WebGL media optics only for marked `img`, `video`, `canvas` or supported container CSS
-backgrounds; unmarked DOM uses CSS frost and rim. Marked canvases and videos are live; images
-refresh on events; generic containers do not follow children or continuous CSS animation. Use
-`LiquidGlassScene` when arbitrary live DOM refraction is required.
+Firefox use WebGL media optics for marked `img`, `video`, `canvas` or marked generic container
+content. A marked generic container with no visual descendants samples its CSS background; one
+with supported DOM descendants uses a bounded compiled snapshot. Unsupported or oversized
+containers fall back to the CSS background painter when possible, then CSS frost and rim. Use
+`LiquidGlassScene` when the content is outside the compiler's supported DOM or snapshot budget.
 
 ## Standalone backdrops and browser contract
 
@@ -127,11 +129,46 @@ refresh on events; generic containers do not follow children or continuous CSS a
   Firefox. The resolver picks the last marked element in document order whose
   painted box contains the glass center and sits behind the glass. Legacy
   values `data-liquid-glass-backdrop="canvas"` and `"video"` resolve too.
-- A marked generic container samples its own CSS background only: solid color,
-  `linear-gradient(...)` layers and `url(...)` images with background size,
-  position and repeat. Descendants, borders, shadows, radial or conic
-  gradients and other unsupported layers keep the CSS fallback. Use
-  `LiquidGlassScene` for arbitrary DOM refraction.
+- A marked generic container with no visual descendants samples its own CSS
+  background only: solid color, `linear-gradient(...)`, radial, conic and
+  repeating gradients, and `url(...)` images with background size, position and
+  repeat. Containers with element children or visible direct text use a bounded
+  offscreen snapshot compiled by the scene compiler. Supported snapshot content
+  includes text, images, inline SVG, backgrounds (linear, radial, conic and
+  repeating gradients with layer size, position and repeat, four-value edge-offset
+  positions, `space` and `round` repeats and `calc()` gradient stops), borders
+  (solid, dashed, dotted and double styles, unequal rounded border widths, simple
+  border-image slices), box shadows, pseudo-elements (simple generated text and
+  single URL backgrounds), overflow clipping, normal layout, static disc, circle,
+  square and decimal list markers, `clip-path` (`path()`, `rect()`, `xywh()`,
+  `calc()` lengths, per-corner `inset(... round ...)` radii, inset, circle, ellipse
+  and polygon shapes, legacy rectangular `clip`), multi-layer gradient masks with
+  size, position, repeat, alpha or luminance mode and composite operations,
+  bounded text shadows with combined stroke, gradient fill and solid non-skipping
+  text decorations, and leaf element color filter chains. `background-blend-mode`
+  supports all Canvas blend modes. Leaf color filters paint through Canvas 2D only
+  when a pixel-change capability probe proves the browser filter changes pixels;
+  otherwise they fall back. Static leaf 2D transforms and transform-origin paint
+  through bounded sprites for proven leaf boxes and pseudo boxes. Extended
+  `backdrop-filter` chains paint one leading blur plus up to eight ordered color
+  operations in the WebGL shader. Open Shadow DOM paints a proven composed subset
+  through slot assignment. Direct stacking order paints when a stacking context
+  is proven. Compiler-unsupported content falls back to the own CSS background
+  painter when possible, otherwise to CSS frost and rim. Remaining fallback
+  boundaries include group color filters on non-leaf elements, `mix-blend-mode`,
+  group transforms, 3D perspective or preserve-3d, URL or complex masks, complex
+  clip paths, border-image `round` or `space` repeats, custom list markers and
+  counters, rich inline text and unsupported text decorations, closed Shadow DOM,
+  cross-shadow or escaping stacking order, iframes, object or embed content, and
+  active editing controls.
+- Snapshot limits are 2048 CSS px per side, 1,500,000 CSS px of container area
+  and 600 nodes including the root. A proven paint-union bounds rect can expand
+  past the border box within those budgets. Ancestor overflow clipping applies
+  per axis. Region-aware sampling uses the proven bounds. Proven paint over
+  budget refuses compilation instead of clipping silently. Unproven paint keeps
+  the border-box compile. Oversized containers skip compilation and fall back.
+  Use `LiquidGlassScene` for content outside these limits. Multiple panes over
+  one container share one compile and snapshot render.
 - Marked images sample once and refresh on load or error, resize and scroll.
   Style, class or transform changes on the image or glass do not schedule a
   redraw unless they change size or cause a resize or scroll event. Marked
@@ -145,6 +182,10 @@ refresh on events; generic containers do not follow children or continuous CSS a
   the same document to paint every descendant canvas once and stop the loop.
   Toggling the attribute on the canvas or a marked ancestor resamples or stops
   the loop; hidden and offscreen rules still apply.
+- For a marked generic container, `data-liquid-glass-static` on the container
+  or an ancestor freezes live child canvas, video and animation sampling until
+  a later event or marker toggle. Toggling the marker resamples once and starts
+  or stops the live loop; hidden and offscreen rules still apply.
 - Standalone media optics draws its own rounded SDF rim, inner shadow, dark
   outline, directional top-left specular edge, cool lower-right fill and soft
   sheen, plus stronger bevel refraction, so the 2D pane still reads as glass
@@ -156,9 +197,15 @@ refresh on events; generic containers do not follow children or continuous CSS a
   - Marked images redraw on load or error and when replaced.
   - Marked videos redraw on play, pause, seek, loadeddata and ended events,
     plus each new video frame while playing.
-  - Marked generic containers redraw when their own `style` or `class`
-    attribute changes. Child DOM changes, ancestor class changes and CSS
-    transforms of the container or pane do not trigger a redraw.
+  - Simple CSS background containers redraw when their own `style`
+    or `class` attribute changes, plus the shared scroll, resize, visibility
+    and prop triggers above.
+  - Marked generic container snapshots redraw on subtree child, character data
+    and attribute mutations, size changes on the container or descendants,
+    image or font loading, active subtree animations, live child video or
+    canvas frames and static marker toggles. Scroll, resize, visibility,
+    intersection and prop changes also refresh static snapshots. Simple CSS
+    background containers do not compile DOM.
   - Live marked canvases redraw every animation frame and read the current
     pane and source rectangles, so movement is followed while live. Static
     canvases (`data-liquid-glass-static`) redraw only on scroll, resize,
@@ -336,15 +383,23 @@ fallback. Verified by bisect in the demo:
 - `opacity: calc(var(--x) * 0.8)` in keyframes: fallback.
 - Plain opacity pulse (`0.8` to `1`): panes stayed ready.
 
+Static leaf transforms are a separate path. A proven static leaf box or pseudo
+box can paint through a bounded sprite. That path does not extend keyframes.
+Animated scale, rotation and skew in keyframes still fall back.
+
 If panes disappear after a CSS change, bisect the newest animation first.
 
-### 3. Rotated DOM elements fall back; canvas text does not
+### 3. Static leaf transforms use sprites; group and per-glyph transforms fall back
 
-Rotated, skewed, mirrored, or perspective transforms require native rendering
-(`transformError`, `src/scene/dom-scene.ts`). Per-glyph rotated DOM spans
-inside a scene therefore break it. Draw rotated or curved text into a canvas
-instead. The demo runs three curved text rows this way: per-glyph placement on
-an arc-length-parameterized sine path, `setTransform` per glyph, no DOM nodes.
+A proven static leaf box or pseudo box with a finite 2D transform and
+transform-origin paints into one bounded sprite (`src/scene/paint-transform.ts`).
+Existing quarter-turn image, affine image wrapper and affine icon paths keep
+their own proofs. Group transforms, perspective, preserve-3d, singular or
+non-finite matrices and non-axis-aligned ancestors require native rendering.
+Per-glyph rotated DOM spans inside a scene therefore break it. Draw rotated or
+curved text into a canvas instead. The demo runs three curved text rows this
+way: per-glyph placement on an arc-length-parameterized sine path,
+`setTransform` per glyph, no DOM nodes.
 
 ### 4. Avoid stacked animated transparent layers
 
@@ -409,9 +464,13 @@ when static and expensive when repainted every frame.
 
 ### 7. Unsupported paint features fall back the whole scene
 
-Content inside a scene must avoid CSS filters, masks, clip paths, text
-shadows, text strokes, text-clipped backgrounds, and fixed backgrounds. The
-compiler records these as issues and falls back to native HTML rendering
+Bounded forms of masks, clip paths, text shadows, text strokes,
+text-clipped backgrounds, leaf filters, borders, pseudo content and static leaf
+transforms now paint through proven paths. Unsupported forms still fall back.
+Remaining forms include group color filters, `mix-blend-mode`, group transforms,
+3D transforms, URL or complex masks, rich inline text, unsupported decorations,
+custom list markers, closed Shadow DOM and fixed backgrounds. The compiler
+records unsupported forms as issues and falls back to native HTML rendering
 (error constants at the top of `src/scene/dom-scene.ts`). When panes vanish
 after a styling change, check `onStatusChange` reasons before touching JS.
 
@@ -457,13 +516,13 @@ anywhere.
 
 ## Measuring correctly
 
-- Use the built-in diagnostics (`?glassPerf=1`) and the release gate in
-  `docs/knowledge/performance.md` on GitHub. The primary metric is median
-  `frameWorkP95`; guards are `rafP95`, heap, `fallbackFrames`, and the
-  tree-shaken consumer import gzip for `LiquidGlass`, `LiquidGlassScene` and
-  `ScrollEdge`. Raw `dist/*.js` gzip totals are reported but not gated.
-- The release gate baseline is the latest published version before the branch.
-  For this hardening pass it is `0.4.25`.
+- Use the built-in diagnostics (`?glassPerf=1`) and the measurement tooling in
+  `docs/knowledge/performance.md` on GitHub. Performance and bundle results are
+  recorded for comparison and engineering visibility; they are not release
+  blocking thresholds. Metrics include median `frameWorkP95`, `rafP95`, heap,
+  `fallbackFrames`, and the tree-shaken consumer import gzip for `LiquidGlass`,
+  `LiquidGlassScene` and `ScrollEdge`. Raw `dist/*.js` gzip totals are reported
+  as information.
 - Heap is sampled three times before the workload and five times after it,
   then reduced by median. The raw samples and spread are stored in the run
   result so a noisy sample is visible instead of hiding in one number.
@@ -488,7 +547,7 @@ anywhere.
   https://github.com/SAHAJOHN/react-liquid-glass-component/blob/main/docs/knowledge/api.md
 - Renderer, capture, and fallback internals:
   https://github.com/SAHAJOHN/react-liquid-glass-component/blob/main/docs/knowledge/architecture.md
-- Release gate and optimization history:
+- Performance measurements and optimization history:
   https://github.com/SAHAJOHN/react-liquid-glass-component/blob/main/docs/knowledge/performance.md
 - Demo scene limits and verification scripts:
   https://github.com/SAHAJOHN/react-liquid-glass-component/blob/main/docs/knowledge/canvas-showcase.md

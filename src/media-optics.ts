@@ -1,9 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { BackdropSource } from './backdrop-target'
-import {
-  createContainerBackdropPainter,
-  type ContainerBackdropPainter,
-} from './container-backdrop'
+import { createContainerCapture, type ContainerCapture } from './container-capture'
 import { createWebGLRefraction } from './webgl-refraction'
 
 export interface MediaBackdropRegion {
@@ -182,7 +179,7 @@ export function useMediaOptics(options: MediaOpticsOptions): boolean {
     let videoCallback: number | undefined
     let loopFrame: number | undefined
     let revisionCount = revision.current
-    let painter: ContainerBackdropPainter | null = null
+    let capture: ContainerCapture | null = null
     const sample = document.createElement('canvas')
     const context = sample.getContext('2d')
     if (!context) {
@@ -213,7 +210,7 @@ export function useMediaOptics(options: MediaOpticsOptions): boolean {
       if (media.kind === 'element') {
         if (sample.width !== region.width) sample.width = region.width
         if (sample.height !== region.height) sample.height = region.height
-        drawn = painter?.paint(context, region) === 'ready'
+        drawn = capture?.draw(context, region).status === 'ready'
       } else {
         drawn = drawMedia(context, sample, media, region)
       }
@@ -254,13 +251,30 @@ export function useMediaOptics(options: MediaOpticsOptions): boolean {
       if (disposed || drawFrame !== undefined) return
       drawFrame = requestAnimationFrame(() => {
         drawFrame = undefined
-        if (canRun()) drawNow()
+        if (!canRun()) return
+        const rendered = drawNow()
+        if (
+          rendered &&
+          media.kind === 'element' &&
+          capture?.isLive() &&
+          loopFrame === undefined
+        ) {
+          scheduleElementLoop()
+        }
       })
     }
+    const onContainerUpdate = () => {
+      if (!canRun()) return
+      scheduleDraw()
+      if (media.kind !== 'element') return
+      if (capture?.isLive()) scheduleElementLoop()
+      else if (loopFrame !== undefined) {
+        cancelAnimationFrame(loopFrame)
+        loopFrame = undefined
+      }
+    }
     if (media.kind === 'element') {
-      painter = createContainerBackdropPainter(target, () => {
-        if (canRun()) scheduleDraw()
-      })
+      capture = createContainerCapture(target, onContainerUpdate)
     }
     redraw.current = () => {
       if (canRun()) {
@@ -320,6 +334,17 @@ export function useMediaOptics(options: MediaOpticsOptions): boolean {
       })
     }
 
+    const scheduleElementLoop = () => {
+      if (!canRun() || media.kind !== 'element' || !capture?.isLive()) return
+      if (loopFrame !== undefined) return
+      loopFrame = requestAnimationFrame(() => {
+        loopFrame = undefined
+        if (!canRun() || media.kind !== 'element') return
+        drawNow()
+        scheduleElementLoop()
+      })
+    }
+
     const resumeLoop = () => {
       if (!canRun()) return
       if (media.kind === 'video') {
@@ -327,6 +352,8 @@ export function useMediaOptics(options: MediaOpticsOptions): boolean {
         scheduleVideo()
       } else if (media.kind === 'canvas') {
         scheduleCanvasLoop()
+      } else if (media.kind === 'element') {
+        if (capture?.isLive()) scheduleElementLoop()
       }
     }
 
@@ -442,14 +469,15 @@ export function useMediaOptics(options: MediaOpticsOptions): boolean {
         if (!isStaticCanvas(target as HTMLCanvasElement)) scheduleCanvasLoop()
       } else {
         drawNow()
+        scheduleElementLoop()
       }
     }
 
     return () => {
       disposed = true
       redraw.current = null
-      painter?.dispose()
-      painter = null
+      capture?.dispose()
+      capture = null
       cancelDrawFrame()
       cancelVideoLoop()
       window.removeEventListener('scroll', onViewportChange, true)

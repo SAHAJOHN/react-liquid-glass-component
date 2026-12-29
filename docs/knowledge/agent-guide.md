@@ -3,7 +3,7 @@ title: 'Agent Guide: Usage and Performance'
 project: 'react-liquid-glass-component'
 type: 'guide'
 status: '✅ Active'
-last_updated: '2026-12-28'
+last_updated: '2026-12-29'
 ai_context: 'Pointer stub. The canonical agent guide ships inside the npm package as AGENT-GUIDE.md at the package root so consumer-side agents can read it after install.'
 related:
   - 'api'

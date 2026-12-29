@@ -168,7 +168,7 @@ describe('compiler backdrop sampling relevance', () => {
     image.replaceWith(effect)
     const effectStyle = styles.get(image)
     if (!effectStyle) throw new Error('Missing fixture style')
-    effectStyle.maskImage = 'linear-gradient(black, transparent)'
+    effectStyle.maskImage = 'url(example.png)'
     styles.set(effect, effectStyle)
     vi.spyOn(effect, 'getBoundingClientRect').mockReturnValue(new DOMRect(75, 0, 20, 5))
     const result = compiler.compile(root, new Map(), frame, 'white', pane)

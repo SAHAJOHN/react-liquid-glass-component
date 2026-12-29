@@ -404,6 +404,53 @@ describe('backdrop pass', () => {
     pass.dispose()
   })
 
+  it('uploads ordered filter operations as kind and amount uniforms', () => {
+    const { gl, pass, input } = fixture()
+    expect(
+      pass.render({
+        ...input,
+        filterOps: [
+          { kind: 'brightness', amount: 0.5 },
+          { kind: 'contrast', amount: 0.5 },
+          { kind: 'hue-rotate', amount: 90 },
+        ],
+      })
+    ).toBe(true)
+    const arrays = gl.uniform4fv.mock.calls.map((call) => Array.from(call[1] as Float32Array))
+    expect(arrays).toContainEqual([1, 2, 6, 0, 0, 0, 0, 0])
+    expect(arrays).toContainEqual([0.5, 0.5, 90, 0, 0, 0, 0, 0])
+    expect(gl.uniform1i.mock.calls.some((call) => call[1] === 3)).toBe(true)
+    const sources = gl.shaderSource.mock.calls.map((call) => call[1] as string)
+    expect(sources.some((source) => source.includes('applyBackdropOp'))).toBe(true)
+    pass.dispose()
+  })
+
+  it('renders a blur-only render when the ordered chain is empty', () => {
+    const { gl, pass, input } = fixture()
+    expect(pass.render({ ...input, filterOps: [] })).toBe(true)
+    expect(gl.drawArrays).toHaveBeenCalledTimes(3)
+    pass.dispose()
+  })
+
+  it.each([
+    [{ kind: 'contrast', amount: 4.1 }],
+    [{ kind: 'grayscale', amount: 1.1 }],
+    [{ kind: 'hue-rotate', amount: 360 }],
+    [{ kind: 'unknown', amount: 1 }],
+    Array.from({ length: 9 }, () => ({ kind: 'saturate', amount: 1 })),
+  ])('rejects invalid filter operations %j without drawing', (ops) => {
+    const { gl, pass, input } = fixture()
+    expect(
+      pass.render({
+        ...input,
+        filterOps: ops as unknown as Exclude<BackdropPassInput['filterOps'], undefined>,
+      })
+    ).toBe(false)
+    expect(gl.copyTexSubImage2D).not.toHaveBeenCalled()
+    expect(gl.drawArrays).not.toHaveBeenCalled()
+    pass.dispose()
+  })
+
   it('rejects invalid input and context loss without waiting on getError', () => {
     const { gl, pass, input } = fixture()
     expect(pass.render({ ...input, sigma: -1 })).toBe(false)

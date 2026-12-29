@@ -239,6 +239,7 @@ describe('GPU opacity groups', () => {
       rect: { x: 10, y: 10, width: 40, height: 20 },
       space: 'viewport' as const,
       opacity: 1,
+      filterOps: [{ kind: 'sepia', amount: 0.5 }] as const,
     }
     renderer.setScene({
       ...scene,
@@ -263,6 +264,7 @@ describe('GPU opacity groups', () => {
         foregroundOnly: true,
         sigma: 4,
         opacity: 1,
+        filterOps: [{ kind: 'sepia', amount: 0.5 }],
       })
     )
     renderer.dispose()

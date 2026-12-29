@@ -214,6 +214,7 @@ describe('backdrop within a clipped group', () => {
       sigma: 1,
       radius: 0,
       bitmap: mask,
+      filterOps: [{ kind: 'grayscale', amount: 1 }],
     }
     const clip: SceneClipGroup = {
       kind: 'clip-group',
@@ -251,6 +252,7 @@ describe('backdrop within a clipped group', () => {
         foregroundOver: true,
         rect: { x: 2, y: 0, width: 8, height: 5 },
         opacity: 0.5,
+        filterOps: [{ kind: 'grayscale', amount: 1 }],
       })
     )
     expect(target.sourceFramebuffer).not.toBe(target.framebuffer)

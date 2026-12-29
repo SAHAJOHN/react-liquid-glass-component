@@ -3,7 +3,7 @@ title: 'API Reference'
 project: 'react-liquid-glass-component'
 type: 'reference'
 status: '✅ Active'
-last_updated: '2026-12-28'
+last_updated: '2026-12-29'
 ai_context: 'Complete API reference for LiquidGlass, LiquidGlassScene, SegmentedControl, TabBar, Studio props, CSS tokens, media backdrops and ScrollEdge.'
 related:
   - 'architecture'
@@ -129,13 +129,42 @@ These props apply when `LiquidGlass` is outside a `LiquidGlassScene`.
   current pane and source rectangles every frame. Add `data-liquid-glass-static` to a marked
   canvas or an ancestor container in the same document to paint every descendant canvas once and
   stop the loop; toggling the marker resamples or stops it.
-- Marked generic containers redraw when their own `style` or `class` attribute changes. Child DOM
-  changes, ancestor class changes and CSS transforms of the container or pane do not trigger a
-  redraw. Chromium standalone glass uses SVG `backdrop-filter` and updates natively.
-- A marked generic container samples its own CSS background only: solid color,
-  `linear-gradient(...)` layers, and `url(...)` images with background size, position and
-  repeat. Descendants, borders, shadows, radial or conic gradients and other unsupported layers
-  keep the CSS fallback. Use `LiquidGlassScene` for arbitrary DOM refraction.
+- Marked generic containers with no visual descendants redraw when their own `style` or `class`
+  attribute changes. Containers with supported DOM descendants use a bounded snapshot and redraw
+  on subtree child, character data and attribute mutations, container or descendant resize,
+  image or font loading, active subtree animations, live child video or canvas frames, scroll,
+  window resize, visibility, intersection and prop changes. Static markers on the container or an
+  ancestor freeze live child canvas, video and animation sampling and resume or stop on toggle.
+  Chromium standalone glass uses SVG `backdrop-filter` and updates natively.
+- A marked generic container fast path samples its own CSS background only: solid color,
+  `linear-gradient(...)`, radial, conic and repeating gradients, and `url(...)` images with
+  background size, position and repeat. Containers with element children or visible direct text
+  compile a bounded snapshot through the scene compiler. Supported content follows the scene
+  compiler contract. It covers conic and repeating gradients, gradient layer
+  size/position/repeat, four-value background positions, `space` and `round` repeats,
+  `calc()` gradient stops, Canvas `background-blend-mode` operations, `clip-path` `path()`,
+  `rect()`, `xywh()`, `calc()` lengths, per-corner rounded inset, inset, circle, ellipse and
+  polygon shapes, legacy rectangular `clip`, multi-layer gradient masks with size, position,
+  repeat, alpha or luminance mode and composites, simple border-image slices, dashed, dotted
+  and double borders, unequal rounded border widths, static disc, circle, square and decimal
+  list markers, pseudo-element simple generated text and single URL backgrounds, bounded text
+  shadows combined with stroke, gradient fill and solid non-skipping decorations, leaf element
+  color filter chains, static leaf 2D transforms through bounded sprites, extended
+  `backdrop-filter` chains, a proven open Shadow DOM subset, and proven direct stacking order.
+  Leaf color filters paint only when a Canvas 2D pixel-change capability probe proves the
+  browser filter changes pixels. Static canvas and video media support `object-fit: none` and
+  `scale-down` with pixel and keyword `object-position`. Group color filters, `mix-blend-mode`,
+  group transforms, 3D transforms, URL or complex masks, border-image `round` or `space`
+  repeats, custom markers and counters, rich inline text, unsupported decorations, live media
+  `none` or `scale-down` fitting and live length positions, closed Shadow DOM, cross-boundary
+  stacking, iframes, object and embed content, and active editing controls fall back to the own
+  CSS background painter when possible, then CSS frost and rim. Snapshot limits are 2048 CSS px
+  per side, 1,500,000 CSS px area and 600 nodes including the root. A proven paint-union bounds
+  rect can expand past the border box within budget, with per-axis ancestor clipping and
+  region-aware sampling. Proven paint over budget refuses compilation instead of clipping
+  silently. Unproven paint keeps the border-box compile. Use `LiquidGlassScene` for content
+  outside the supported compiler contract or snapshot limits. Multiple panes over one container
+  share one compile and snapshot render.
 - Mode classes are `.liquid-glass--svg`, `.liquid-glass--media` and `.liquid-glass--fallback`;
   the WebGL canvas only becomes visible when rendering succeeds (`.liquid-glass--webgl`).
 - Standalone glass has no html2canvas path and performs no full-page DOM capture.
@@ -264,9 +293,11 @@ export function SceneWithStatus() {
 ```
 
 Unsupported CSS/DOM keeps original HTML visible and reports fallback reasons. Current limits
-include unsupported CSS effects, generated pseudo-content, rotation/perspective, iframes, Shadow
-DOM, deeply nested clipping and active native editing controls when their paint cannot be proven
-outside the glass sampling regions. Focused `text`, `search`, `email`, `url`, and `tel` inputs plus
+include unsupported CSS effects, unsupported generated pseudo-content, group transforms,
+perspective, iframes, closed Shadow DOM, cross-boundary stacking, deeply nested clipping and
+active native editing controls when their paint cannot be proven outside the glass sampling
+regions. Proven subsets for pseudo content, static leaf transforms, open Shadow DOM and direct
+stacking order are listed below. Focused `text`, `search`, `email`, `url`, and `tel` inputs plus
 textareas remain native and do not force a scene fallback when their bounds, focus effects, and
 ancestors are proven outside every expanded sampling region. If the control or focus effect
 intersects a glass region, or the proof is incomplete, the scene keeps native fallback so the
@@ -289,9 +320,15 @@ protected marker disables scroll-capture certification conservatively because se
 
 A single `brightness()` filter
 is supported when its value darkens from `0` through `1`; `blur(0px)` is treated as an identity
-while preserving containing-block semantics. Pure 2D translations are supported on eligible
-positioned elements and pseudo-elements. General rotation, individual scaling, 3D transforms, and
-nested text trees remain unsupported unless they match one of the dedicated proven paths below.
+while preserving containing-block semantics. Bounded leaf element color filter chains are
+supported for proven leaves when a Canvas 2D pixel-change capability probe proves the filter
+changes pixels. Group color filter chains on non-leaf elements remain unsupported. Pure 2D
+translations are supported on eligible positioned elements and pseudo-elements. Static 2D
+rotation, scale, skew, matrix and transform-origin paint for proven leaf boxes and pseudo boxes
+through bounded sprites. Existing quarter-turn image, affine image wrapper and affine icon paths
+keep their own proofs. Group transforms, 3D transforms, perspective, animated transform keyframes
+beyond the existing translate rules, and nested text trees remain unsupported unless they match
+one of the dedicated proven paths below.
 
 The scene can also defer a bounded unsupported subtree while it is outside every glass sampling
 region. This keeps the native page visible and avoids compiling pixels that cannot affect the pane.
@@ -300,11 +337,23 @@ backgrounds, transformed subtrees, escaping descendants, and unmanaged clipping 
 fallback. When the effect or its halo reaches a glass region, the scene must render it or report
 fallback; it never hides the source content just to keep WebGL active.
 
-The following narrow effects have dedicated raster paths when their structure is provable:
+The following effects have dedicated raster paths when their structure is provable:
 
-- A single direct text node with one linear `background-clip: text` gradient.
-- A single direct text node with one supported `text-shadow` or `-webkit-text-stroke`.
+- A direct text node with a `background-clip: text` gradient, bounded text shadows, stroke and
+  solid non-skipping decorations in supported combinations. Proven plain solid decorations paint
+  on a single text leaf when thickness and offset are pixel-explicit. Rich inline text, wavy or
+  dotted decorations, skip-ink forms and text emphasis remain fallback.
 - An isolated image using exactly `brightness(0) invert(1)`.
+- A leaf element color filter chain on a proven leaf box, inline SVG leaf or single text leaf.
+  The path uses Canvas 2D behind a pixel-change capability probe. Group color filters on
+  non-leaf elements, `drop-shadow`, blur chains beyond existing isolated paths and unsupported
+  functions remain fallback.
+- A pseudo-element with simple quoted generated text or one URL background in a proven absolute
+  box. Counters, `attr()`, replaced content, overflowing generated text and unsupported pseudo
+  layouts remain fallback.
+- A static leaf box or pseudo box with a finite 2D transform and transform-origin. The leaf
+  paints into a bounded sprite under the composed matrix. Group transforms, perspective,
+  preserve-3d, singular matrices and non-finite values remain fallback.
 - An isolated element with one image child and `filter: blur(...)`, a translation-only geometry,
   and a bounded overflow/radius clip. The image must pass the normal same-origin or CORS checks.
 - A small SVG that contains only directly painted `path` and `circle` leaves with supported solid
@@ -335,10 +384,11 @@ The following narrow effects have dedicated raster paths when their structure is
   equal to the text color. Wrapped or multi-line underlines remain native fallback because browser
   line breaking and skip-ink metrics differ across engines.
 
-These paths use bounded canvases and caches. Complex text trees, multiple effects, unsupported
-filter chains, arbitrary font overhang, unproven scaled or rotated geometry, tainted images, and
-failed asset loads remain native HTML and report their reason through `onStatusChange`. Proven affine
-image wrappers and Lucide badges are the narrow exceptions described above.
+These paths use bounded canvases and caches. Complex text trees, unsupported effect combinations,
+unsupported filter chains, arbitrary font overhang, unproven scaled or rotated geometry, group
+transforms and filters, `mix-blend-mode`, tainted images, and failed asset loads remain native
+HTML and report their reason through `onStatusChange`. Proven affine image wrappers and Lucide
+badges keep their dedicated paths.
 
 #### Grouped GPU blur
 
@@ -389,13 +439,13 @@ schedules a glass pane and must not be used to exclude visible content from capt
 Managed panes use native backdrop blur during fallback. The fallback approximates Studio `tint`
 and `blurRadius` when the browser supports them; it does not refract the background.
 
-Bounded static subtrees can use one vertical or horizontal black-to-transparent linear gradient
-mask with pixel, percentage or `calc(100% - …px)` stops. They can also use exactly two orthogonal
-alpha-only linear gradients, intersected with `mask-composite: intersect` and
-`-webkit-mask-composite: source-in`. Chromium may serialize the prefixed value as `intersect`; the
-standard and prefixed lists must still match. The combined mask is limited to 4096 pixels per side
-and 2 million pixels total. Unsupported nested opacity, live media, additional mask layers and
-unproven clipping within the subtree still trigger fallback.
+Bounded static subtrees can use one or more linear, radial and conic gradient mask layers with
+mask size, position, repeat, alpha or luminance mode and add, subtract, intersect or exclude
+composites. Compact one-pixel orthogonal linear masks and the intersecting pair path keep their
+existing behavior. The combined mask is limited to 4096 pixels per side and 2 million pixels
+total. URL masks, conflicting or unsupported mask lists, gradients the safe-gradient gate cannot
+prove, unsupported nested opacity, live media and unproven clipping within the subtree still
+trigger fallback.
 
 In `glass-only` mode, a button can fade inside a fading card when its text, fill and shadow fit
 in a single isolated bitmap. The renderer applies the button's opacity to that bitmap before
@@ -411,7 +461,12 @@ remains active.
 The scene has limited backdrop-filter support. It can compose an empty element with one alpha
 `linear-gradient()` mask, and a uniform-radius card with `backdrop-filter: blur(...)`, when the
 element has safe geometry and no unsupported backdrop-root ancestor. Backdrop blur may be followed
-by `saturate(...)` and then `brightness(...)`, each between `0` and `4`. Supported sprite and video
+by up to eight ordered color operations within parser bounds. Supported operations are
+`saturate(...)`, `brightness(...)`, `contrast(...)`, `grayscale(...)`, `sepia(...)`,
+`invert(...)` and `hue-rotate(...)`. The WebGL shader applies them in written order after blur.
+The legacy saturate-then-brightness subset keeps its exact prior output. Out-of-bounds amounts,
+more than eight operations, `url(...)`, `drop-shadow`, and missing or repeated blur remain
+fallback. Supported sprite and video
 groups are composited before group opacity is applied. A 2D canvas inside such a group must declare
 `data-liquid-glass-canvas="2d"`; do not use this attribute on a WebGL canvas. A group can also fade
 one shadowless Studio pane or one supported backdrop when it is the group's first paint and the scene
@@ -448,8 +503,18 @@ other effects, fail the source checks or encounter device loss. Both renderers s
 the same asset readiness checks and scene status events.
 
 Unmarked canvases inside opacity groups, additional backdrop layers in a group, unsupported inset shadows,
-unsupported mask modes or layers beyond the supported one- or two-gradient forms,
-SVG `url(...)` filters, and unproven complex clipping remain native HTML paths. In glass-only mode, a blur
+URL or complex masks, clip paths the parser rejects, SVG `url(...)` filters, and unproven complex
+clipping remain native HTML paths. Simple border-image slices, static disc, circle, square and
+decimal list markers, dashed, dotted and double borders and unequal rounded border widths paint
+through proven paths. Border-image `round` or `space` repeats, unloadable sources, custom list
+markers and counters, and unproven marker boxes remain fallback. Open Shadow DOM paints a proven
+composed subset. Slot assigned nodes paint in slot order. Unassigned light children stay hidden.
+Closed shadow roots, unreadable assignment, protected markers inside a shadow tree and leaf hosts
+remain fallback. Direct stacking order paints inside a proven stacking context with no escaping
+participant. Escaping nonzero stacking beyond the existing fixed hoist, cross-shadow stacking and
+cross-boundary stacking remain fallback. Static canvas and video media support `object-fit: none`
+and `scale-down` with pixel and keyword `object-position`. Live media keeps keyword and percentage
+positions and falls back for `none`, `scale-down` and length positions. In glass-only mode, a blur
 layer crossing the viewport edge mirrors the visible snapshot. Its edge may differ from native blur
 that samples pixels outside the viewport. Text selection is not mirrored into the canvas; cross-origin media needs CORS.
 
@@ -727,11 +792,14 @@ development.
 Marker contracts:
 
 - `data-liquid-glass-backdrop` on an `img`, `video`, `canvas` or generic container selects the
-  standalone media optics source on WebKit and Firefox. A generic container samples only its own
-  supported CSS background layers and falls back otherwise.
+  standalone media optics source on WebKit and Firefox. A generic container with no visual
+  descendants samples its supported CSS background layers. A container with element children or
+  visible direct text uses the bounded compiled snapshot route; unsupported content or budget
+  overflow falls back to the CSS background painter when possible, then CSS frost and rim.
 - `data-liquid-glass-static` on a canvas or an ancestor container paints descendant canvases
-  once. It applies inside a scene and to standalone marked canvases in the same document.
-  Toggle the marker to resample or stop it.
+  once. It applies inside a scene and to standalone marked canvases in the same document. On a
+  marked generic container or ancestor it also freezes live child canvas, video and animation
+  sampling. Toggle the marker to resample once and stop or resume sampling.
 - `data-liquid-glass-fast-pane` on a managed glass pane and `data-liquid-glass-fast-clip` on a
   clipped control row let `scene.refresh` patch geometry, optics and clip rectangles without a
   scene compile in regular scene presentation. Unsupported presentations or missing compiled

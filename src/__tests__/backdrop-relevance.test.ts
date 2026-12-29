@@ -105,6 +105,32 @@ describe('backdrop relevance prepass', () => {
     expect(regions?.some((region) => samplingRelation(source, region) === 'inside')).toBe(true)
   })
 
+  it('bounds the halo of an extended backdrop chain by its blur sigma', () => {
+    const { root, add, input } = fixture()
+    add(
+      root,
+      { x: 0, y: 0, width: 200, height: 100 },
+      {
+        backdropFilter: 'blur(10px) brightness(0.5) contrast(1.2) hue-rotate(90deg)',
+      }
+    )
+    const { regions, hasBackdrop } = expandBackdropRelevance(input())
+    expect(hasBackdrop).toBe(true)
+    expect(regions).toHaveLength(1)
+    expect(samplingRelation({ x: 70, y: 0, width: 20, height: 5 }, regions?.[0])).toBe('inside')
+  })
+
+  it('fails closed for an extended chain outside the supported bounds', () => {
+    const { root, add, input } = fixture()
+    add(root, { x: 50, y: 25, width: 10, height: 25 }, { backdropFilter: 'blur(2px)' })
+    add(
+      root,
+      { x: 50, y: 49, width: 10, height: 70 },
+      { backdropFilter: 'blur(2px) brightness(4.1)' }
+    )
+    expect(expandBackdropRelevance(input())).toEqual({ regions: undefined, hasBackdrop: true })
+  })
+
   it('fails closed when an unknown layer connects through another relevant layer', () => {
     const { root, add, input } = fixture()
     add(root, { x: 50, y: 25, width: 10, height: 25 }, { backdropFilter: 'blur(2px)' })

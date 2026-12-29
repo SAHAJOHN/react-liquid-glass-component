@@ -3,7 +3,7 @@ title: 'Architecture'
 project: 'react-liquid-glass-component'
 type: 'architecture'
 status: '✅ Active'
-last_updated: '2026-12-28'
+last_updated: '2026-12-29'
 ai_context: 'Internal architecture of LiquidGlass. SVG filter pipeline, standalone media optics, scene compiler, fallback chain and SSR considerations.'
 related:
   - 'api'
@@ -96,23 +96,50 @@ On mount, `src/standalone-engine.ts` checks the SVG backdrop-filter syntax and e
 ### Tier 2: Marked media optics on WebKit and Firefox (`liquid-glass--media` and `liquid-glass--webgl`)
 
 - Standalone glass resolves a backdrop element marked with `data-liquid-glass-backdrop` through
-  `src/backdrop-target.ts`, `src/standalone-engine.ts` and `src/container-backdrop.ts`. The
-  engine helper classifies Firefox and WebKit as media-optics even when the CSSOM URL probe
-  accepts the syntax. The topmost marked element in document order whose painted box contains the
-  glass center and sits behind the glass wins. Legacy `="canvas"` and `="video"` values resolve
-  too.
+  `src/backdrop-target.ts`, `src/standalone-engine.ts`, `src/container-capture.ts` and
+  `src/container-backdrop.ts`. The engine helper classifies Firefox and WebKit as media-optics
+  even when the CSSOM URL probe accepts the syntax. The topmost marked element in document order
+  whose painted box contains the glass center and sits behind the glass wins. Legacy
+  `="canvas"` and `="video"` values resolve too.
 - Images sample into a viewport region canvas and render through the shared WebGL refraction
   path. Videos drive updates from `requestVideoFrameCallback` with an rAF fallback. Canvases
   update from rAF while live.
-- Generic marked containers sample their own CSS background: solid color, `linear-gradient`
-  layers and `url()` images with background size, position and repeat. Descendants, borders,
-  shadows, radial or conic gradients and unsupported layers return to the CSS fallback.
+- Generic marked containers without visible descendants sample their own CSS background: solid
+  color, linear, radial, conic and repeating gradients, and `url()` images with background size,
+  position and repeat. Containers with element children or visible direct text use
+  `src/container-snapshot.ts`, which compiles the marked subtree with `createSceneCompiler`,
+  renders it through one shared offscreen `createSceneRenderer` context with alpha and preserved
+  drawing buffer, and copies the container-local bitmap into each pane's sample region. Snapshot
+  limits are 2048 CSS px per side, 1,500,000 CSS px area and 600 nodes. The paint path adds conic
+  and repeating gradient stops, gradient layer size/position/repeat, four-value background
+  positions, `space` and `round` repeats, `calc()` gradient stops, Canvas blend operations for
+  all supported `background-blend-mode` values, `clip-path` `path()`, `rect()`, `xywh()`, `calc()`
+  lengths, per-corner rounded inset, inset, circle, ellipse and polygon shapes, legacy
+  rectangular `clip`, multi-layer gradient masks with size, position, repeat, mode and composite,
+  simple border-image slices, dashed, dotted and double borders, unequal rounded border widths,
+  static disc, circle, square and decimal list markers, pseudo-element simple generated text and
+  single URL backgrounds, bounded text shadows with combined stroke, gradient fill and solid
+  decorations, leaf element color filters with a Canvas pixel-change capability probe, static
+  leaf 2D transforms through bounded sprites, extended `backdrop-filter` chains in the WebGL
+  shader, a proven open Shadow DOM subset and proven direct stacking order. A proven paint-union
+  bounds rect can expand past the border box within budget, with per-axis ancestor clipping and
+  region-aware sampling. Proven paint over budget refuses compilation. Unproven paint keeps the
+  border-box compile. Unsupported compiler content, group color filters, `mix-blend-mode`, group
+  transforms, URL or complex masks, image or font failures and budget overflow fall back to the
+  own CSS background painter when possible, then to CSS frost and rim.
+- A snapshot store keyed by container element shares one compiler, observers and snapshot render
+  across panes over the same container. Subtree mutations, container and descendant resize,
+  image and font loading, active animations, video events, live canvas frames, visibility,
+  intersection, scroll, window resize and marker toggles invalidate or redraw the snapshot. The
+  markup is untouched; no DOM mirror or full-page capture is created.
 - The standalone shader adds an SDF rim with dark outline, inner shadow, top-left specular
   highlight, cool lower-right fill, soft sheen and stronger bevel refraction so the 2D pane reads
   as glass even over flat backgrounds.
 - Sampling stops while the document is hidden, while the pane is offscreen, and for video while
   paused or ended. A canvas marked `data-liquid-glass-static` on itself or an ancestor paints
-  once and stops; toggling the marker resamples or stops the loop.
+  once and stops; toggling the marker resamples or stops the loop. The same marker on a marked
+  generic container or ancestor freezes live child canvas, video and animation sampling and
+  resumes or stops on toggle.
 - There is no html2canvas or full-page DOM capture path. The package has zero runtime
   dependencies. If WebGL creation or rendering fails, the CSS fallback stays active.
 
@@ -134,7 +161,12 @@ geometry and only document-space paints renders into a host-local absolute canva
 with the page; larger or viewport-dependent scenes keep the fixed viewport canvas clipped to
 host bounds. Glass panes marked `data-liquid-glass-fast-pane` can patch their compiled rectangle
 and optics through the scene controller without a DOM recompile; the packaged control lens panes
-use this fast path.
+use this fast path. The scene compiler owns the bounded parsers and paint plans for masks, clip
+paths, borders, markers, text effects, pseudo content, leaf filters and leaf transforms. The
+walk enumerates proven open Shadow DOM composed children and orders direct children only inside
+a proven stacking context. The backdrop pass applies blur plus up to eight ordered color
+operations in its composite shader. Group color filters, `mix-blend-mode` and group transforms
+stay on native fallback.
 
 ### Tier 4: No `backdrop-filter` support (`@supports not`)
 

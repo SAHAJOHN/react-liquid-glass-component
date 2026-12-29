@@ -1,9 +1,28 @@
+import {
+  isBasicClipCandidate,
+  paintClipPathPlan,
+  parseBasicClip,
+  parseClipPathPlan,
+  type BasicClipShape,
+} from './clip-shapes'
+import { parseMaskLayers } from './mask-layers'
+import { createBorderImageCanvas, parseBorderImage, type BorderImagePlan } from './border-image'
+import {
+  createListMarkerCanvas,
+  planListMarker,
+  type ListMarkerStyle,
+  type MarkerRect,
+} from './list-markers'
 import { createDisplacementMapSvg } from '../displacement-map'
 import { isEmptyLegacyClip, roundedClipContainsRect } from './clip-geometry'
 import { MAX_SCENE_CLIPS } from './clip-stack'
 import { paintLucide } from './paint-lucide'
 import { paintEllipsis } from './paint-ellipsis'
-import { samplingRelation, samplingRelationToRegions, validSamplingRegion } from './sampling-boundary'
+import {
+  samplingRelation,
+  samplingRelationToRegions,
+  validSamplingRegion,
+} from './sampling-boundary'
 import { expandBackdropRelevance } from './backdrop-relevance'
 import type {
   CompiledScene,
@@ -14,15 +33,40 @@ import type {
   SceneTarget,
   SamplingWatch,
 } from './types'
-import { backgroundUrl, boxRadii, createColorReader, length, paintBox, splitCss } from './paint-box'
+import {
+  backgroundBlendOperation,
+  backgroundUrl,
+  boxRadii,
+  createColorReader,
+  length,
+  paintBox,
+  parseBackgroundPosition,
+  splitCss,
+} from './paint-box'
 import { paintBoxShadows, parseBoxShadows } from './paint-shadow'
 import type { BoxShadowPaint, BoxShadowSprite } from './paint-shadow'
-import { measurePseudoBox, paintPseudoBox, type PseudoName } from './paint-pseudo'
+import {
+  measurePseudoBox,
+  measurePseudoContent,
+  paintPseudoBox,
+  paintPseudoContent,
+  type PseudoName,
+} from './paint-pseudo'
+import { inspectElementFilter, paintElementFilter, type ElementFilterPlan } from './element-filter'
+import {
+  parseTransformOrigin,
+  planLeafTransform,
+  transformBounds,
+  type LeafTransformPlan,
+} from './transform2d'
+import { paintLeafTransformPlan } from './paint-transform'
 import { paintBackdropMask } from './backdrop-mask'
-import { hasIntersectingSubtreeMask, paintSubtreeMask } from './subtree-mask'
+import { canPaintSubtreeMask, hasIntersectingSubtreeMask, paintSubtreeMask } from './subtree-mask'
 import { createNativeBorderSource, paintNativeBorder } from './native-border'
-import { parseBackdropFilter } from './backdrop-filter'
+import { parseBackdropFilterChain, type BackdropOperation } from './backdrop-filter'
 import { createStackingHoistPlan } from './stacking-hoist'
+import { planShadowTraversal, type ShadowComposedNode } from './shadow-tree'
+import { planStackingOrder } from './stacking-order'
 import { getBoundedRelativePaintRect, getClippedElementPaintRect } from './stacking-bounds'
 import {
   proveMaskedImageBounds,
@@ -30,6 +74,7 @@ import {
   proveUnsupportedSubtreeBounds,
 } from './foreground-region-proof'
 import {
+  inspectPlainDecorationEffect,
   inspectTextEffect,
   paintTextEffect,
   textEffectGeometry,
@@ -100,6 +145,8 @@ const editableInputTypes = new Set(['text', 'search', 'email', 'url', 'tel', 'pa
 const deferrableActiveInputTypes = new Set(['text', 'search', 'email', 'url', 'tel'])
 const filterError = 'CSS filters outside LiquidGlass require native HTML rendering'
 const maskError = 'CSS masks and clip paths require native HTML rendering'
+const borderImageError = 'CSS border images require native HTML rendering'
+const listMarkerError = 'Native list markers require HTML rendering'
 const textShadowError = 'CSS text shadows require native HTML rendering'
 const clippedBackgroundError =
   'Text-clipped and fixed CSS backgrounds require native HTML rendering'
@@ -109,6 +156,7 @@ const transformError =
   'Rotated, skewed, mirrored or perspective transforms require native HTML rendering'
 const individualTransformError =
   'Individual CSS transform properties require native HTML rendering; use transform instead'
+const shadowError = 'Shadow DOM content requires native HTML rendering'
 
 type Filter =
   | { kind: 'none' }
@@ -263,6 +311,143 @@ function isolatedImageFilter(
   return filter
 }
 
+function pxLength(value: string | undefined): number | null {
+  const input = value?.trim() ?? ''
+  if (input === '0' || input === '0px') return 0
+  const match = /^(\d+(?:\.\d*)?|\.\d+)px$/.exec(input)
+  if (!match?.[1]) return null
+  const result = Number(match[1])
+  return Number.isFinite(result) ? result : null
+}
+
+/** Border-box size from resolved px lengths; anything else stays unproven. */
+function leafBoxLocalSize(style: CSSStyleDeclaration): { width: number; height: number } | null {
+  const cssWidth = pxLength(style.width)
+  const cssHeight = pxLength(style.height)
+  const borderLeft = pxLength(style.borderLeftWidth || '0px')
+  const borderRight = pxLength(style.borderRightWidth || '0px')
+  const borderTop = pxLength(style.borderTopWidth || '0px')
+  const borderBottom = pxLength(style.borderBottomWidth || '0px')
+  const paddingLeft = pxLength(style.paddingLeft || '0px')
+  const paddingRight = pxLength(style.paddingRight || '0px')
+  const paddingTop = pxLength(style.paddingTop || '0px')
+  const paddingBottom = pxLength(style.paddingBottom || '0px')
+  if (
+    cssWidth === null ||
+    cssHeight === null ||
+    [
+      borderLeft,
+      borderRight,
+      borderTop,
+      borderBottom,
+      paddingLeft,
+      paddingRight,
+      paddingTop,
+      paddingBottom,
+    ].some((value) => value === null)
+  )
+    return null
+  const borderBox = style.boxSizing === 'border-box'
+  const width =
+    cssWidth +
+    (borderBox
+      ? 0
+      : (borderLeft ?? 0) + (borderRight ?? 0) + (paddingLeft ?? 0) + (paddingRight ?? 0))
+  const height =
+    cssHeight +
+    (borderBox
+      ? 0
+      : (borderTop ?? 0) + (borderBottom ?? 0) + (paddingTop ?? 0) + (paddingBottom ?? 0))
+  return width > 0 && height > 0 ? { width, height } : null
+}
+
+/** Ancestor transforms must stay axis-aligned so AABB geometry proves placement. */
+function isAxisScaleStyle(style: CSSStyleDeclaration): boolean {
+  if (
+    (style.perspective && style.perspective !== 'none') ||
+    (style.rotate && style.rotate !== 'none') ||
+    (style.scale && style.scale !== 'none') ||
+    !isSupportedIndividualTranslate(style.translate)
+  )
+    return false
+  const transform = style.transform?.trim() ?? ''
+  if (!transform || transform === 'none') return true
+  const matrixMatch = /^matrix\(([^()]*)\)$/.exec(transform)
+  if (matrixMatch?.[1]) {
+    const values = matrixMatch[1].split(',').map((value) => Number(value.trim()))
+    return (
+      values.length === 6 &&
+      values.every(Number.isFinite) &&
+      Math.abs(values[1] ?? 1) < 0.00001 &&
+      Math.abs(values[2] ?? 1) < 0.00001 &&
+      (values[0] ?? 0) > 0 &&
+      (values[3] ?? 0) > 0
+    )
+  }
+  try {
+    if (typeof DOMMatrixReadOnly === 'undefined') return false
+    const matrix = new DOMMatrixReadOnly(transform)
+    return (
+      matrix.is2D &&
+      Math.abs(matrix.b) < 0.00001 &&
+      Math.abs(matrix.c) < 0.00001 &&
+      matrix.a > 0 &&
+      matrix.d > 0 &&
+      [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f].every(Number.isFinite)
+    )
+  } catch {
+    return false
+  }
+}
+
+/** Convert a keyword/percentage object-position to renderer fractions; lengths stay unproven for live media. */
+function mediaPositionFraction(value: string | undefined): readonly [number, number] | null {
+  const tokens = (value?.trim().toLowerCase() ?? '').split(/\s+/).filter(Boolean)
+  const horizontal = (token: string): number | null => {
+    if (token === 'left') return 0
+    if (token === 'right') return 1
+    if (token === 'center') return 0.5
+    if (token.endsWith('%')) {
+      const result = Number.parseFloat(token) / 100
+      return Number.isFinite(result) ? result : null
+    }
+    return null
+  }
+  const vertical = (token: string): number | null => {
+    if (token === 'top') return 0
+    if (token === 'bottom') return 1
+    if (token === 'center') return 0.5
+    if (token.endsWith('%')) {
+      const result = Number.parseFloat(token) / 100
+      return Number.isFinite(result) ? result : null
+    }
+    return null
+  }
+  if (tokens.length === 1) {
+    const token = tokens[0] ?? ''
+    if (token === 'left' || token === 'right' || token === 'center' || token.endsWith('%')) {
+      const x = horizontal(token)
+      return x === null ? null : [x, 0.5]
+    }
+    if (token === 'top' || token === 'bottom') {
+      const y = vertical(token)
+      return y === null ? null : [0.5, y]
+    }
+    return null
+  }
+  if (tokens.length !== 2) return null
+  let xToken = tokens[0] ?? ''
+  let yToken = tokens[1] ?? ''
+  if (xToken === 'top' || xToken === 'bottom' || yToken === 'left' || yToken === 'right') {
+    const swap = xToken
+    xToken = yToken
+    yToken = swap
+  }
+  const x = horizontal(xToken)
+  const y = vertical(yToken)
+  return x === null || y === null ? null : [x, y]
+}
+
 function blurRadius(value: string | undefined): number | null {
   const radius = parseCssBlur(value)
   return radius !== null && radius > 0 ? radius : null
@@ -290,39 +475,66 @@ function translationOnlyTransform(style: CSSStyleDeclaration): boolean {
   )
 }
 
+function combineMaskBitmaps(
+  clip: HTMLCanvasElement,
+  mask: HTMLCanvasElement
+): HTMLCanvasElement | null {
+  if (clip.width !== mask.width || clip.height !== mask.height) return null
+  try {
+    const canvas = document.createElement('canvas')
+    canvas.width = clip.width
+    canvas.height = clip.height
+    const context = canvas.getContext('2d')
+    if (!context) return null
+    context.drawImage(clip, 0, 0)
+    context.globalCompositeOperation = 'destination-in'
+    context.drawImage(mask, 0, 0)
+    return canvas
+  } catch {
+    return null
+  }
+}
+
+function borderImageOutsetValues(plan: BorderImagePlan) {
+  const resolve = (value: BorderImagePlan['outset']['top'], borderWidth: number) =>
+    value.kind === 'length' ? value.value : value.value * borderWidth
+  return {
+    top: resolve(plan.outset.top, plan.borderWidths.top),
+    right: resolve(plan.outset.right, plan.borderWidths.right),
+    bottom: resolve(plan.outset.bottom, plan.borderWidths.bottom),
+    left: resolve(plan.outset.left, plan.borderWidths.left),
+  }
+}
+
 /** Box-clipped gradient masks and an overflow clip bound the entire subtree. */
 function boundedMaskedSubtree(
   element: HTMLElement,
   style: CSSStyleDeclaration,
   readStyle: StyleReader,
-  shouldSkip: (element: Element) => boolean
+  shouldSkip: (element: Element) => boolean,
+  boundsWidth: number,
+  boundsHeight: number,
+  ratio: number
 ): boolean {
   const maxProofNodes = 128
   const initial = (value: string | undefined, expected: string) => !value || value === expected
   const property = (name: string) => style.getPropertyValue(name).trim()
-  const standard = style.maskImage?.trim() ?? ''
-  const prefixed = property('-webkit-mask-image')
-  const mask = standard && standard !== 'none' ? standard : prefixed
-  const isIntersecting = splitCss(mask).length === 2 && hasIntersectingSubtreeMask(style)
+  const maskSupported =
+    !hasMaskImage(style) ||
+    (canPaintSubtreeMask(style, boundsWidth, boundsHeight, ratio) &&
+      (parseMaskLayers(style, boundsWidth, boundsHeight, ratio).status === 'ready' ||
+        hasIntersectingSubtreeMask(style)))
+  const clipSupported = parseClipPathPlan(style, boundsWidth, boundsHeight).status === 'ready'
   if (
-    !mask ||
-    mask === 'none' ||
-    (standard && standard !== 'none' && prefixed && prefixed !== 'none' && standard !== prefixed) ||
-    (splitCss(mask).length !== 1 && !isIntersecting) ||
-    !/^linear-gradient\(/i.test(mask) ||
-    /url\s*\(/i.test(mask) ||
-    (!isIntersecting && !initial(property('mask-clip'), 'border-box')) ||
-    (!isIntersecting && !initial(property('-webkit-mask-clip'), 'border-box')) ||
-    (!isIntersecting && !initial(property('mask-composite'), 'add')) ||
-    (!isIntersecting && !['', 'add', 'source-over'].includes(property('-webkit-mask-composite'))) ||
-    !initial(property('mask-border-source'), 'none') ||
-    !initial(property('-webkit-mask-box-image-source'), 'none') ||
+    !maskSupported ||
+    !clipSupported ||
     !initial(property('overflow-clip-margin'), '0px') ||
-    !['hidden', 'clip', 'auto', 'scroll'].includes(style.overflowX) ||
-    !['hidden', 'clip', 'auto', 'scroll'].includes(style.overflowY) ||
-    !['static', 'relative'].includes(style.position) ||
+    !['hidden', 'clip', 'auto', 'scroll', 'visible'].includes(style.overflowX) ||
+    !['hidden', 'clip', 'auto', 'scroll', 'visible'].includes(style.overflowY) ||
+    ((style.overflowX === 'visible' || style.overflowY === 'visible') &&
+      (element.childElementCount > 0 || Boolean(element.textContent?.trim()))) ||
+    !['static', 'relative', 'absolute'].includes(style.position) ||
     style.display === 'contents' ||
-    !initial(style.clipPath, 'none') ||
     !initial(style.transform, 'none') ||
     !initial(style.translate, 'none') ||
     !initial(style.rotate, 'none') ||
@@ -453,6 +665,8 @@ export function createSceneCompiler(
     { key: string; bitmap: HTMLCanvasElement | null }
   >()
   const borderCache = new WeakMap<Element, CachedPaint>()
+  const borderImageCache = new WeakMap<Element, { key: string; bitmap: HTMLCanvasElement }>()
+  const markerCache = new WeakMap<Element, { key: string; bitmap: HTMLCanvasElement }>()
   const imageOutlineCache = new WeakMap<
     HTMLImageElement,
     { key: string; bitmap: HTMLCanvasElement }
@@ -790,6 +1004,102 @@ export function createSceneCompiler(
         const rect = element.getBoundingClientRect()
         rectCache.set(element, rect)
         return rect
+      }
+      const shadowEntryByElement = new Map<Element, ShadowComposedNode>()
+      const shadowHosts = new Set<Element>()
+      const shadowCrossedCache = new WeakMap<Element, boolean>()
+      const stackingPlans = new Map<Element, ReturnType<typeof planStackingOrder>>()
+      let shadowPlanAttempted = false
+      let shadowUsable = false
+      const ensureShadowPlan = () => {
+        if (shadowPlanAttempted) return
+        shadowPlanAttempted = true
+        let plan: ReturnType<typeof planShadowTraversal>
+        try {
+          plan = planShadowTraversal({
+            root,
+            readStyle,
+            readRect,
+            shouldSkip: shouldSkipCapture,
+          })
+        } catch {
+          issues.add(shadowError)
+          return
+        }
+        if (plan.status !== 'ready') {
+          issues.add(shadowError)
+          return
+        }
+        const blocked = plan.entries.some(
+          (entry) =>
+            entry.element.hasAttribute('data-liquid-glass-ignore') ||
+            (nativeForegroundRoot && entry.element.hasAttribute('data-liquid-glass-foreground'))
+        )
+        if (blocked) {
+          issues.add(shadowError)
+          return
+        }
+        shadowUsable = true
+        for (const entry of plan.entries) {
+          shadowEntryByElement.set(entry.element, entry)
+          if (entry.shadowRoot) shadowHosts.add(entry.element)
+        }
+      }
+      const isPaintableShadowHost = (element: Element): boolean =>
+        shadowUsable &&
+        shadowHosts.has(element) &&
+        element instanceof HTMLElement &&
+        !(element instanceof HTMLImageElement) &&
+        !(element instanceof HTMLVideoElement) &&
+        !(element instanceof HTMLCanvasElement) &&
+        !(element instanceof HTMLInputElement) &&
+        !(element instanceof HTMLTextAreaElement) &&
+        !(element instanceof HTMLSelectElement)
+      const crossesShadowBoundary = (element: Element): boolean => {
+        if (!shadowUsable) return false
+        const cached = shadowCrossedCache.get(element)
+        if (cached !== undefined) return cached
+        let crossed = false
+        let current: Element | null = element
+        while (current && current !== root) {
+          const entry = shadowEntryByElement.get(current)
+          if (!entry) break
+          const parent = entry.composedParent
+          if (!parent) break
+          if (parent !== current.parentElement) {
+            crossed = true
+            break
+          }
+          current = parent
+        }
+        shadowCrossedCache.set(element, crossed)
+        return crossed
+      }
+      const stackingPlanFor = (context: Element) => {
+        const cached = stackingPlans.get(context)
+        if (cached) return cached
+        let plan: ReturnType<typeof planStackingOrder>
+        try {
+          plan = planStackingOrder({
+            context,
+            createsContext: (element, elementStyle) =>
+              createsStackingContext(element, elementStyle, readStyle),
+            readStyle,
+            shouldSkip: shouldSkipCapture,
+          })
+        } catch {
+          plan = {
+            proven: false,
+            context,
+            items: [],
+            reason: 'Stacking order plan unavailable',
+            code: 'style-unavailable',
+            nodeCount: 0,
+            maxNodes: 600,
+          }
+        }
+        stackingPlans.set(context, plan)
+        return plan
       }
       type Edges = { left: number; top: number; right: number; bottom: number }
       const descendantBounds = new WeakMap<Element, { bounds?: Edges; uncertain: boolean }>()
@@ -1583,6 +1893,152 @@ export function createSceneCompiler(
         } else items.push({ kind: 'sprite', ...base(rect, geometry), bitmap: paint() })
       }
 
+      const supportedListMarker = (
+        element: HTMLElement,
+        style: CSSStyleDeclaration,
+        bounds: DOMRect,
+        geometry: Geometry
+      ) => {
+        if (style.display !== 'list-item') return null
+        const preliminary = planListMarker(style)
+        if (preliminary.status !== 'ready' || !preliminary.kind) return null
+        const position = style.listStylePosition?.trim().toLowerCase() ?? ''
+        if (position && position !== 'outside') return null
+        const direction = style.direction?.trim().toLowerCase() ?? ''
+        if (direction && direction !== 'ltr') return null
+        if (Number.parseFloat(style.borderLeftWidth) > 0) return null
+        if (
+          (style.overflowX && style.overflowX !== 'visible') ||
+          (style.overflowY && style.overflowY !== 'visible')
+        )
+          return null
+        const markerStyle = readStyle(element, '::marker')
+        const markerContent = markerStyle.content?.trim().toLowerCase() ?? ''
+        if (markerContent && markerContent !== 'normal' && markerContent !== 'none') return null
+        if (markerStyle.backgroundImage && markerStyle.backgroundImage !== 'none') return null
+        if ((readColor(markerStyle.backgroundColor)[3] ?? 0) !== 0) return null
+        const markerBox = [
+          markerStyle.marginTop,
+          markerStyle.marginRight,
+          markerStyle.marginBottom,
+          markerStyle.marginLeft,
+          markerStyle.paddingTop,
+          markerStyle.paddingRight,
+          markerStyle.paddingBottom,
+          markerStyle.paddingLeft,
+          markerStyle.borderTopWidth,
+          markerStyle.borderRightWidth,
+          markerStyle.borderBottomWidth,
+          markerStyle.borderLeftWidth,
+        ]
+        if (markerBox.some((value) => Number.parseFloat(value) > 0)) return null
+        const markerWidth = Number.parseFloat(markerStyle.width)
+        if (!Number.isFinite(markerWidth) || markerWidth <= 0) return null
+        const findText = (node: Node): Text | null => {
+          for (const child of Array.from(node.childNodes)) {
+            if (child instanceof Text && child.data.trim()) return child
+            if (child instanceof Element) {
+              const found = findText(child)
+              if (found) return found
+            }
+          }
+          return null
+        }
+        const textNode = findText(element)
+        if (!textNode) return null
+        let lineRect: DOMRect | null = null
+        try {
+          const range = document.createRange()
+          range.setStart(textNode, 0)
+          range.setEnd(textNode, textNode.data.length)
+          lineRect = range.getClientRects()[0] ?? null
+          if (!lineRect) {
+            range.selectNodeContents(textNode)
+            lineRect = range.getBoundingClientRect()
+          }
+        } catch {
+          return null
+        }
+        if (!lineRect || !(lineRect.height > 0) || geometry.scaleY <= 0) return null
+        const fontSize = preliminary.fontSize
+        const lineCenterY =
+          (lineRect.top - bounds.top) / geometry.scaleY + lineRect.height / geometry.scaleY / 2
+        let value: number | undefined
+        if (preliminary.kind === 'decimal') {
+          if (element instanceof HTMLLIElement && element.hasAttribute('value')) {
+            const parsed = Number.parseInt(element.getAttribute('value') ?? '', 10)
+            if (!Number.isFinite(parsed)) return null
+            value = parsed
+          } else {
+            const parent = element.parentElement
+            if (!parent || !['OL', 'UL', 'MENU'].includes(parent.tagName)) return null
+            if (parent instanceof HTMLOListElement && parent.hasAttribute('reversed')) return null
+            let start = 1
+            if (parent instanceof HTMLOListElement && parent.hasAttribute('start')) {
+              const parsed = Number.parseInt(parent.getAttribute('start') ?? '', 10)
+              if (!Number.isFinite(parsed)) return null
+              start = parsed
+            }
+            for (const sibling of Array.from(parent.children)) {
+              if (sibling === element) break
+              if (
+                sibling.tagName === 'LI' &&
+                !sibling.hasAttribute('hidden') &&
+                readStyle(sibling).display !== 'none'
+              )
+                start += 1
+            }
+            value = start
+          }
+        }
+        const shim: ListMarkerStyle = {
+          listStyleType: style.listStyleType,
+          listStyleImage: style.listStyleImage,
+          listStylePosition: style.listStylePosition,
+          color: markerStyle.color,
+          fontSize: markerStyle.fontSize,
+          fontFamily: markerStyle.fontFamily,
+          content: markerStyle.content,
+          getPropertyValue: (name) => style.getPropertyValue(name),
+        }
+        let rect: MarkerRect
+        if (preliminary.kind === 'decimal') {
+          let advance = markerWidth - fontSize / 4
+          try {
+            const context = document.createElement('canvas').getContext('2d')
+            if (context && typeof context.measureText === 'function') {
+              context.font = `${fontSize}px ${preliminary.fontFamily}`
+              const measured = context.measureText(preliminary.text).width
+              if (Number.isFinite(measured) && measured > 0) advance = measured
+            }
+          } catch {
+            // The marker box width keeps the covered fallback estimate.
+          }
+          if (!(advance > 0)) return null
+          rect = {
+            x: -fontSize / 4 - advance,
+            y: lineCenterY - fontSize / 2,
+            width: advance,
+            height: fontSize,
+          }
+        } else {
+          const gap = 5 + fontSize * 0.3125
+          const centerX = -gap - markerWidth / 2
+          const glyph = preliminary.kind === 'circle' ? markerWidth : Math.max(1, fontSize * 0.3125)
+          rect = {
+            x: centerX - glyph / 2,
+            y: lineCenterY - glyph / 2,
+            width: glyph,
+            height: glyph,
+          }
+        }
+        const plan = planListMarker(shim, {
+          rect,
+          ...(value !== undefined ? { value } : {}),
+        })
+        return plan.status === 'ready' ? { plan, rect } : null
+      }
+
       const walk = (element: Element, inherited: Geometry) => {
         if (shouldSkipCapture(element)) return
         if (stacking.defer(element, () => walk(element, inherited))) return
@@ -1646,7 +2102,7 @@ export function createSceneCompiler(
         }
         const filter = readFilter(style.filter)
         const ownOpacity = Number.parseFloat(style.opacity) || 0
-        const geometry: Geometry = {
+        let geometry: Geometry = {
           ...inherited,
           opacity: inherited.opacity * ownOpacity,
           brightness: inherited.brightness * (filter.kind === 'brightness' ? filter.factor : 1),
@@ -1688,14 +2144,78 @@ export function createSceneCompiler(
           }
           if (!mIs2d || Math.abs(mB) > 0.00001 || Math.abs(mC) > 0.00001 || mA <= 0 || mD <= 0) {
             if (!quarterTurn) {
-              const finite2d =
-                mIs2d && [mA, mB, mC, mD, mE, mF].every(Number.isFinite)
+              const finite2d = mIs2d && [mA, mB, mC, mD, mE, mF].every(Number.isFinite)
               if (finite2d) deferredTransformIssue = transformError
               else issues.add(transformError)
             }
           } else {
             geometry.scaleX *= mA
             geometry.scaleY *= mD
+          }
+        }
+        const borderImagePlan = element instanceof HTMLElement ? parseBorderImage(style) : null
+        let basicClipShape: BasicClipShape | null | 'unsupported' = null
+        let clipPathMask: HTMLCanvasElement | null = null
+        const clipPathValue = style.clipPath?.trim() ?? ''
+        const legacyClip =
+          (style.position === 'absolute' || style.position === 'fixed') &&
+          Boolean(style.clip) &&
+          style.clip !== 'auto'
+        const clipFeature = Boolean((clipPathValue && clipPathValue !== 'none') || legacyClip)
+        if (clipFeature) {
+          if (geometry.scaleX !== 1 || geometry.scaleY !== 1) {
+            basicClipShape = 'unsupported'
+            issues.add(maskError)
+          } else {
+            const clipPlan = parseClipPathPlan(style, bounds.width, bounds.height)
+            if (clipPlan.status !== 'ready') {
+              basicClipShape = 'unsupported'
+              issues.add(maskError)
+            } else if (clipPlan.kind !== 'none') {
+              const basic = parseBasicClip(style, bounds.width, bounds.height)
+              if (
+                !hasMaskImage(style) &&
+                basic &&
+                basic !== 'unsupported' &&
+                (clipPlan.kind === 'inset' ||
+                  clipPlan.kind === 'circle' ||
+                  clipPlan.kind === 'rect' ||
+                  clipPlan.kind === 'xywh')
+              ) {
+                basicClipShape = basic
+                const clipRect = {
+                  x:
+                    bounds.left +
+                    (geometry.space === 'document' ? frame.scrollX : 0) +
+                    basic.rect.x,
+                  y:
+                    bounds.top + (geometry.space === 'document' ? frame.scrollY : 0) + basic.rect.y,
+                  width: basic.rect.width,
+                  height: basic.rect.height,
+                }
+                geometry = {
+                  ...geometry,
+                  clips: appendClip(
+                    geometry.clips,
+                    {
+                      rect: clipRect,
+                      space: geometry.space,
+                      owner: element,
+                      radius: basic.radius,
+                    },
+                    issues
+                  ),
+                }
+              } else {
+                clipPathMask = paintClipPathPlan(
+                  clipPlan,
+                  bounds.width,
+                  bounds.height,
+                  rasterRatio(bounds.width, bounds.height, frame.pixelRatio)
+                )
+                if (!clipPathMask) issues.add(maskError)
+              }
+            }
           }
         }
         if (geometry.opacity <= 0) {
@@ -1843,7 +2363,7 @@ export function createSceneCompiler(
                         blurRadius(descendantStyle.filter) === null))) ||
                   (hasBackdropFilter(descendantStyle) &&
                     (descendant === element ||
-                      !parseBackdropFilter(backdropFilterValue(descendantStyle)))) ||
+                      !parseBackdropFilterChain(backdropFilterValue(descendantStyle)))) ||
                   hasMaskImage(descendantStyle) ||
                   (descendantStyle.clipPath && descendantStyle.clipPath !== 'none') ||
                   (descendantStyle.mixBlendMode && descendantStyle.mixBlendMode !== 'normal') ||
@@ -1983,9 +2503,48 @@ export function createSceneCompiler(
               ratio: rasterRatio(bounds.width, bounds.height, frame.pixelRatio),
             })
           : null
+        let leafTextFilterApplied = false
+        const leafTextFilterPlan: ElementFilterPlan | undefined = (() => {
+          if (
+            !(element instanceof HTMLElement) ||
+            glasses.has(element) ||
+            geometry.opacity !== 1 ||
+            deferredTransformIssue ||
+            (style.rotate && style.rotate !== 'none') ||
+            (style.scale && style.scale !== 'none') ||
+            !style.filter ||
+            style.filter === 'none' ||
+            style.writingMode !== 'horizontal-tb' ||
+            hasBoxPaint(style, readColor) ||
+            (style.boxShadow && style.boxShadow !== 'none') ||
+            (style.outlineStyle && style.outlineStyle !== 'none') ||
+            hasBackdropFilter(style) ||
+            (style.clipPath && style.clipPath !== 'none') ||
+            hasMaskImage(style) ||
+            (style.mixBlendMode && style.mixBlendMode !== 'normal') ||
+            (document.fullscreenElement && element.contains(document.fullscreenElement))
+          )
+            return undefined
+          const nodes = Array.from(element.childNodes)
+          if (nodes.length !== 1 || !(nodes[0] instanceof Text) || !nodes[0].data.trim())
+            return undefined
+          if (
+            (['::before', '::after'] as const).some((pseudo) => {
+              const content = readStyle(element, pseudo).content
+              return content && content !== 'none' && content !== 'normal'
+            })
+          )
+            return undefined
+          const plan = inspectElementFilter(style.filter)
+          return plan.status === 'ready' ? plan : undefined
+        })()
         let preparedTextEffect: SupportedTextEffect | undefined
         if (element instanceof HTMLElement) {
-          const inspected = inspectTextEffect(element, style)
+          let inspected = inspectTextEffect(element, style)
+          if (inspected.kind === 'none') {
+            const plainDecoration = inspectPlainDecorationEffect(element, style, readStyle, root)
+            if (plainDecoration) inspected = plainDecoration
+          }
           if (inspected.kind !== 'none' && inspected.kind !== 'unsupported') {
             const node = Array.from(element.childNodes).find(
               (child): child is Text => child instanceof Text && Boolean(child.data.trim())
@@ -2039,6 +2598,13 @@ export function createSceneCompiler(
                       textCache.set(node, { key, bitmap, issues: [] })
                     }
                   }
+                  if (bitmap && leafTextFilterPlan) {
+                    const filtered = paintElementFilter(bitmap, leafTextFilterPlan)
+                    if (filtered) {
+                      bitmap = filtered
+                      leafTextFilterApplied = true
+                    }
+                  }
                   if (bitmap) {
                     preparedTextEffect = inspected
                     preparedTextEffects.set(node, {
@@ -2054,12 +2620,257 @@ export function createSceneCompiler(
               }
               if (!preparedTextEffects.has(node)) failedTextEffects.add(node)
             }
+          } else if (
+            inspected.kind === 'none' &&
+            leafTextFilterPlan &&
+            (!style.textShadow || style.textShadow === 'none')
+          ) {
+            const node = Array.from(element.childNodes).find(
+              (child): child is Text => child instanceof Text && Boolean(child.data.trim())
+            )
+            if (node) {
+              try {
+                const range = document.createRange()
+                range.selectNodeContents(node)
+                const textBounds = range.getBoundingClientRect()
+                const fontSize = Number.parseFloat(style.fontSize)
+                if (
+                  textBounds.width > 0 &&
+                  textBounds.height > 0 &&
+                  Number.isFinite(fontSize) &&
+                  fontSize > 0 &&
+                  fontSize <= 256
+                ) {
+                  const glyphInset = Math.ceil(fontSize + 2)
+                  const insets = {
+                    left: glyphInset,
+                    top: glyphInset,
+                    right: glyphInset,
+                    bottom: glyphInset,
+                  }
+                  const synthetic: SupportedTextEffect = {
+                    kind: 'combined',
+                    fill: style.color,
+                    insets,
+                  }
+                  const effectRatio = textEffectRasterRatio(
+                    textBounds,
+                    geometry.scaleX,
+                    geometry.scaleY,
+                    frame.pixelRatio,
+                    synthetic
+                  )
+                  const effectGeometry = effectRatio
+                    ? textEffectGeometry(
+                        textBounds,
+                        element,
+                        effectRatio,
+                        geometry.scaleX,
+                        geometry.scaleY,
+                        synthetic
+                      )
+                    : null
+                  if (effectRatio && effectGeometry) {
+                    const key = textKey(
+                      node,
+                      element,
+                      textBounds,
+                      style,
+                      effectRatio,
+                      `${geometry.scaleX}|${geometry.scaleY}|${effectGeometry.cacheKey}|leaf-filter:${leafTextFilterPlan.filterString}`
+                    )
+                    const cached = textCache.get(node)
+                    let bitmap = cached?.key === key ? cached.bitmap : undefined
+                    if (!bitmap) {
+                      const raw = paintText(
+                        node,
+                        textBounds,
+                        style,
+                        effectRatio,
+                        geometry.scaleX,
+                        geometry.scaleY,
+                        { insets, verifyBounds: true }
+                      )
+                      const filtered = paintElementFilter(raw, leafTextFilterPlan)
+                      if (filtered) {
+                        bitmap = filtered
+                        textCache.set(node, { key, bitmap, issues: [] })
+                      }
+                    }
+                    if (bitmap) {
+                      preparedTextEffect = synthetic
+                      preparedTextEffects.set(node, {
+                        bitmap,
+                        rect: effectGeometry.rect,
+                        kind: synthetic.kind,
+                      })
+                      leafTextFilterApplied = true
+                    }
+                  }
+                }
+              } catch {
+                // Retain the native fallback issue when text geometry cannot be measured.
+              }
+            }
           }
         }
         const preparedImageFilter =
           element instanceof HTMLImageElement
             ? isolatedImageFilter(element, style, readColor)
             : undefined
+        const leafBoxFilterPlan: ElementFilterPlan | undefined = (() => {
+          if (
+            !(element instanceof HTMLElement) ||
+            element instanceof HTMLImageElement ||
+            element instanceof HTMLVideoElement ||
+            element instanceof HTMLCanvasElement ||
+            glasses.has(element) ||
+            element.childNodes.length !== 0 ||
+            geometry.opacity !== 1 ||
+            deferredTransformIssue ||
+            (style.rotate && style.rotate !== 'none') ||
+            (style.scale && style.scale !== 'none') ||
+            !isSupportedIndividualTranslate(style.translate) ||
+            !style.filter ||
+            style.filter === 'none' ||
+            style.visibility !== 'visible' ||
+            !(bounds.width > 0 && bounds.height > 0) ||
+            style.writingMode !== 'horizontal-tb' ||
+            (style.boxShadow && style.boxShadow !== 'none') ||
+            (style.textShadow && style.textShadow !== 'none') ||
+            (style.outlineStyle && style.outlineStyle !== 'none') ||
+            hasBackdropFilter(style) ||
+            clipFeature ||
+            hasMaskImage(style) ||
+            (style.mixBlendMode && style.mixBlendMode !== 'normal') ||
+            style.backgroundClip === 'text' ||
+            (style.backgroundAttachment &&
+              style.backgroundAttachment
+                .split(',')
+                .some((value) => value.trim() && value.trim() !== 'scroll')) ||
+            (style.borderImageSource && style.borderImageSource !== 'none') ||
+            style.borderBottomWidth === '1px' ||
+            (style.display === 'list-item' && style.listStyleType !== 'none') ||
+            !hasBoxPaint(style, readColor) ||
+            (document.fullscreenElement && element.contains(document.fullscreenElement)) ||
+            !(['::before', '::after'] as const).every(
+              (pseudo) => measurePseudoBox(element, pseudo, readStyle).status === 'none'
+            )
+          )
+            return undefined
+          const plan = inspectElementFilter(style.filter)
+          return plan.status === 'ready' ? plan : undefined
+        })()
+        const leafSvgFilterPlan: ElementFilterPlan | undefined = (() => {
+          if (
+            !(element instanceof SVGSVGElement) ||
+            geometry.opacity !== 1 ||
+            deferredTransformIssue ||
+            (style.rotate && style.rotate !== 'none') ||
+            (style.scale && style.scale !== 'none') ||
+            !isSupportedIndividualTranslate(style.translate) ||
+            !style.filter ||
+            style.filter === 'none' ||
+            style.visibility !== 'visible' ||
+            hasBoxPaint(style, readColor) ||
+            (style.boxShadow && style.boxShadow !== 'none') ||
+            (style.textShadow && style.textShadow !== 'none') ||
+            (style.outlineStyle && style.outlineStyle !== 'none') ||
+            hasBackdropFilter(style) ||
+            (style.clipPath && style.clipPath !== 'none') ||
+            hasMaskImage(style) ||
+            (style.mixBlendMode && style.mixBlendMode !== 'normal') ||
+            (style.borderImageSource && style.borderImageSource !== 'none') ||
+            (document.fullscreenElement && element.contains(document.fullscreenElement))
+          )
+            return undefined
+          const plan = inspectElementFilter(style.filter)
+          return plan.status === 'ready' ? plan : undefined
+        })()
+        const leafTransformCandidate: { width: number; height: number } | undefined = (() => {
+          if (
+            !(element instanceof HTMLElement) ||
+            element instanceof HTMLImageElement ||
+            element instanceof HTMLVideoElement ||
+            element instanceof HTMLCanvasElement ||
+            element instanceof HTMLInputElement ||
+            element instanceof HTMLTextAreaElement ||
+            element instanceof HTMLSelectElement ||
+            glasses.has(element) ||
+            affinePlan ||
+            affineIcon ||
+            quarterTurn ||
+            element.childNodes.length !== 0 ||
+            style.visibility !== 'visible' ||
+            !(bounds.width > 0 && bounds.height > 0) ||
+            !(
+              deferredTransformIssue ||
+              (style.rotate && style.rotate !== 'none') ||
+              (style.scale && style.scale !== 'none')
+            ) ||
+            readFilter(style.filter).kind === 'unsupported' ||
+            hasBackdropFilter(style) ||
+            clipFeature ||
+            hasMaskImage(style) ||
+            (style.mixBlendMode && style.mixBlendMode !== 'normal') ||
+            style.backgroundClip === 'text' ||
+            (style.backgroundAttachment &&
+              style.backgroundAttachment
+                .split(',')
+                .some((value) => value.trim() && value.trim() !== 'scroll')) ||
+            (style.borderImageSource && style.borderImageSource !== 'none') ||
+            (style.textShadow && style.textShadow !== 'none') ||
+            (style.outlineStyle && style.outlineStyle !== 'none') ||
+            style.borderBottomWidth === '1px' ||
+            (style.display === 'list-item' && style.listStyleType !== 'none') ||
+            element.matches('a[href],button,input,select,textarea,[role="button"],[tabindex]') ||
+            !hasBoxPaint(style, readColor) ||
+            (document.fullscreenElement && element.contains(document.fullscreenElement)) ||
+            !(['::before', '::after'] as const).every(
+              (pseudo) => measurePseudoBox(element, pseudo, readStyle).status === 'none'
+            )
+          )
+            return undefined
+          for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+            const ancestorStyle = readStyle(ancestor)
+            const zoom = ancestorStyle.getPropertyValue('zoom').trim()
+            if (
+              !isAxisScaleStyle(ancestorStyle) ||
+              (zoom && !['normal', '1', '100%'].includes(zoom))
+            )
+              return undefined
+            if (ancestor === root) break
+            if (!ancestor.parentElement) return undefined
+          }
+          const localSize = leafBoxLocalSize(style)
+          if (!localSize || !(geometry.scaleX > 0 && geometry.scaleY > 0)) return undefined
+          const prelim: LeafTransformPlan = planLeafTransform({
+            style: {
+              transform: style.transform,
+              translate: style.translate,
+              rotate: style.rotate,
+              scale: style.scale,
+              transformOrigin: style.transformOrigin,
+              perspective: style.perspective,
+              transformStyle: style.transformStyle,
+            },
+            localBounds: { x: 0, y: 0, width: localSize.width, height: localSize.height },
+          })
+          if (prelim.status !== 'ready') return undefined
+          const painted = transformBounds(prelim.effectiveMatrix, {
+            x: 0,
+            y: 0,
+            width: localSize.width,
+            height: localSize.height,
+          })
+          if (
+            !painted ||
+            Math.abs(bounds.width - painted.width * geometry.scaleX) > 0.75 ||
+            Math.abs(bounds.height - painted.height * geometry.scaleY) > 0.75
+          )
+            return undefined
+          return localSize
+        })()
         const blurHalo = imageBlurPlan ? imageBlurPlan.radius * 3 + 2 : 0
         const blurRelevant =
           !sourceRegions ||
@@ -2077,6 +2888,7 @@ export function createSceneCompiler(
           imageBlurPlan && blurRelevant
             ? prepareBlurredImage(element as HTMLElement, style, bounds, imageBlurPlan)
             : undefined
+        if (element.shadowRoot) ensureShadowPlan()
         const groupStart = items.length
         const targetStart = targets.length
         const shadowStart = shadowPaintCount
@@ -2085,6 +2897,7 @@ export function createSceneCompiler(
           const glass = element instanceof HTMLElement ? glasses.get(element) : undefined
           if (glass && deferredTransformIssue) issues.add(deferredTransformIssue)
           const rect = toRect(bounds, geometry.space, frame)
+          if (clipPathMask) subtreeMask = { bitmap: clipPathMask, rect, space: geometry.space }
           const size = logicalSize(bounds, geometry)
           const ratio = rasterRatio(size.width, size.height, frame.pixelRatio)
           const imageOutline =
@@ -2117,18 +2930,117 @@ export function createSceneCompiler(
                       geometry.scaleY,
                 }
               : undefined
+          let maskPainted = false
+          let backdropMaskPainted = false
+          let markerBitmap: HTMLCanvasElement | undefined
+          let markerRect: SceneRect | undefined
+          let markerProven = false
+          if (
+            !glass &&
+            element instanceof HTMLElement &&
+            style.visibility === 'visible' &&
+            bounds.width > 0 &&
+            bounds.height > 0 &&
+            !clipPathMask &&
+            !hasMaskImage(style)
+          ) {
+            const marker = supportedListMarker(element, style, bounds, geometry)
+            if (marker) {
+              const markerKey = [
+                marker.plan.kind,
+                marker.plan.text,
+                marker.plan.color,
+                marker.plan.fontSize,
+                marker.plan.fontFamily,
+                marker.rect.x,
+                marker.rect.y,
+                marker.rect.width,
+                marker.rect.height,
+                ratio,
+              ].join('|')
+              const cachedMarker = markerCache.get(element)
+              const bitmap =
+                cachedMarker?.key === markerKey
+                  ? cachedMarker.bitmap
+                  : createListMarkerCanvas(marker.plan, ratio)
+              if (bitmap && cachedMarker?.key !== markerKey)
+                markerCache.set(element, { key: markerKey, bitmap })
+              if (bitmap) {
+                markerBitmap = bitmap
+                markerProven = true
+                markerRect = {
+                  x: rect.x + marker.rect.x * geometry.scaleX,
+                  y: rect.y + marker.rect.y * geometry.scaleY,
+                  width: marker.rect.width * geometry.scaleX,
+                  height: marker.rect.height * geometry.scaleY,
+                }
+              }
+            }
+          }
+          let borderImageBitmap: HTMLCanvasElement | undefined
+          let borderImageReady = false
+          let borderOutsets = { top: 0, right: 0, bottom: 0, left: 0 }
+          if (
+            !glass &&
+            element instanceof HTMLElement &&
+            borderImagePlan?.status === 'ready' &&
+            style.visibility === 'visible' &&
+            bounds.width > 0 &&
+            bounds.height > 0 &&
+            !preparedTextEffect?.image
+          ) {
+            const plan = borderImagePlan
+            const images = new Map<string, HTMLImageElement>()
+            let assetReady = true
+            if (plan.source.kind === 'url') {
+              const asset = assets.get(plan.source.url)
+              if (asset.status === 'ready') images.set(plan.source.url, asset.image)
+              else assetReady = false
+            }
+            if (assetReady) {
+              const sourceImage =
+                plan.source.kind === 'url' ? images.get(plan.source.url) : undefined
+              const key = [
+                size.width,
+                size.height,
+                ratio,
+                JSON.stringify(plan),
+                sourceImage ? `${sourceImage.naturalWidth}x${sourceImage.naturalHeight}` : '',
+              ].join('|')
+              const cachedBorder = borderImageCache.get(element)
+              borderImageBitmap =
+                cachedBorder?.key === key
+                  ? cachedBorder.bitmap
+                  : (createBorderImageCanvas(plan, size.width, size.height, ratio, images) ??
+                    undefined)
+              if (borderImageBitmap && cachedBorder?.key !== key)
+                borderImageCache.set(element, { key, bitmap: borderImageBitmap })
+              borderImageReady = Boolean(borderImageBitmap)
+              if (borderImageReady) borderOutsets = borderImageOutsetValues(plan)
+            }
+          }
           let backdrop:
             | {
                 bitmap: HTMLCanvasElement
                 sigma: number
                 radius: number
-                filterSaturation: number
-                filterBrightness: number
+                filterSaturation?: number
+                filterBrightness?: number
+                filterOps?: readonly BackdropOperation[]
               }
             | undefined
           if (!glass) {
             const elementIssues = new Set<string>()
-            inspectUnsupported(element, style, elementIssues, filter)
+            inspectUnsupported(
+              element,
+              style,
+              elementIssues,
+              filter,
+              isPaintableShadowHost(element)
+            )
+            if (basicClipShape && basicClipShape !== 'unsupported' && !hasMaskImage(style))
+              elementIssues.delete(maskError)
+            if (clipPathMask && !hasMaskImage(style)) elementIssues.delete(maskError)
             if (deferredTransformIssue) elementIssues.add(deferredTransformIssue)
             if (affinePlan) {
               elementIssues.delete(transformError)
@@ -2140,15 +3052,23 @@ export function createSceneCompiler(
               elementIssues.delete(individualTransformError)
             }
             if (preparedImageFilter) elementIssues.delete(filterError)
+            if (leafTextFilterApplied) elementIssues.delete(filterError)
+            if (leafBoxFilterPlan) elementIssues.delete(filterError)
+            if (leafSvgFilterPlan) elementIssues.delete(filterError)
+            if (leafTransformCandidate) {
+              elementIssues.delete(transformError)
+              elementIssues.delete(individualTransformError)
+            }
             if (preparedImageBlur?.status === 'ready') elementIssues.delete(filterError)
             else if (preparedImageBlur?.status === 'pending') {
               elementIssues.delete(filterError)
               elementIssues.add(preparedImageBlur.reason)
             } else if (preparedImageBlur) elementIssues.add(preparedImageBlur.reason)
-            if (preparedTextEffect?.kind === 'shadow') elementIssues.delete(textShadowError)
-            if (preparedTextEffect?.kind === 'gradient')
-              elementIssues.delete(clippedBackgroundError)
-            if (preparedTextEffect?.kind === 'stroke') elementIssues.delete(textStrokeError)
+            if (preparedTextEffect?.shadow) elementIssues.delete(textShadowError)
+            if (preparedTextEffect?.image) elementIssues.delete(clippedBackgroundError)
+            if (preparedTextEffect?.stroke) elementIssues.delete(textStrokeError)
+            if (borderImageReady) elementIssues.delete(borderImageError)
+            if (markerProven) elementIssues.delete(listMarkerError)
             const boundedIssue = (issue: string) =>
               issue === filterError ||
               issue === textShadowError ||
@@ -2163,7 +3083,7 @@ export function createSceneCompiler(
             const hasUnsupportedTransform =
               elementIssues.has(transformError) || elementIssues.has(individualTransformError)
             const maskImageCandidate =
-              elementIssues.has(maskError) &&
+              hasMaskImage(style) &&
               Array.from(elementIssues).every(
                 (issue) =>
                   issue === maskError ||
@@ -2314,13 +3234,15 @@ export function createSceneCompiler(
               sourceRegions
             )
             const outside = sourceRegions && relation === 'outside'
-            const maskOrClip = elementIssues.has(maskError)
+            const maskOrClip = hasMaskImage(style) || clipFeature
             const boundedBackdrop =
               elementIssues.has(filterError) &&
               (filter.kind === 'none' || filter.kind === 'identity') &&
               hasBackdropFilter(style)
             const backdropFilter =
-              !outside && boundedBackdrop ? parseBackdropFilter(backdropFilterValue(style)) : null
+              !outside && boundedBackdrop
+                ? parseBackdropFilterChain(backdropFilterValue(style))
+                : null
             const corner = backdropFilter ? backdropRadius(style, size.width, size.height) : null
             const plainBackdrop =
               !!backdropFilter &&
@@ -2391,15 +3313,31 @@ export function createSceneCompiler(
               if (bitmap) {
                 if (!plainBackdrop && cached?.key !== key)
                   backdropMaskCache.set(element, { key, bitmap })
+                const ops = backdropFilter.ops
+                const legacy =
+                  ops.length === 0 ||
+                  (ops.length === 1 &&
+                    (ops[0]?.kind === 'saturate' || ops[0]?.kind === 'brightness')) ||
+                  (ops.length === 2 && ops[0]?.kind === 'saturate' && ops[1]?.kind === 'brightness')
+                const legacySaturation = ops.find((operation) => operation.kind === 'saturate')
+                const legacyBrightness = ops.find(
+                  (operation) => operation.kind === 'brightness'
+                )
                 backdrop = {
                   bitmap,
                   sigma: backdropFilter.sigma * geometry.scaleX,
                   radius: corner * geometry.scaleX,
-                  filterSaturation: backdropFilter.saturation,
-                  filterBrightness: backdropFilter.brightness,
+                  ...(legacy
+                    ? {
+                        filterSaturation: legacySaturation?.amount ?? 1,
+                        filterBrightness: legacyBrightness?.amount ?? 1,
+                      }
+                    : {}),
+                  filterOps: ops,
                 }
                 elementIssues.delete(filterError)
                 elementIssues.delete(maskError)
+                backdropMaskPainted = true
                 liveGeometry = true
               }
             }
@@ -2410,15 +3348,24 @@ export function createSceneCompiler(
               samplingWatches.push({ element, relation })
             }
             const onlyBoundedEffects =
-              elementIssues.size > 0 &&
-              Array.from(elementIssues).every((issue) => issue === maskError)
+              maskOrClip &&
+              (elementIssues.size === 0 ||
+                Array.from(elementIssues).every((issue) => issue === maskError))
             if (
               outside &&
               maskOrClip &&
               onlyBoundedEffects &&
               element instanceof HTMLElement &&
               (boundedLeafEffects(element, style) ||
-                boundedMaskedSubtree(element, style, readStyle, shouldSkipCapture))
+                boundedMaskedSubtree(
+                  element,
+                  style,
+                  readStyle,
+                  shouldSkipCapture,
+                  size.width,
+                  size.height,
+                  ratio
+                ))
             ) {
               // A masked carousel can reach the lens before its lazy images finish.
               // Use only the URL already selected by the browser, never the srcset fallback.
@@ -2441,7 +3388,15 @@ export function createSceneCompiler(
               inherited.opacity === 1 &&
               geometry.scaleX === 1 &&
               geometry.scaleY === 1 &&
-              boundedMaskedSubtree(element, style, readStyle, shouldSkipCapture)
+              boundedMaskedSubtree(
+                element,
+                style,
+                readStyle,
+                shouldSkipCapture,
+                size.width,
+                size.height,
+                ratio
+              )
             ) {
               const properties = [
                 'mask-image',
@@ -2467,19 +3422,33 @@ export function createSceneCompiler(
                 size.height,
                 ratio,
                 style.maskImage,
+                style.clipPath,
+                style.clip,
                 ...properties.map((name) => style.getPropertyValue(name)),
               ].join('|')
               const previous = subtreeMaskCache.get(element)
-              const bitmap =
+              const painted =
                 previous?.key === key
                   ? previous.bitmap
                   : paintSubtreeMask(style, size.width, size.height, ratio)
+              const bitmap =
+                painted && clipPathMask ? combineMaskBitmaps(clipPathMask, painted) : painted
               if (bitmap) {
                 if (previous?.key !== key) subtreeMaskCache.set(element, { key, bitmap })
                 subtreeMask = { bitmap, rect, space: geometry.space }
                 elementIssues.delete(maskError)
+                maskPainted = true
                 liveGeometry = true
               }
+            }
+            if ((clipFeature || hasMaskImage(style)) && !affinePlan?.maskStyle) {
+              const clipProven =
+                !clipFeature ||
+                Boolean(basicClipShape && basicClipShape !== 'unsupported') ||
+                Boolean(clipPathMask)
+              const maskFeatureProven = !hasMaskImage(style) || maskPainted || backdropMaskPainted
+              if (clipProven && maskFeatureProven) elementIssues.delete(maskError)
+              else elementIssues.add(maskError)
             }
             elementIssues.forEach((issue) => issues.add(issue))
           } else if (filter.kind === 'unsupported' || geometry.brightness !== 1)
@@ -2502,6 +3471,32 @@ export function createSceneCompiler(
                 liveGeometry = true
               }
             )
+          if (shadowUsable && !stacking.isHoisted(element) && crossesShadowBoundary(element)) {
+            const zText = style.zIndex?.trim() ?? ''
+            const level = zText && zText !== 'auto' ? Number.parseInt(zText, 10) : 0
+            if (level) {
+              const composedParent = shadowEntryByElement.get(element)?.composedParent ?? null
+              const composedParentStyle = composedParent ? readStyle(composedParent) : undefined
+              const lightParent = element.parentElement
+              const lightParentStyle = lightParent ? readStyle(lightParent) : undefined
+              const flexOrGridItem = Boolean(
+                composedParentStyle &&
+                  (composedParentStyle.display.includes('flex') ||
+                    composedParentStyle.display.includes('grid')) ||
+                  (lightParentStyle &&
+                    (lightParentStyle.display.includes('flex') ||
+                      lightParentStyle.display.includes('grid')))
+              )
+              if (
+                (style.position !== 'static' || flexOrGridItem) &&
+                composedParent &&
+                composedParentStyle &&
+                composedParent !== root &&
+                !createsStackingContext(composedParent, composedParentStyle, readStyle)
+              )
+                issues.add('Escaping descendant stacking order requires native HTML rendering')
+            }
+          }
           if (affineIcon && affineIconBitmap) {
             items.push({ kind: 'sprite', ...base(rect, geometry), bitmap: affineIconBitmap })
             liveGeometry = true
@@ -2664,10 +3659,12 @@ export function createSceneCompiler(
           }
           const separateInset = Boolean(backdrop && shadows.status === 'ready' && shadows.inset)
           let borderBitmap: HTMLCanvasElement | undefined
+          let leafTransformPainted = false
+          let leafTransformShadowsAppended = false
           if (shadows.status === 'ready') {
             if (backdrop && shadows.inset && !separateInset)
               issues.add('Inset shadows on backdrop-filter elements require native HTML rendering')
-            appendShadow(shadows.outer)
+            if (!leafTransformCandidate) appendShadow(shadows.outer)
           }
           let radius =
             length(
@@ -2768,8 +3765,8 @@ export function createSceneCompiler(
             })
           } else if (
             visible &&
-            preparedTextEffect?.kind !== 'gradient' &&
-            hasBoxPaint(style, readColor)
+            !preparedTextEffect?.image &&
+            (hasBoxPaint(style, readColor) || borderImagePlan?.status === 'ready')
           ) {
             const backgroundImages = new Map<string, HTMLImageElement>()
             let backgroundsReady = true
@@ -2787,11 +3784,18 @@ export function createSceneCompiler(
                 )
               }
             }
+            if (borderImagePlan?.status === 'ready' && !borderImageReady) {
+              backgroundsReady = false
+              issues.add(borderImageError)
+            }
             if (backgroundsReady) {
               const boxIssues = new Set<string>()
               const relation = sceneSamplingRelation(rect, geometry.space, frame, sourceRegions)
               const nativeBorder =
-                element instanceof HTMLElement && !backdrop && !separateInset
+                element instanceof HTMLElement &&
+                !backdrop &&
+                !separateInset &&
+                borderImagePlan?.status !== 'ready'
                   ? borderSource(style, size.width, size.height)
                   : null
               let nativeBitmap: HTMLCanvasElement | null = null
@@ -2827,6 +3831,145 @@ export function createSceneCompiler(
                   }
                 }
               }
+              let leafTransformBitmap: HTMLCanvasElement | undefined
+              let leafTransformSpriteRect: SceneRect | undefined
+              if (leafTransformCandidate && !nativeBitmap && shadows.status !== 'unsupported') {
+                try {
+                  const localWidth = leafTransformCandidate.width
+                  const localHeight = leafTransformCandidate.height
+                  const localRatio = rasterRatio(localWidth, localHeight, frame.pixelRatio)
+                  const rawBox = paintBox(
+                    style,
+                    localWidth,
+                    localHeight,
+                    localRatio,
+                    boxIssues,
+                    backgroundImages,
+                    'all'
+                  )
+                  if (!boxIssues.size) {
+                    const outer = shadows.status === 'ready' ? shadows.outer : undefined
+                    const inset = shadows.status === 'ready' ? shadows.inset : undefined
+                    const unionLeft = Math.min(0, outer?.offsetX ?? 0)
+                    const unionTop = Math.min(0, outer?.offsetY ?? 0)
+                    const unionRight = Math.max(
+                      localWidth,
+                      (outer?.offsetX ?? 0) + (outer?.width ?? localWidth)
+                    )
+                    const unionBottom = Math.max(
+                      localHeight,
+                      (outer?.offsetY ?? 0) + (outer?.height ?? localHeight)
+                    )
+                    const unionWidth = unionRight - unionLeft
+                    const unionHeight = unionBottom - unionTop
+                    const sourceWidth = Math.ceil(unionWidth * localRatio)
+                    const sourceHeight = Math.ceil(unionHeight * localRatio)
+                    const origin = parseTransformOrigin(
+                      style.transformOrigin,
+                      localWidth,
+                      localHeight
+                    )
+                    if (
+                      origin &&
+                      sourceWidth > 0 &&
+                      sourceHeight > 0 &&
+                      sourceWidth <= 4096 &&
+                      sourceHeight <= 4096 &&
+                      sourceWidth * sourceHeight <= 2_000_000
+                    ) {
+                      const source = document.createElement('canvas')
+                      source.width = sourceWidth
+                      source.height = sourceHeight
+                      const sourceContext = source.getContext('2d')
+                      if (sourceContext) {
+                        sourceContext.scale(localRatio, localRatio)
+                        sourceContext.translate(-unionLeft, -unionTop)
+                        if (outer)
+                          sourceContext.drawImage(
+                            outer.bitmap,
+                            outer.offsetX,
+                            outer.offsetY,
+                            outer.width,
+                            outer.height
+                          )
+                        sourceContext.drawImage(rawBox, 0, 0, localWidth, localHeight)
+                        if (inset)
+                          sourceContext.drawImage(
+                            inset.bitmap,
+                            inset.offsetX,
+                            inset.offsetY,
+                            inset.width,
+                            inset.height
+                          )
+                        const plan = planLeafTransform({
+                          style: {
+                            transform: style.transform,
+                            translate: style.translate,
+                            rotate: style.rotate,
+                            scale: style.scale,
+                            transformOrigin: `${origin.x - unionLeft}px ${origin.y - unionTop}px`,
+                            perspective: style.perspective,
+                            transformStyle: style.transformStyle,
+                          },
+                          localBounds: {
+                            x: unionLeft,
+                            y: unionTop,
+                            width: unionWidth,
+                            height: unionHeight,
+                          },
+                        })
+                        if (plan.status === 'ready') {
+                          const painted = paintLeafTransformPlan({
+                            source,
+                            plan,
+                            ratio: localRatio,
+                          })
+                          const boxPaintedUnion = transformBounds(plan.effectiveMatrix, {
+                            x: -unionLeft,
+                            y: -unionTop,
+                            width: localWidth,
+                            height: localHeight,
+                          })
+                          const boxPainted = boxPaintedUnion
+                            ? {
+                                x: boxPaintedUnion.x + unionLeft,
+                                y: boxPaintedUnion.y + unionTop,
+                                width: boxPaintedUnion.width,
+                                height: boxPaintedUnion.height,
+                              }
+                            : null
+                          if (painted.status === 'ready' && boxPainted) {
+                            leafTransformBitmap = painted.bitmap
+                            leafTransformSpriteRect = {
+                              x: rect.x + (painted.spriteBounds.x - boxPainted.x) * geometry.scaleX,
+                              y: rect.y + (painted.spriteBounds.y - boxPainted.y) * geometry.scaleY,
+                              width: painted.spriteBounds.width * geometry.scaleX,
+                              height: painted.spriteBounds.height * geometry.scaleY,
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                } catch {
+                  leafTransformBitmap = undefined
+                  leafTransformSpriteRect = undefined
+                }
+                if (!leafTransformBitmap) {
+                  issues.add(
+                    deferredTransformIssue ??
+                      ((style.rotate && style.rotate !== 'none') ||
+                      (style.scale && style.scale !== 'none')
+                        ? individualTransformError
+                        : transformError)
+                  )
+                  if (shadows.status === 'ready') {
+                    appendShadow(shadows.outer)
+                    appendShadow(shadows.inset)
+                    leafTransformShadowsAppended = true
+                  }
+                } else leafTransformPainted = true
+              }
               const key = [
                 size.width.toFixed(3),
                 size.height.toFixed(3),
@@ -2840,27 +3983,50 @@ export function createSceneCompiler(
                 style.borderStyle,
                 style.borderColor,
                 style.borderRadius,
+                style.borderImageSource,
+                style.borderImageSlice,
+                style.borderImageWidth,
+                style.borderImageOutset,
+                style.borderImageRepeat,
               ].join('|')
-              const bitmap =
-                nativeBitmap ??
-                paintCached(
-                  boxCache,
-                  element,
-                  `${key}|${separateInset ? 'background' : 'all'}`,
-                  (paintIssues) =>
-                    paintBox(
-                      style,
-                      size.width,
-                      size.height,
-                      ratio,
-                      paintIssues,
-                      backgroundImages,
-                      separateInset ? 'background' : 'all'
-                    ),
-                  boxIssues
-                )
-              items.push({ kind: 'sprite', ...base(rect, geometry), bitmap })
-              if (separateInset) {
+              const boxPart: 'all' | 'background' =
+                borderImageReady || separateInset ? 'background' : 'all'
+              const bitmap = leafTransformBitmap
+                ? undefined
+                : (nativeBitmap ??
+                  paintCached(
+                    boxCache,
+                    element,
+                    `${key}|${boxPart}`,
+                    (paintIssues) =>
+                      paintBox(
+                        style,
+                        size.width,
+                        size.height,
+                        ratio,
+                        paintIssues,
+                        backgroundImages,
+                        boxPart
+                      ),
+                    boxIssues
+                  ))
+              if (leafTransformBitmap && leafTransformSpriteRect) {
+                items.push({
+                  kind: 'sprite',
+                  ...base(leafTransformSpriteRect, geometry),
+                  bitmap: leafTransformBitmap,
+                })
+              } else if (bitmap) {
+                let finalBitmap = bitmap
+                if (leafBoxFilterPlan) {
+                  const filtered = paintElementFilter(bitmap, leafBoxFilterPlan)
+                  if (filtered) finalBitmap = filtered
+                  else issues.add(filterError)
+                }
+                items.push({ kind: 'sprite', ...base(rect, geometry), bitmap: finalBitmap })
+              }
+              if (borderImageReady) borderBitmap = borderImageBitmap
+              else if (separateInset) {
                 borderBitmap = paintCached(
                   borderCache,
                   element,
@@ -2892,9 +4058,28 @@ export function createSceneCompiler(
               boxIssues.forEach((issue) => issues.add(issue))
             }
           }
-          if (shadows.status === 'ready') appendShadow(shadows.inset)
+          if (shadows.status === 'ready' && !leafTransformPainted && !leafTransformShadowsAppended)
+            appendShadow(shadows.inset)
           if (borderBitmap)
-            items.push({ kind: 'sprite', ...base(rect, geometry), bitmap: borderBitmap })
+            items.push({
+              kind: 'sprite',
+              ...base(
+                borderImageReady
+                  ? {
+                      x: rect.x - borderOutsets.left * geometry.scaleX,
+                      y: rect.y - borderOutsets.top * geometry.scaleY,
+                      width:
+                        rect.width + (borderOutsets.left + borderOutsets.right) * geometry.scaleX,
+                      height:
+                        rect.height + (borderOutsets.top + borderOutsets.bottom) * geometry.scaleY,
+                    }
+                  : rect,
+                geometry
+              ),
+              bitmap: borderBitmap,
+            })
+          if (markerBitmap && markerRect)
+            items.push({ kind: 'sprite', ...base(markerRect, geometry), bitmap: markerBitmap })
           if (
             visible &&
             element instanceof HTMLElement &&
@@ -3005,7 +4190,8 @@ export function createSceneCompiler(
               relation === 'inside' &&
               geometry.clips?.some(
                 (clip) =>
-                  clip.space === geometry.space && samplingRelation(imagePaintRect, clip.rect) === 'outside'
+                  clip.space === geometry.space &&
+                  samplingRelation(imagePaintRect, clip.rect) === 'outside'
               )
             if (sourceRegions && (relation === 'outside' || (clipped && !fixedContainer))) {
               // Keep the asynchronous asset warm so it can be drawn as soon as
@@ -3213,20 +4399,32 @@ export function createSceneCompiler(
               issues.add('SVG viewport exceeds the safe raster size')
               return
             }
+            const applySvgFilter = (bitmap: HTMLCanvasElement): HTMLCanvasElement => {
+              if (!leafSvgFilterPlan) return bitmap
+              const filtered = paintElementFilter(bitmap, leafSvgFilterPlan)
+              if (filtered) return filtered
+              issues.add(filterError)
+              return bitmap
+            }
             const icon = paintLucide(element, svgSize.width, svgSize.height, svgSize.ratio)
             if (icon.status === 'ready') {
               validateSvg(element, issues)
-              items.push({ kind: 'sprite', ...base(rect, geometry), bitmap: icon.bitmap })
+              items.push({
+                kind: 'sprite',
+                ...base(rect, geometry),
+                bitmap: applySvgFilter(icon.bitmap),
+              })
               return
             }
             const simple = paintSimpleSvg(element, svgSize.width, svgSize.height, svgSize.ratio)
             if (simple.status === 'ready') {
               validateSvg(element, issues)
+              const filteredSimple = applySvgFilter(simple.bitmap)
               items.push({
                 kind: 'sprite',
                 ...base(rect, geometry),
-                bitmap: simple.bitmap,
-                revision: simple.revision,
+                bitmap: filteredSimple,
+                ...(filteredSimple === simple.bitmap ? { revision: simple.revision } : {}),
               })
               return
             }
@@ -3274,7 +4472,11 @@ export function createSceneCompiler(
                 ),
               issues
             )
-            items.push({ kind: 'sprite', ...base(rect, geometry), bitmap })
+            items.push({
+              kind: 'sprite',
+              ...base(rect, geometry),
+              bitmap: applySvgFilter(bitmap),
+            })
             return
           }
           if (
@@ -3286,13 +4488,19 @@ export function createSceneCompiler(
               samplingWatches.push({ element, relation })
               return
             }
-            const fit = style.objectFit
-            if (fit !== 'fill' && fit !== 'contain' && fit !== 'cover')
+            const fit = style.objectFit?.trim().toLowerCase() || 'fill'
+            const isStaticCanvas =
+              element instanceof HTMLCanvasElement &&
+              element.closest('[data-liquid-glass-static]') !== null
+            if (
+              fit !== 'fill' &&
+              fit !== 'contain' &&
+              fit !== 'cover' &&
+              // Static canvases rasterize through the sprite path, which proves
+              // none/scale-down sizing; live media items cannot express them.
+              !(isStaticCanvas && (fit === 'none' || fit === 'scale-down'))
+            )
               issues.add(`Unsupported media object-fit: ${fit}`)
-            const position = style.objectPosition.split(/\s+/)
-            const percentages = position.every((value) => value.endsWith('%'))
-            if (!percentages)
-              issues.add('Video and canvas object-position currently require percentage values')
             const left =
               (Number.parseFloat(style.paddingLeft) || 0) +
               (Number.parseFloat(style.borderLeftWidth) || 0)
@@ -3311,10 +4519,7 @@ export function createSceneCompiler(
               width: Math.max(0, rect.width - (left + right) * geometry.scaleX),
               height: Math.max(0, rect.height - (top + bottom) * geometry.scaleY),
             }
-            if (
-              element instanceof HTMLCanvasElement &&
-              element.closest('[data-liquid-glass-static]') !== null
-            ) {
+            if (isStaticCanvas) {
               const contentWidth = Math.max(0, mediaRect.width / geometry.scaleX)
               const contentHeight = Math.max(0, mediaRect.height / geometry.scaleY)
               const intrinsicWidth = element.width
@@ -3355,8 +4560,16 @@ export function createSceneCompiler(
                 drawWidth = intrinsicWidth * scale
                 drawHeight = intrinsicHeight * scale
               }
-              const x = ((Number.parseFloat(position[0] ?? '50') || 0) / 100) * (contentWidth - drawWidth)
-              const y = ((Number.parseFloat(position[1] ?? '50') || 0) / 100) * (contentHeight - drawHeight)
+              const origin = parseBackgroundPosition(
+                style.objectPosition || '50% 50%',
+                contentWidth,
+                contentHeight,
+                drawWidth,
+                drawHeight
+              )
+              if (!origin) issues.add('Unsupported video and canvas object-position')
+              const x = origin?.x ?? (contentWidth - drawWidth) / 2
+              const y = origin?.y ?? (contentHeight - drawHeight) / 2
               try {
                 context.drawImage(element, x, y, drawWidth, drawHeight)
                 context.getImageData(0, 0, 1, 1)
@@ -3367,16 +4580,15 @@ export function createSceneCompiler(
               items.push({ kind: 'sprite', ...base(mediaRect, geometry), bitmap })
               return
             }
+            const fraction = mediaPositionFraction(style.objectPosition)
+            if (!fraction) issues.add('Unsupported video and canvas object-position')
             media.push(element)
             items.push({
               kind: 'media',
               ...base(mediaRect, geometry),
               source: element,
               fit: fit === 'cover' || fit === 'contain' ? fit : 'fill',
-              position: [
-                (Number.parseFloat(position[0] ?? '50') || 0) / 100,
-                (Number.parseFloat(position[1] ?? '50') || 0) / 100,
-              ],
+              position: fraction ?? [0.5, 0.5],
               radius: Math.max(0, radius - Math.max(left, top)),
             })
             return
@@ -3592,6 +4804,279 @@ export function createSceneCompiler(
                     }
                   }
                 }
+                const loadPseudoImage = (source: string) => {
+                  const asset = assets.get(source)
+                  return asset.status === 'ready' ? asset.image : undefined
+                }
+                const contentPlan = measurePseudoContent(element, name, readStyle, {
+                  loadImage: loadPseudoImage,
+                })
+                if (contentPlan.status === 'ready') {
+                  if (
+                    contentPlan.zIndex !== 0 &&
+                    !createsStackingContext(element, style, readStyle)
+                  ) {
+                    issues.add(
+                      'Escaping pseudo-element stacking order requires native HTML rendering'
+                    )
+                    return undefined
+                  }
+                  const contentRatio = rasterRatio(
+                    contentPlan.rect.width,
+                    contentPlan.rect.height,
+                    frame.pixelRatio
+                  )
+                  const contentStyle = contentPlan.style
+                  const contentKey = [
+                    'pseudo-content',
+                    contentPlan.kind,
+                    contentPlan.text ?? '',
+                    contentPlan.source ?? '',
+                    contentPlan.rect.width,
+                    contentPlan.rect.height,
+                    contentPlan.localSize.width,
+                    contentPlan.localSize.height,
+                    contentPlan.scale.x,
+                    contentPlan.scale.y,
+                    contentRatio,
+                    contentStyle.content,
+                    contentStyle.backgroundColor,
+                    contentStyle.backgroundImage,
+                    contentStyle.backgroundSize,
+                    contentStyle.backgroundPosition,
+                    contentStyle.backgroundRepeat,
+                    contentStyle.fontStyle,
+                    contentStyle.fontWeight,
+                    contentStyle.fontSize,
+                    contentStyle.fontFamily,
+                    contentStyle.color,
+                    contentStyle.letterSpacing,
+                    contentStyle.textAlign,
+                    contentStyle.textTransform,
+                    contentStyle.paddingTop,
+                    contentStyle.paddingRight,
+                    contentStyle.paddingBottom,
+                    contentStyle.paddingLeft,
+                    contentStyle.borderWidth,
+                    contentStyle.borderStyle,
+                    contentStyle.borderColor,
+                    contentStyle.borderRadius,
+                    contentStyle.borderTopWidth,
+                    contentStyle.borderRightWidth,
+                    contentStyle.borderBottomWidth,
+                    contentStyle.borderLeftWidth,
+                    contentStyle.borderTopStyle,
+                    contentStyle.borderRightStyle,
+                    contentStyle.borderBottomStyle,
+                    contentStyle.borderLeftStyle,
+                    contentStyle.borderTopColor,
+                    contentStyle.borderRightColor,
+                    contentStyle.borderBottomColor,
+                    contentStyle.borderLeftColor,
+                    contentStyle.borderTopLeftRadius,
+                    contentStyle.borderTopRightRadius,
+                    contentStyle.borderBottomRightRadius,
+                    contentStyle.borderBottomLeftRadius,
+                  ].join('|')
+                  const contentEntry = pseudoCache.get(element) ?? {}
+                  let contentCached = contentEntry[name]
+                  if (contentCached?.key !== contentKey) {
+                    const paintedContent = paintPseudoContent(
+                      element,
+                      name,
+                      contentRatio,
+                      readStyle,
+                      { loadImage: loadPseudoImage }
+                    )
+                    if (paintedContent.status === 'ready') {
+                      contentCached = { key: contentKey, bitmap: paintedContent.bitmap, issues: [] }
+                      contentEntry[name] = contentCached
+                      pseudoCache.set(element, contentEntry)
+                    }
+                  }
+                  if (contentCached?.key === contentKey) {
+                    return {
+                      kind: 'pseudo',
+                      bitmap: contentCached.bitmap,
+                      rect: {
+                        ...contentPlan.rect,
+                        x: contentPlan.rect.x + (geometry.space === 'document' ? frame.scrollX : 0),
+                        y: contentPlan.rect.y + (geometry.space === 'document' ? frame.scrollY : 0),
+                      },
+                      opacity: contentPlan.opacity,
+                      z: contentPlan.zIndex,
+                    }
+                  }
+                }
+                if (measured.detail === 'PSEUDO_TRANSFORM') {
+                  const realStyle = readStyle(element, name)
+                  const masked =
+                    (realStyle.maskImage && realStyle.maskImage !== 'none') ||
+                    (realStyle.getPropertyValue('-webkit-mask-image') &&
+                      realStyle.getPropertyValue('-webkit-mask-image') !== 'none')
+                  if (!masked) {
+                    const neutralRead: StyleReader = (target, pseudoName) => {
+                      const candidate = readStyle(target, pseudoName)
+                      if (target !== element || pseudoName !== name) return candidate
+                      return new Proxy(candidate, {
+                        get(styleTarget, property) {
+                          if (
+                            property === 'transform' ||
+                            property === 'translate' ||
+                            property === 'rotate' ||
+                            property === 'scale'
+                          )
+                            return 'none'
+                          if (property === 'getPropertyValue') {
+                            return (propertyName: string) =>
+                              ['transform', 'translate', 'rotate', 'scale'].includes(propertyName)
+                                ? 'none'
+                                : styleTarget.getPropertyValue(propertyName)
+                          }
+                          const value = Reflect.get(styleTarget, property, styleTarget)
+                          return typeof value === 'function' ? value.bind(styleTarget) : value
+                        },
+                      })
+                    }
+                    const neutral = measurePseudoBox(element, name, neutralRead)
+                    if (neutral.status === 'ready') {
+                      const plan = planLeafTransform({
+                        style: {
+                          transform: realStyle.transform,
+                          translate: realStyle.translate,
+                          rotate: realStyle.rotate,
+                          scale: realStyle.scale,
+                          transformOrigin: realStyle.transformOrigin,
+                          perspective: realStyle.perspective,
+                          transformStyle: realStyle.transformStyle,
+                        },
+                        localBounds: {
+                          x: 0,
+                          y: 0,
+                          width: neutral.localSize.width,
+                          height: neutral.localSize.height,
+                        },
+                      })
+                      if (plan.status === 'ready') {
+                        if (
+                          neutral.zIndex !== 0 &&
+                          !createsStackingContext(element, style, readStyle)
+                        ) {
+                          issues.add(
+                            'Escaping pseudo-element stacking order requires native HTML rendering'
+                          )
+                          return undefined
+                        }
+                        const transformRatio = rasterRatio(
+                          neutral.localSize.width,
+                          neutral.localSize.height,
+                          frame.pixelRatio
+                        )
+                        const transformKey = [
+                          'pseudo-transform',
+                          plan.effectiveMatrix.a,
+                          plan.effectiveMatrix.b,
+                          plan.effectiveMatrix.c,
+                          plan.effectiveMatrix.d,
+                          plan.effectiveMatrix.e,
+                          plan.effectiveMatrix.f,
+                          plan.origin.x,
+                          plan.origin.y,
+                          neutral.localSize.width,
+                          neutral.localSize.height,
+                          neutral.scale.x,
+                          neutral.scale.y,
+                          transformRatio,
+                          realStyle.content,
+                          realStyle.transform,
+                          realStyle.translate,
+                          realStyle.rotate,
+                          realStyle.scale,
+                          realStyle.transformOrigin,
+                          realStyle.perspective,
+                          realStyle.transformStyle,
+                          realStyle.backgroundColor,
+                          realStyle.backgroundImage,
+                          realStyle.backgroundSize,
+                          realStyle.backgroundPosition,
+                          realStyle.backgroundRepeat,
+                          realStyle.paddingTop,
+                          realStyle.paddingRight,
+                          realStyle.paddingBottom,
+                          realStyle.paddingLeft,
+                          realStyle.borderWidth,
+                          realStyle.borderStyle,
+                          realStyle.borderColor,
+                          realStyle.borderRadius,
+                          realStyle.borderTopWidth,
+                          realStyle.borderRightWidth,
+                          realStyle.borderBottomWidth,
+                          realStyle.borderLeftWidth,
+                          realStyle.borderTopStyle,
+                          realStyle.borderRightStyle,
+                          realStyle.borderBottomStyle,
+                          realStyle.borderLeftStyle,
+                          realStyle.borderTopColor,
+                          realStyle.borderRightColor,
+                          realStyle.borderBottomColor,
+                          realStyle.borderLeftColor,
+                          realStyle.borderTopLeftRadius,
+                          realStyle.borderTopRightRadius,
+                          realStyle.borderBottomRightRadius,
+                          realStyle.borderBottomLeftRadius,
+                        ].join('|')
+                        const transformEntry = pseudoCache.get(element) ?? {}
+                        let transformCached = transformEntry[name]
+                        if (transformCached?.key !== transformKey) {
+                          const paintIssues = new Set<string>()
+                          const sourceBitmap = paintBox(
+                            neutral.style,
+                            neutral.localSize.width,
+                            neutral.localSize.height,
+                            transformRatio,
+                            paintIssues
+                          )
+                          const paintedTransform = paintIssues.size
+                            ? undefined
+                            : paintLeafTransformPlan({
+                                source: sourceBitmap,
+                                plan,
+                                ratio: transformRatio,
+                              })
+                          if (paintedTransform?.status === 'ready') {
+                            transformCached = {
+                              key: transformKey,
+                              bitmap: paintedTransform.bitmap,
+                              issues: [],
+                            }
+                            transformEntry[name] = transformCached
+                            pseudoCache.set(element, transformEntry)
+                          }
+                        }
+                        if (transformCached?.key === transformKey) {
+                          return {
+                            kind: 'pseudo',
+                            bitmap: transformCached.bitmap,
+                            rect: {
+                              x:
+                                neutral.rect.x +
+                                (plan.paintedBounds.x - 1) * neutral.scale.x +
+                                (geometry.space === 'document' ? frame.scrollX : 0),
+                              y:
+                                neutral.rect.y +
+                                (plan.paintedBounds.y - 1) * neutral.scale.y +
+                                (geometry.space === 'document' ? frame.scrollY : 0),
+                              width: (plan.paintedBounds.width + 2) * neutral.scale.x,
+                              height: (plan.paintedBounds.height + 2) * neutral.scale.y,
+                            },
+                            opacity: neutral.opacity,
+                            z: neutral.zIndex,
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
                 issues.add(measured.reason)
                 if (measured.detail) issues.add(measured.detail)
                 return undefined
@@ -3607,6 +5092,16 @@ export function createSceneCompiler(
               )
               const pseudoStyle = measured.style
               const key = [
+                'pseudo-box',
+                pseudoStyle.content,
+                pseudoStyle.fontStyle,
+                pseudoStyle.fontWeight,
+                pseudoStyle.fontSize,
+                pseudoStyle.fontFamily,
+                pseudoStyle.color,
+                pseudoStyle.letterSpacing,
+                pseudoStyle.textAlign,
+                pseudoStyle.textTransform,
                 measured.rect.width,
                 measured.rect.height,
                 measured.localSize.width,
@@ -3696,8 +5191,11 @@ export function createSceneCompiler(
                 : Number.parseInt(childStyle.zIndex, 10) || 0
             }
             const children: ChildPaint[] = []
+            const paintableHost = isPaintableShadowHost(element)
             const ellipsis =
-              style.textOverflow === 'ellipsis' && element.scrollWidth > element.clientWidth
+              !paintableHost &&
+              style.textOverflow === 'ellipsis' &&
+              element.scrollWidth > element.clientWidth
                 ? paintEllipsis(element, frame.pixelRatio)
                 : { status: 'none' as const }
             if (ellipsis.status === 'unsupported') issues.add(ellipsis.reason)
@@ -3716,14 +5214,65 @@ export function createSceneCompiler(
                 z: 0,
               })
             } else {
-              for (const node of element.childNodes) {
+              let childNodes: readonly Node[] = Array.from(element.childNodes)
+              if (shadowUsable) {
+                const entry = shadowEntryByElement.get(element)
+                if (paintableHost && entry?.shadowRoot)
+                  childNodes = Array.from(entry.shadowRoot.childNodes)
+                else if (element.tagName === 'SLOT' && entry?.styleScope === 'shadow') {
+                  try {
+                    const assigned = (element as HTMLSlotElement).assignedNodes({
+                      flatten: false,
+                    })
+                    if (assigned.length) childNodes = assigned
+                  } catch {
+                    issues.add(shadowError)
+                    childNodes = Array.from(element.childNodes)
+                  }
+                }
+              }
+              for (const node of childNodes) {
                 if (node instanceof Element && shouldSkipCapture(node)) continue
                 children.push({ kind: 'node', node, z: z(node) })
               }
             }
             const after = pseudo('::after')
             if (after) children.push(after)
-            children.sort((a, b) => a.z - b.z)
+            let orderedByStackingPlan = false
+            if (
+              children.length > 1 &&
+              children.every((child) => child.kind === 'node' && child.node instanceof Element) &&
+              !crossesShadowBoundary(element) &&
+              !children.some(
+                (child) =>
+                  child.kind === 'node' &&
+                  child.node instanceof Element &&
+                  stacking.isHoisted(child.node as Element)
+              )
+            ) {
+              let isStackingContext = false
+              try {
+                isStackingContext = createsStackingContext(element, style, readStyle)
+              } catch {
+                isStackingContext = false
+              }
+              const plan = isStackingContext ? stackingPlanFor(element) : null
+              if (plan?.proven && !plan.items.some((item) => item.escapesContext)) {
+                const ranks = new Map<Element, number>()
+                for (const item of plan.items) ranks.set(item.element, item.order)
+                if (
+                  children.every(
+                    (child) => child.kind === 'node' && ranks.has(child.node as Element)
+                  )
+                ) {
+                  const rankOf = (child: ChildPaint) =>
+                    child.kind === 'node' ? (ranks.get(child.node as Element) ?? 0) : 0
+                  children.sort((a, b) => rankOf(a) - rankOf(b))
+                  orderedByStackingPlan = true
+                }
+              }
+            }
+            if (!orderedByStackingPlan) children.sort((a, b) => a.z - b.z)
             for (const child of children) {
               if (child.kind === 'pseudo') {
                 items.push({
@@ -4001,7 +5550,8 @@ function inspectUnsupported(
   element: HTMLElement | SVGSVGElement,
   style: CSSStyleDeclaration,
   issues: Set<string>,
-  filter: Filter
+  filter: Filter,
+  shadowProven = false
 ) {
   if (
     element instanceof HTMLIFrameElement ||
@@ -4024,18 +5574,25 @@ function inspectUnsupported(
     (!Number.isFinite(Number.parseFloat(textStrokeWidth)) || Number.parseFloat(textStrokeWidth) > 0)
   )
     issues.add(textStrokeError)
-  if (style.borderImageSource !== 'none')
-    issues.add('CSS border images require native HTML rendering')
-  if (style.backgroundBlendMode.split(',').some((value) => value.trim() !== 'normal'))
+  if (style.borderImageSource !== 'none') issues.add(borderImageError)
+  if (
+    (style.backgroundBlendMode || 'normal')
+      .split(',')
+      .some((value) => backgroundBlendOperation(value) === null)
+  )
     issues.add('Background blending requires native HTML rendering')
   if (style.perspective !== 'none') issues.add('CSS perspective requires native HTML rendering')
-  if (style.display === 'list-item' && style.listStyleType !== 'none')
-    issues.add('Native list markers require HTML rendering')
-  if ((style.clipPath && style.clipPath !== 'none') || hasMaskImage(style)) issues.add(maskError)
+  if (style.display === 'list-item' && style.listStyleType !== 'none') issues.add(listMarkerError)
+  if (
+    ((style.clipPath && style.clipPath !== 'none') || hasMaskImage(style)) &&
+    !supportedMaskOrClip(style, element)
+  )
+    issues.add(maskError)
   if (
     (style.position === 'absolute' || style.position === 'fixed') &&
     style.clip &&
-    style.clip !== 'auto'
+    style.clip !== 'auto' &&
+    !isBasicClipCandidate(style)
   )
     issues.add('CSS clip requires native HTML rendering')
   if (style.mixBlendMode !== 'normal') issues.add('CSS blend modes require native HTML rendering')
@@ -4056,13 +5613,37 @@ function inspectUnsupported(
     !isSupportedIndividualTranslate(style.translate)
   )
     issues.add(individualTransformError)
-  if (element.shadowRoot) issues.add('Shadow DOM content requires native HTML rendering')
+  if (element.shadowRoot && !shadowProven) issues.add(shadowError)
   if (style.writingMode !== 'horizontal-tb')
     issues.add('Vertical text requires native HTML rendering')
 }
 
 function hasBackdropFilter(style: CSSStyleDeclaration): boolean {
   return Boolean(backdropFilterValue(style))
+}
+
+function supportedMaskOrClip(style: CSSStyleDeclaration, element: Element): boolean {
+  try {
+    const rect = element.getBoundingClientRect()
+    if (!(
+      rect.width > 0 &&
+      rect.height > 0 &&
+      Number.isFinite(rect.width) &&
+      Number.isFinite(rect.height)
+    ))
+      return false
+    if (hasMaskImage(style) && !canPaintSubtreeMask(style, rect.width, rect.height, 1)) return false
+    const clipPath = style.clipPath?.trim() ?? ''
+    if (
+      clipPath &&
+      clipPath !== 'none' &&
+      parseClipPathPlan(style, rect.width, rect.height).status !== 'ready'
+    )
+      return false
+    return true
+  } catch {
+    return false
+  }
 }
 
 function hasMaskImage(style: CSSStyleDeclaration): boolean {

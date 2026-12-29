@@ -115,7 +115,16 @@ function fixture() {
   })
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
     setTransform: vi.fn(),
+    scale: vi.fn(),
+    save: vi.fn(),
+    restore: vi.fn(),
+    beginPath: vi.fn(),
+    rect: vi.fn(),
+    clip: vi.fn(),
+    translate: vi.fn(),
+    drawImage: vi.fn(),
     fillRect: vi.fn(),
+    globalCompositeOperation: 'source-over',
   } as unknown as CanvasRenderingContext2D)
   vi.stubGlobal('CSS', {
     supports: (_property: string, color: string) =>
@@ -146,7 +155,7 @@ describe('masked backdrop integration', () => {
     leafStyle.style.maskImage = 'none'
     leafStyle.properties['mask-image'] = 'none'
     leafStyle.properties['-webkit-mask-image'] = 'none'
-    leafStyle.properties['-webkit-backdrop-filter'] = 'blur(4px) contrast(1.1)'
+    leafStyle.properties['-webkit-backdrop-filter'] = 'blur(4px) brightness(4.1)'
     const result = compiler.compile(root, new Map(), frame, 'white', region)
     expect(result.issues).toContain(filterError)
     expect(result.scene.items.some((item) => item.kind === 'backdrop')).toBe(false)

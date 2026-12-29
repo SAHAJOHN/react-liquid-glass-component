@@ -1,4 +1,5 @@
-import { paintGradient, splitCss } from './paint-box'
+import { paintMaskLayersFromStyle } from './mask-layers'
+import { splitCss } from './paint-box'
 
 /**
  * Rasterize a single, border-box-sized alpha gradient mask.
@@ -31,7 +32,7 @@ export function paintBackdropMask(
   if (
     !image ||
     (standardImage && webkitImage && standardImage !== webkitImage) ||
-    !safeLinearGradient(image)
+    !isSafeMaskGradient(image)
   )
     return null
 
@@ -58,27 +59,31 @@ export function paintBackdropMask(
   )
     return null
 
-  const canvas = document.createElement('canvas')
-  canvas.width = Math.ceil(width * ratio)
-  canvas.height = Math.ceil(height * ratio)
-  const context = canvas.getContext('2d')
-  if (!context) return null
-  context.setTransform(ratio, 0, 0, ratio, 0, 0)
-  return paintGradient(context, image, width, height) ? canvas : null
+  return paintMaskLayersFromStyle(style, width, height, ratio)
 }
 
 /** Keep paintGradient's stop clamping from changing out-of-range gradients. */
-function safeLinearGradient(image: string): boolean {
-  const match = /^linear-gradient\((.*)\)$/.exec(image)
+export function isSafeMaskGradient(image: string): boolean {
+  const match = /^(?:repeating-)?(?:linear|radial|conic)-gradient\((.*)\)$/.exec(image)
   if (!match?.[1]) return false
   const parts = splitCss(match[1])
+  if (!parts.length) return false
   const first = parts[0] ?? ''
-  if (
-    /^(?:to (?:left|right|top|bottom|top left|top right|bottom left|bottom right|left top|right top|left bottom|right bottom)|-?(?:\d+(?:\.\d*)?|\.\d+)(?:deg|rad|turn|grad))$/.test(
-      first
-    )
-  )
+  const direction =
+    /^(?:to (?:left|right|top|bottom|top left|top right|bottom left|bottom right|left top|right top|left bottom|right bottom)|-?(?:\d+(?:\.\d*)?|\.\d+)(?:deg|rad|turn|grad))$/i
+  if (/^linear-gradient\(/i.test(image)) {
+    if (
+      first.startsWith('to ') ||
+      /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:deg|rad|turn|grad)$/i.test(first)
+    ) {
+      if (!direction.test(first)) return false
+      parts.shift()
+    } else if (!CSS.supports('color', first.replace(/\s+-?[\d.]+%.*$/, ''))) {
+      parts.shift()
+    }
+  } else if (!CSS.supports('color', first.replace(/\s+-?[\d.]+(?:%|deg|rad|grad|turn).*$/, ''))) {
     parts.shift()
+  }
   if (parts.length < 2) return false
   return parts.every((part) => {
     const stop = /^(.*?)(?:\s+(-?[\d.]+%))?(?:\s+(-?[\d.]+%))?$/.exec(part)

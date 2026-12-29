@@ -3,7 +3,7 @@ title: 'Setup & Workflow'
 project: 'react-liquid-glass-component'
 type: 'reference'
 status: '✅ Active'
-last_updated: '2026-12-28'
+last_updated: '2026-12-29'
 ai_context: 'Development setup, build pipeline, testing, dist contract checks, and npm publish workflow for react-liquid-glass-component.'
 related:
   - 'architecture'
@@ -54,11 +54,22 @@ repeat the root build/sync step. The sync updates only `dist/`; if the library's
 `package.json` exports or version change, reinstall the local dependency and verify the
 installed `package.json` reflects those changes as well.
 
-The current `0.4.x` release includes the managed scene, Studio material exports, interactive
-glare, layered foreground experiments, the `maxCanvasPixels` scene budget, and the `ScrollEdge`
-subpath. The local branch also adds packaged `SegmentedControl` and `TabBar`, standalone media
-optics for WebKit and Firefox, generic container CSS background sampling and the static canvas
-ancestor contract for the next release. The package includes `AGENT-GUIDE.md` in its tarball.
+The current published release is `0.5.0` and includes the managed scene, Studio material
+exports, interactive glare, layered foreground experiments, the `maxCanvasPixels` scene budget,
+`ScrollEdge`, packaged `SegmentedControl` and `TabBar`, standalone media optics for WebKit and
+Firefox, generic container CSS background sampling and the static canvas ancestor contract. The
+local working tree adds bounded scene-compiler snapshots for marked generic containers, shared
+container snapshot storage, live child invalidation and the container verification script, plus
+conic/repeating gradients, layered gradient geometry, four-value background positions, `space`
+and `round` repeats, `calc()` gradient stops, background blend modes, advanced clip-path and
+legacy clip support, multi-layer gradient masks, combined text shadows/strokes/gradient fills
+and solid text decorations, simple border-image slices, dashed, dotted and double borders,
+unequal rounded border widths, static list markers, pseudo-element generated text and single
+URL backgrounds, leaf element color filters, static leaf transforms, extended backdrop-filter
+chains, a proven open Shadow DOM subset, proven direct stacking order, bounded container
+overflow paint bounds with region-aware sampling, and the CSS coverage fixture. Group color
+filters, `mix-blend-mode`, group transforms, URL or complex masks, custom list markers, rich
+inline text, closed Shadow DOM and cross-boundary stacking remain fallback boundaries. The package includes `AGENT-GUIDE.md` in its tarball.
 Restore the published dependency and run `yarn install` inside `web/` before deploying the demo.
 After building the root package, clear `web/.next` when the bundled local dependency changes so
 Next does not reuse an old webpack chunk.
@@ -220,4 +231,4 @@ No source files, configs, or demos are included. Runtime `dependencies` stays em
 - [ ] `cd web && yarn lint` — demo lint passes
 - [ ] `cd web && LIQUID_GLASS_DIST_DIR=.next-preview-check yarn build --webpack` — demo site builds
 - [ ] `cd web && node scripts/verify-responsive-pages.mjs <url>` — responsive checks pass
-- [ ] `node scripts/perf-gate.mjs bundle --baseline <published-version> --out <tmp>/bundle.json` — record gate result
+- [ ] `node scripts/perf-gate.mjs bundle --baseline <published-version> --out <tmp>/bundle.json` — record bundle delta as informational

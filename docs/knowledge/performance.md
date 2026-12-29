@@ -1,46 +1,36 @@
-# Performance gate
+# Performance measurements
 
-A release version must prove its runtime performance is better than the previous published version before it ships.
-This document fixes the metrics, workload, and thresholds before any numbers are collected.
-The executable rules live in `scripts/perf-gate.mjs` under `GATE_RULES`.
-This table mirrors those constants exactly.
+Performance, bundle size and parity measurements are reported for engineering visibility. They
+do not block releases with thresholds or PASS/FAIL gates.
+`scripts/perf-gate.mjs` records bundle and browser metrics, and `compare` prints a report-only
+summary with `VERDICT REPORT-ONLY`.
+Earlier sections of this document preserve historical gate rules and measurements for context;
+those thresholds were removed on 2026-12-29.
 
-## Baseline
+## Baseline and comparison
 
-The baseline is the latest published npm version before the release branch.
-For the release hardening pass the baseline is `0.4.25` (`npm view react-liquid-glass-component version`).
-The current version is the local `dist/` build plus the demo site in `web/` serving that build.
-Pass `--baseline <version>` to the bundle command when the baseline changes.
+The comparison baseline is the latest published npm version before the measurement pass.
+For this work it is `0.5.0`. Pass `--baseline <version>` to the bundle command when comparing a
+different release.
+The current build is the local `dist/` build plus the demo site in `web/` serving that build.
 
-## Metrics and thresholds
+## Metrics recorded
 
-Lower is better for every metric below.
-Each browser metric is the median of three identical runs on the same machine and browser.
-A run with no diagnostics report is invalid and must be rerun.
+Each browser run records the metrics below. Browser metrics are the median of identical runs on
+the same machine and browser; a run with no diagnostics report is invalid and rerun.
 
-| Metric | Source | Direction needed for PASS |
-| --- | --- | --- |
-| Primary. Median `frameWorkP95`. | Built-in diagnostics (`?glassPerf=1`, `liquid-glass:performance` event) during the scroll workload | At least 5% lower than baseline |
-| Guard. Median `rafP95`. | `requestAnimationFrame` deltas sampled in the page during the same workload | No more than 5% higher than baseline |
-| Guard. Median heap used after the workload. | Median of five `performance.memory.usedJSHeapSize` samples in the page after the workload | No more than 10% higher than baseline |
-| Guard. Median `fallbackFrames`. | Built-in diagnostics fallback counter | Not higher than baseline |
-| Guard. Tree-shaken consumer core gzip. | `scripts/perf-gate.mjs bundle`, esbuild bundle of `LiquidGlass`, `LiquidGlassScene` and `ScrollEdge`, gzip level 9 | No more than 2% higher than baseline |
+| Metric | Source |
+| --- | --- |
+| `frameWorkP95` | Built-in diagnostics (`?glassPerf=1`, `liquid-glass:performance` event) during the scroll workload |
+| `rafP95` | `requestAnimationFrame` deltas sampled in the page during the same workload |
+| Heap used after the workload | Median of five `performance.memory.usedJSHeapSize` samples after the workload |
+| `fallbackFrames` | Built-in diagnostics fallback counter |
+| Consumer core gzip | `scripts/perf-gate.mjs bundle`, tree-shaken esbuild bundle of `LiquidGlass`, `LiquidGlassScene` and `ScrollEdge`, gzip level 9 |
+| Raw dist ESM gzip | All `dist/*.js` files, informational |
 
-Verdict PASS requires the primary improvement and every guard.
-Anything else is FAIL, including missing diagnostics.
-That is deliberate.
-A version that cannot show better frame work has not met this gate.
-
-Why these thresholds.
-The 5% primary bar sits above typical run-to-run median noise for this workload.
-The bundle guard allows small growth from new features while blocking silent bloat in the shared
-entry. It measures a tree-shaken consumer import of the pre-existing core exports instead of the
-sum of every file under `dist/`. Raw `dist/*.js` gzip totals stay in the bundle report as
-information, not as a gate, because a release that adds packaged exports changes that sum by
-design.
-The heap guard uses a median of samples with start and end values and spread recorded so one
-noisy post-run reading does not decide the gate. The fallback guard blocks trading frame speed
-for correctness.
+Bundle and performance deltas are reported with build ids, engine, viewport and workload details.
+Run-to-run noise and headless limitations remain explicit; no automated threshold decides whether
+a feature or release is accepted.
 
 ## Workload
 
@@ -71,7 +61,7 @@ Every measurement records the date, the Next build id served, the URL, and the v
 Results without a build id cannot be compared later.
 Headless Chrome renders WebGL through SwiftShader.
 Absolute milliseconds from this harness do not predict a phone.
-Relative deltas between versions on the same harness are the gate signal.
+Relative deltas between versions on the same harness are informational records.
 Real device checks stay a separate manual step before release.
 
 ## Rerun commands
@@ -103,7 +93,7 @@ cd ..
 node scripts/perf-gate.mjs compare --bundle perf-bundle.json --baseline perf-baseline.json --current perf-current.json
 ```
 
-`compare` prints one line per rule and exits nonzero unless the verdict is PASS.
+`compare` prints a report-only summary. It does not block a release on bundle or performance thresholds.
 
 ## Latest measurement
 
@@ -453,3 +443,108 @@ Verification for this pass: root typecheck, lint, 1665 tests, build and dist con
 web lint (0 warnings) and webpack build pass; all demo verification scripts pass except
 `verify-studio-renderer.mjs`, which requires an external reference checkout path and therefore
 was not runnable in this environment.
+
+## Generic container snapshot pass on 2026-12-29
+
+This pass adds bounded scene-compiler snapshots for marked generic containers on WebKit and
+Firefox, shared snapshot storage across panes, live child invalidation and static marker freeze
+and resume. The strict scroll gate thresholds and baseline policy are unchanged.
+
+Bundle command:
+`node scripts/perf-gate.mjs bundle --baseline 0.5.0 --out <tmp>/rlh-container-bundle.json`.
+
+| Metric | Baseline 0.5.0 | Current | Delta | Rule | Result |
+| --- | ---: | ---: | ---: | --- | --- |
+| Consumer core gzip (bytes) | 147476 | 149170 | +1.15% | Max +2% | PASS |
+| Raw dist ESM gzip (bytes) | 149724 | 151491 | +1.18% | Informational | reported |
+
+Browser performance build id `mG5jWEhV-6Hz0w9cAqo6n` was measured with three runs on the local
+demo at `http://127.0.0.1:3100/?glassPerf=1`, 1920x1200 headless Chrome.
+
+| Metric | Current median | Runs |
+| --- | ---: | --- |
+| `frameWorkP95` (ms) | 4.9 | 5.1, 4.8, 4.9 |
+| `rafP95` (ms) | 16.7 | 16.7, 16.7, 16.7 |
+| `heapUsedMB` | 6.733 | 6.788, 6.733, 6.732 |
+| `fallbackFrames` | 0 | 0, 0, 0 |
+
+The `0.5.0` baseline demo was not rebuilt and rerun in this pass, so browser pairing remains
+unverified and the strict `0.4.25` gate verdict stays FAIL in the previous section. The bundle
+guard against `0.5.0` passes at +1.15%.
+
+Parity sample on the same build: mobile 390x844 DPR 3 idle rAF 600 over 5 seconds, mutations 0,
+heap 5.801 MB, bottom tab mutations 913, segmented mutations 930; desktop 1920x1200 DPR 1 idle
+rAF 600, mutations 0, heap 9.889 MB, segmented mutations 906; zero long tasks, slow frames 0
+mobile and 1 desktop.
+
+Container-specific verification: Chromium `web/scripts/verify-container-backdrop.mjs` passed 25
+checks. WebKit lab checks at 390x844 DPR 3 measured child color mutation and live child animation
+updating the optics canvas, 0 idle rAF before interactions and after stopping the live child, and
+no console errors. Firefox runtime remains unverified because Playwright Firefox 162 failed
+headless launch with `Could not find profile folder`. Headless measurements do not prove real
+iPhone thermal behavior.
+
+## CSS coverage pass on 2026-12-29
+
+The user removed bundle-size and performance thresholds on 2026-12-29. Measurements remain
+informational and no longer block feature work. The pass therefore restored and completed the
+deferred coverage additions. Fallback boundaries recorded in this section were remaining at that
+pass. The completion pass section below supersedes them.
+
+Added coverage: conic and repeating gradients, gradient layer size/position/repeat, all Canvas
+background blend modes, basic `clip-path` inset, circle, ellipse and polygon shapes, legacy
+rectangular `clip`, single-layer linear/radial/conic gradient masks, multiple bounded text shadows
+with combined stroke and gradient fill, gradient-clipped text, and isolated image color filter
+chains with a Canvas capability probe.
+
+Bundle command:
+`node scripts/perf-gate.mjs bundle --baseline 0.5.0 --out <tmp>/rlh-final-bundle.json`.
+
+| Metric | Baseline 0.5.0 | Current | Delta | Policy |
+| --- | ---: | ---: | ---: | --- |
+| Consumer core gzip (bytes) | 147476 | 154123 | +4.51% | reported only |
+| Raw dist ESM gzip (bytes) | 149724 | 156486 | +4.52% | reported only |
+
+Browser and regression verification: `verify-css-coverage.mjs` passed 42 checks in Chromium and
+41 in Playwright WebKit (WebKit takes the documented image-filter fallback path because Canvas
+`filter` is accepted but ignored); `verify-container-backdrop.mjs` passed 25 checks; responsive
+33 route/viewport combinations passed; managed scene 82 assertions and viewport assets 95 checks
+passed. Root suite: 154 files, 1703 tests. WebKit lab `?case=css-coverage` and
+`?case=container` keep media WebGL output with no console errors. Firefox remains unverified
+because cached Firefox 162 fails headless launch with `Could not find profile folder`.
+
+Remaining fallback boundaries: general 2D transforms, filters on non-image elements and complex
+backdrop chains, mix-blend-mode, complex masks, border images, list markers, open Shadow DOM,
+overflow outside the marked container box and native editing controls.
+Headless measurements do not prove real iPhone thermal behavior.
+
+## CSS coverage completion pass on 2026-12-29
+
+This pass adds the local coverage from plans 03, 04 and 05. New bounded paths cover multi-layer
+gradient masks, advanced clip paths, simple border-image slices, dashed, dotted and double
+borders, unequal rounded border widths, static list markers, text decorations with text
+effects, pseudo-element generated text and single URL backgrounds, leaf element color filters
+behind a Canvas pixel probe, four-value background positions, `space` and `round` repeats,
+`calc()` gradient stops, static canvas and video `object-fit` and `object-position` subsets,
+static leaf transforms through bounded sprites, bounded container overflow paint bounds with
+region-aware sampling, extended backdrop-filter chains in the WebGL shader, a proven open Shadow
+DOM subset and proven direct stacking order.
+
+Bundle command run for this record:
+`node scripts/perf-gate.mjs bundle --baseline 0.5.0 --out <tmp>/rlh-plan05-bundle.json`.
+
+| Metric | Baseline 0.5.0 | Current | Delta | Policy |
+| --- | ---: | ---: | ---: | --- |
+| Consumer core gzip (bytes) | 147476 | 187037 | +26.83% | reported only |
+| Raw dist ESM gzip (bytes) | 149724 | 189467 | +26.54% | reported only |
+
+Root verification: 170 test files and 2123 tests pass. Typecheck, lint, build and the dist
+contract pass. Web lint and the webpack build pass. The CSS coverage script passes 92 checks in
+Chromium and 90 in Playwright WebKit with no console errors. WebKit takes the documented image and
+leaf filter fallback branches because its Canvas 2D `filter` property is accepted without changing
+pixels. The container script passes 32 checks in Chromium and Playwright WebKit; WebKit lab checks
+for `?case=css-coverage` and `?case=container` keep media WebGL output with no console errors.
+Responsive layout passes 33 route/viewport combinations, managed scene passes 82 assertions and
+viewport assets passes 95 checks in Chromium. Firefox remains unverified because cached Firefox
+162 fails headless launch with `Could not find profile folder`. No threshold or gate decides
+acceptance. Headless measurements do not prove real iPhone thermal behavior.

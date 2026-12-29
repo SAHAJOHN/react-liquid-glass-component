@@ -195,6 +195,17 @@ export interface SimpleUnderline {
   color: string
 }
 
+export type TextDecorationLine = 'underline' | 'line-through' | 'overline'
+
+export interface TextDecorationPlan {
+  lines: TextDecorationLine[]
+  style: 'solid'
+  color: string
+  thickness: number
+  /** Baseline offset for the underline in CSS px, positive downward. */
+  offset: number
+}
+
 /** Only the explicit solid, non-skipping underline has a predictable Canvas equivalent. */
 export function inspectSimpleUnderline(
   node: Text,
@@ -278,6 +289,10 @@ export interface TextPaintOptions {
   verifyBounds?: boolean
   /** A caller-proven explicit solid underline; omitted for legacy painting. */
   underline?: SimpleUnderline
+  /** A caller-proven solid decoration plan; takes precedence over legacy line painting. */
+  decoration?: TextDecorationPlan
+  /** Skip legacy approximate lines when a caller paints decorations as a separate layer. */
+  suppressLegacyDecoration?: boolean
 }
 
 export function paintText(
@@ -319,6 +334,12 @@ export function paintText(
   const metrics = context.measureText('Mg')
   const ascent = metrics.fontBoundingBoxAscent ?? metrics.actualBoundingBoxAscent
   if (options.verifyBounds && !Number.isFinite(ascent)) throw new Error('Text ascent unavailable')
+  const decoration = options.decoration
+  const fontSizePx = Number.parseFloat(style.fontSize)
+  if (decoration?.lines.includes('line-through') && !Number.isFinite(fontSizePx))
+    throw new Error('Text decoration font size unavailable')
+  if (decoration?.lines.includes('overline') && !Number.isFinite(ascent))
+    throw new Error('Text ascent unavailable')
   const lines: { x: number; y: number; text: string }[] = []
   const range = document.createRange()
   let index = 0
@@ -341,6 +362,14 @@ export function paintText(
           : line.text
     const x = (line.x - bounds.left) / scaleX,
       y = (line.y - bounds.top) / scaleY + ascent
+    const underlineTop = decoration?.lines.includes('underline') ? y + decoration.offset : undefined
+    const lineThroughTop = decoration?.lines.includes('line-through')
+      ? y - fontSizePx * 0.3
+      : undefined
+    const overlineTop = decoration?.lines.includes('overline') ? y - ascent : undefined
+    const decorationTops = [underlineTop, lineThroughTop, overlineTop].filter(
+      (top): top is number => top !== undefined
+    )
     if (options.verifyBounds) {
       const ink = context.measureText(text)
       const values = [
@@ -349,7 +378,10 @@ export function paintText(
         ink.actualBoundingBoxAscent,
         ink.actualBoundingBoxDescent,
       ]
-      if (!values.every(Number.isFinite) || (options.underline && !Number.isFinite(ink.width)))
+      if (
+        !values.every(Number.isFinite) ||
+        ((options.underline || decoration) && !Number.isFinite(ink.width))
+      )
         throw new Error('Text ink bounds unavailable')
       const stroke = (options.stroke?.width ?? 0) / 2
       const left = x - ink.actualBoundingBoxLeft - stroke
@@ -358,22 +390,29 @@ export function paintText(
       const bottom = y + ink.actualBoundingBoxDescent + stroke
       const shadow = options.shadow
       const halo = shadow ? shadow.blur * 2 : 0
-      const underline = options.underline
-      const minX = Math.min(left, shadow ? left + shadow.x - halo : left, underline ? x : left)
+      const underline = decoration ? undefined : options.underline
+      const decorationWidth = decoration ? ink.width : 0
+      const minX = Math.min(
+        left,
+        shadow ? left + shadow.x - halo : left,
+        underline || decoration ? x : left
+      )
       const maxX = Math.max(
         right,
         shadow ? right + shadow.x + halo : right,
-        underline ? x + ink.width : right
+        underline ? x + ink.width : decoration ? x + decorationWidth : right
       )
       const minY = Math.min(
         top,
         shadow ? top + shadow.y - halo : top,
-        underline ? y + underline.offset : top
+        underline ? y + underline.offset : top,
+        ...decorationTops
       )
       const maxY = Math.max(
         bottom,
         shadow ? bottom + shadow.y + halo : bottom,
-        underline ? y + underline.offset + underline.thickness : bottom
+        underline ? y + underline.offset + underline.thickness : bottom,
+        ...decorationTops.map((top) => top + (decoration?.thickness ?? 0))
       )
       const antialias = 1 / ratio
       if (
@@ -384,7 +423,11 @@ export function paintText(
       )
         throw new Error('Text effect exceeds the bitmap bounds')
     }
-    if (options.underline) {
+    if (decoration && underlineTop !== undefined) {
+      context.fillStyle = decoration.color
+      context.fillRect(x, underlineTop, context.measureText(text).width, decoration.thickness)
+      context.fillStyle = options.fill ?? style.color
+    } else if (!decoration && options.underline) {
       context.fillStyle = options.underline.color
       context.fillRect(
         x,
@@ -396,7 +439,21 @@ export function paintText(
     }
     context.fillText(text, x, y)
     if (options.stroke) context.strokeText(text, x, y)
-    if (!options.underline && style.textDecorationLine.includes('underline')) {
+    if (decoration && (lineThroughTop !== undefined || overlineTop !== undefined)) {
+      context.fillStyle = decoration.color
+      const textWidth = context.measureText(text).width
+      if (lineThroughTop !== undefined)
+        context.fillRect(x, lineThroughTop, textWidth, decoration.thickness)
+      if (overlineTop !== undefined)
+        context.fillRect(x, overlineTop, textWidth, decoration.thickness)
+      context.fillStyle = options.fill ?? style.color
+    }
+    if (
+      !decoration &&
+      !options.underline &&
+      !options.suppressLegacyDecoration &&
+      style.textDecorationLine.includes('underline')
+    ) {
       context.fillRect(
         x,
         y + Math.max(1, Number.parseFloat(style.fontSize) * 0.08),
@@ -404,7 +461,11 @@ export function paintText(
         Math.max(1, Number.parseFloat(style.fontSize) / 16)
       )
     }
-    if (style.textDecorationLine.includes('line-through')) {
+    if (
+      !decoration &&
+      !options.suppressLegacyDecoration &&
+      style.textDecorationLine.includes('line-through')
+    ) {
       context.fillRect(
         x,
         y - Number.parseFloat(style.fontSize) * 0.3,

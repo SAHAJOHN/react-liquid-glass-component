@@ -294,12 +294,16 @@ describe('plain card backdrop integration', () => {
     compiler.dispose()
   })
 
-  it('keeps filter chains in fallback', () => {
+  it('emits an extended contrast chain as a backdrop item', () => {
     const { root, cardStyle, compiler } = fixture()
     cardStyle.value.backdropFilter = 'blur(12px) contrast(1.2)'
     const result = compiler.compile(root, new Map(), frame, 'white', region)
-    expect(result.issues).toContain(filterError)
-    expect(result.scene.items.some((item) => item.kind === 'backdrop')).toBe(false)
+    expect(result.issues).not.toContain(filterError)
+    expect(result.scene.items[0]).toMatchObject({
+      kind: 'backdrop',
+      sigma: 12,
+      filterOps: [{ kind: 'contrast', amount: 1.2 }],
+    })
     compiler.dispose()
   })
 

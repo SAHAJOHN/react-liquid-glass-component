@@ -7,7 +7,7 @@
 //   LabelResult  { label, buildId, url, viewport, generatedAt, runs: RunStats[], median: RunStats }
 //   BundleResult { baselineVersion, generatedAt, current: { totalGzip, files }, baseline: { totalGzip, files },
 //                  deltaPct, consumer: { exports, baselineGzip, currentGzip, deltaPct } }
-//   GateResult   printed table plus PASS/FAIL exit code, rules in GATE_RULES.
+//   GateResult   printed measurements; thresholds are intentionally disabled.
 
 import { spawnSync, execSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
@@ -16,18 +16,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 
-const GATE_RULES = {
-  primaryField: 'frameWorkP95',
-  primaryImprovementPct: 5,
-  guards: [
-    { field: 'rafP95', maxRegressionPct: 5 },
-    { field: 'heapUsedMB', maxRegressionPct: 10 },
-  ],
-  // Gated on a tree-shaken consumer import of the pre-existing core exports.
-  // Raw dist totals stay reported for transparency but do not fail the gate.
-  consumerExports: ['LiquidGlass', 'LiquidGlassScene', 'ScrollEdge'],
-  bundleMaxGrowthPct: 2,
-}
+const CONSUMER_EXPORTS = ['LiquidGlass', 'LiquidGlassScene', 'ScrollEdge']
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const viewport = { width: 1920, height: 1200 }
@@ -136,12 +125,12 @@ async function bundleCommand(args) {
   const consumerBaselineGzip = await consumerBundleGzip(
     esbuild,
     join(baselineDir, 'index.js'),
-    GATE_RULES.consumerExports
+    CONSUMER_EXPORTS
   )
   const consumerCurrentGzip = await consumerBundleGzip(
     esbuild,
     join(currentDist, 'index.js'),
-    GATE_RULES.consumerExports
+    CONSUMER_EXPORTS
   )
   const consumerDeltaPct =
     ((consumerCurrentGzip - consumerBaselineGzip) / consumerBaselineGzip) * 100
@@ -152,7 +141,7 @@ async function bundleCommand(args) {
     baseline,
     deltaPct: Math.round(deltaPct * 100) / 100,
     consumer: {
-      exports: GATE_RULES.consumerExports,
+      exports: CONSUMER_EXPORTS,
       baselineGzip: consumerBaselineGzip,
       currentGzip: consumerCurrentGzip,
       deltaPct: Math.round(consumerDeltaPct * 100) / 100,
@@ -162,7 +151,7 @@ async function bundleCommand(args) {
   console.log(`current          ESM gzip total ${current.totalGzip}`)
   console.log(`dist delta ${result.deltaPct}% (reported, not gated)`)
   console.log(
-    `consumer ${GATE_RULES.consumerExports.join('+')} gzip baseline=${consumerBaselineGzip} current=${consumerCurrentGzip} delta=${result.consumer.deltaPct}% (guard: no more than +${GATE_RULES.bundleMaxGrowthPct}%)`
+    `consumer ${CONSUMER_EXPORTS.join('+')} gzip baseline=${consumerBaselineGzip} current=${consumerCurrentGzip} delta=${result.consumer.deltaPct}% (reported)`
   )
   writeOut(args, result)
   return result
@@ -412,64 +401,41 @@ function compareCommand(args) {
   const current = readJson(args.current)
   const bundle = args.bundle ? readJson(args.bundle) : null
   const lines = []
-  let pass = true
-
-  const primaryDelta = deltaPct(
-    current.median?.[GATE_RULES.primaryField],
-    baseline.median?.[GATE_RULES.primaryField]
-  )
-  const primaryPass =
-    primaryDelta !== null && primaryDelta <= -GATE_RULES.primaryImprovementPct
-  pass = pass && primaryPass
-  lines.push(
-    `PRIMARY ${GATE_RULES.primaryField} baseline=${baseline.median?.[GATE_RULES.primaryField]} current=${current.median?.[GATE_RULES.primaryField]} delta=${formatDelta(primaryDelta)} need at most ${-GATE_RULES.primaryImprovementPct}% -> ${primaryPass ? 'PASS' : 'FAIL'}`
-  )
-
-  for (const guard of GATE_RULES.guards) {
-    const delta = deltaPct(current.median?.[guard.field], baseline.median?.[guard.field])
-    const guardPass = delta !== null && delta <= guard.maxRegressionPct
-    pass = pass && guardPass
+  const fields = ['frameWorkP95', 'rafP95', 'heapUsedMB', 'fallbackFrames']
+  for (const field of fields) {
+    const delta =
+      field === 'fallbackFrames'
+        ? baseline.median?.[field] === undefined || current.median?.[field] === undefined
+          ? null
+          : typeof baseline.median[field] === 'number' &&
+              typeof current.median[field] === 'number' &&
+              baseline.median[field] !== 0
+            ? ((current.median[field] - baseline.median[field]) / baseline.median[field]) * 100
+            : 0
+        : deltaPct(current.median?.[field], baseline.median?.[field])
     lines.push(
-      `GUARD ${guard.field} baseline=${baseline.median?.[guard.field]} current=${current.median?.[guard.field]} delta=${formatDelta(delta)} need at most +${guard.maxRegressionPct}% -> ${guardPass ? 'PASS' : 'FAIL'}`
+      `INFO ${field} baseline=${baseline.median?.[field] ?? 'n/a'} current=${current.median?.[field] ?? 'n/a'} delta=${formatDelta(delta)}`
     )
   }
-
-  const fallbackPass =
-    typeof current.median?.fallbackFrames === 'number' &&
-    typeof baseline.median?.fallbackFrames === 'number' &&
-    current.median.fallbackFrames <= baseline.median.fallbackFrames
-  pass = pass && fallbackPass
-  lines.push(
-    `GUARD fallbackFrames baseline=${baseline.median?.fallbackFrames} current=${current.median?.fallbackFrames} need not higher -> ${fallbackPass ? 'PASS' : 'FAIL'}`
-  )
-
   if (bundle) {
     const consumer = bundle.consumer
     if (consumer && typeof consumer.deltaPct === 'number') {
-      const bundlePass = consumer.deltaPct <= GATE_RULES.bundleMaxGrowthPct
-      pass = pass && bundlePass
       lines.push(
-        `GUARD consumerCoreGzip baseline=${consumer.baselineGzip} current=${consumer.currentGzip} delta=${formatDelta(consumer.deltaPct)} need at most +${GATE_RULES.bundleMaxGrowthPct}% -> ${bundlePass ? 'PASS' : 'FAIL'}`
+        `INFO consumerCoreGzip baseline=${consumer.baselineGzip} current=${consumer.currentGzip} delta=${formatDelta(consumer.deltaPct)}`
       )
       lines.push(
-        `INFO distGzip baseline=${bundle.baseline?.totalGzip} current=${bundle.current?.totalGzip} delta=${formatDelta(bundle.deltaPct)} (reported, not gated)`
+        `INFO distGzip baseline=${bundle.baseline?.totalGzip ?? 'n/a'} current=${bundle.current?.totalGzip ?? 'n/a'} delta=${formatDelta(bundle.deltaPct)}`
       )
-    } else {
-      const bundlePass = bundle.deltaPct <= GATE_RULES.bundleMaxGrowthPct
-      pass = pass && bundlePass
+    } else if (bundle.baseline && bundle.current) {
       lines.push(
-        `GUARD bundleGzip baseline=${bundle.baseline.totalGzip} current=${bundle.current.totalGzip} delta=${formatDelta(bundle.deltaPct)} need at most +${GATE_RULES.bundleMaxGrowthPct}% -> ${bundlePass ? 'PASS' : 'FAIL'}`
+        `INFO bundleGzip baseline=${bundle.baseline.totalGzip} current=${bundle.current.totalGzip} delta=${formatDelta(bundle.deltaPct)}`
       )
     }
-  } else {
-    lines.push('GUARD bundleGzip skipped. Pass --bundle to enforce it.')
   }
-
   console.log(lines.join('\n'))
-  console.log(`VERDICT ${pass ? 'PASS' : 'FAIL'}`)
-  process.exit(pass ? 0 : 1)
+  console.log('VERDICT REPORT-ONLY')
+  process.exit(0)
 }
-
 const args = parseArgs(process.argv.slice(2))
 const command = args._[0]
 if (command === 'bundle') {

@@ -161,14 +161,385 @@ const LabStyled = styled.main`
   }
 
   .lab__container-backdrop {
+    position: relative;
+    overflow: hidden;
+    box-sizing: border-box;
+    border: 1px solid rgba(255, 255, 255, 0.45);
     border-radius: 18px;
     background-color: #1e293b;
     background-image: linear-gradient(135deg, #0ea5e9 0%, #7c3aed 48%, #f59e0b 100%);
   }
 
+  .lab__container-backdrop::before {
+    content: '';
+    position: absolute;
+    inset: auto -20px -34px auto;
+    width: 150px;
+    height: 74px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.18);
+    pointer-events: none;
+  }
+
   .lab__container-backdrop--solid {
     background-image: none;
     background-color: #be123c;
+  }
+
+  .lab__container-badge {
+    position: absolute;
+    top: 56px;
+    left: 82px;
+    padding: 4px 8px;
+    border-radius: 8px;
+    background: rgba(15, 23, 42, 0.38);
+    color: #fff;
+    font: 700 12px/1.2 system-ui, sans-serif;
+    letter-spacing: 0.04em;
+  }
+
+  .lab__container-swatch {
+    position: absolute;
+    right: 100px;
+    top: 60px;
+    width: 52px;
+    height: 48px;
+    border-radius: 12px;
+    box-shadow: 0 8px 18px rgba(15, 23, 42, 0.35);
+  }
+
+  .lab__container-icon {
+    position: absolute;
+    left: 92px;
+    bottom: 58px;
+    width: 38px;
+    height: 38px;
+  }
+
+  .lab__container-live {
+    position: absolute;
+    right: 96px;
+    bottom: 56px;
+    width: 74px;
+    height: 42px;
+    border-radius: 8px;
+  }
+
+  .lab__css-coverage-source {
+    position: relative;
+    overflow: hidden;
+    box-sizing: border-box;
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    border-radius: 18px;
+    background: conic-gradient(
+      from 0deg,
+      #0ea5e9 0deg 90deg,
+      #7c3aed 90deg 180deg,
+      #f59e0b 180deg 270deg,
+      #e11d48 270deg 360deg
+    );
+  }
+
+  .lab__css-coverage-text {
+    position: absolute;
+    top: 44px;
+    left: 76px;
+    font: 700 34px/1 system-ui, sans-serif;
+    background-clip: text;
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-image: linear-gradient(90deg, #f8fafc, #facc15);
+    -webkit-text-stroke: 1px #0f172a;
+    text-shadow: 2px 2px 0 rgba(15, 23, 42, 0.8);
+  }
+
+  .lab__css-coverage-pill {
+    position: absolute;
+    right: 46px;
+    top: 104px;
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    background: #22c55e;
+  }
+
+  .lab__css-coverage-fixtures {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    width: 100%;
+    max-width: 320px;
+    margin-top: 28px;
+  }
+
+  .lab__css-coverage-caption {
+    margin: 0 0 8px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.78);
+  }
+
+  .lab__css-coverage-fixture {
+    position: relative;
+    width: 100%;
+    height: 120px;
+    box-sizing: border-box;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 12px;
+  }
+
+  .lab__css-coverage-mask-layers {
+    background: #e11d48;
+    -webkit-mask-image:
+      linear-gradient(90deg, #000 0 65%, transparent 65%),
+      linear-gradient(180deg, #000 0 65%, transparent 65%);
+    mask-image:
+      linear-gradient(90deg, #000 0 65%, transparent 65%),
+      linear-gradient(180deg, #000 0 65%, transparent 65%);
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-size: 100% 100%, 100% 100%;
+    mask-size: 100% 100%, 100% 100%;
+    -webkit-mask-composite: source-in;
+    mask-composite: intersect;
+  }
+
+  .lab__css-coverage-clip-path {
+    background: #f59e0b;
+    clip-path: path('M 28 104 L 120 16 L 232 104 Z');
+  }
+
+  .lab__css-coverage-border-image {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 0;
+    background: #0f172a;
+    color: #f8fafc;
+    font: 700 16px/1 system-ui, sans-serif;
+  }
+
+  .lab__css-coverage-border-styles {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-top: 6px dashed #f43f5e;
+    border-right: 10px dotted #0ea5e9;
+    border-bottom: 8px double #facc15;
+    border-left: 4px solid #22c55e;
+    border-radius: 16px 6px 20px 8px;
+    background: #1e293b;
+    color: #f8fafc;
+    font: 700 16px/1 system-ui, sans-serif;
+  }
+
+  .lab__css-coverage-text-decoration {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    background: #0f172a;
+  }
+
+  .lab__css-coverage-decorated {
+    color: #f8fafc;
+    font: 700 28px/1.2 system-ui, sans-serif;
+    text-decoration-line: underline overline line-through;
+    text-decoration-color: #f472b6;
+    text-decoration-style: wavy;
+    text-decoration-thickness: 3px;
+    text-underline-offset: 6px;
+  }
+
+  .lab__css-coverage-decorated-dotted {
+    color: #f8fafc;
+    font: 600 15px/1.2 system-ui, sans-serif;
+    text-decoration-line: underline;
+    text-decoration-color: #22c55e;
+    text-decoration-style: dotted;
+    text-decoration-thickness: 3px;
+    text-underline-offset: 5px;
+  }
+
+  .lab__css-coverage-pseudo-content {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #0f172a;
+    color: #f8fafc;
+    font: 700 22px/1.2 system-ui, sans-serif;
+  }
+
+  .lab__css-coverage-pseudo-content::before {
+    content: 'Before ';
+    color: #facc15;
+  }
+
+  .lab__css-coverage-pseudo-content::after {
+    content: ' After';
+    color: #38bdf8;
+  }
+
+  .lab__css-coverage-list-marker {
+    margin: 0;
+    padding: 20px 0 0 40px;
+    background: #0f172a;
+    color: #f8fafc;
+    font: 600 16px/1.6 system-ui, sans-serif;
+    list-style-type: disc;
+    list-style-position: outside;
+  }
+
+  .lab__css-coverage-list-marker li::marker {
+    content: '◆ ';
+    color: #f43f5e;
+  }
+
+  .lab__css-coverage-leaf-filter {
+    background: #0f172a;
+  }
+
+  .lab__css-coverage-leaf-filter-leaf {
+    position: absolute;
+    left: 64px;
+    top: 24px;
+    width: 192px;
+    height: 72px;
+    border-radius: 10px;
+    background: #2563eb;
+    filter: hue-rotate(135deg) saturate(1.7) contrast(1.15);
+  }
+
+  .lab__css-coverage-leaf-transform {
+    background: #0f172a;
+  }
+
+  .lab__css-coverage-leaf-transform-leaf {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 144px;
+    height: 64px;
+    margin: -32px 0 0 -72px;
+    border-radius: 8px;
+    background: #f59e0b;
+    transform: translate(14px, 4px) rotate(-14deg) scale(1.06);
+    transform-origin: center;
+  }
+
+  .lab__css-coverage-container-overflow {
+    background: linear-gradient(90deg, #0ea5e9 0%, #7c3aed 100%);
+  }
+
+  .lab__css-coverage-overflow-escaping {
+    position: absolute;
+    left: -28px;
+    top: -22px;
+    width: 96px;
+    height: 64px;
+    background: #22c55e;
+  }
+
+  .lab__css-coverage-overflow-clipped {
+    position: absolute;
+    left: 216px;
+    top: 64px;
+    width: 160px;
+    height: 96px;
+    background: #e11d48;
+  }
+
+  .lab__css-coverage-mix-blend {
+    background: linear-gradient(90deg, #38bdf8 0 50%, #facc15 50% 100%);
+  }
+
+  .lab__css-coverage-mix-blend-leaf {
+    position: absolute;
+    left: 104px;
+    top: 24px;
+    width: 112px;
+    height: 72px;
+    border-radius: 10px;
+    background: #e11d48;
+    mix-blend-mode: multiply;
+  }
+
+  .lab__css-coverage-backdrop-chain {
+    background: linear-gradient(135deg, #0ea5e9 0%, #7c3aed 55%, #f59e0b 100%);
+  }
+
+  .lab__css-coverage-backdrop-pane {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 176px;
+    height: 72px;
+    margin: -36px 0 0 -88px;
+    box-sizing: border-box;
+    padding: 8px 10px;
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.16);
+    color: #fff;
+    font: 700 12px/1 system-ui, sans-serif;
+    -webkit-backdrop-filter: blur(2px) brightness(1.3) saturate(1.7);
+    backdrop-filter: blur(2px) brightness(1.3) saturate(1.7);
+  }
+
+  .lab__css-coverage-shadow-dom {
+    background: #1e293b;
+  }
+
+  .lab__css-coverage-stacking {
+    isolation: isolate;
+    background: linear-gradient(90deg, #0ea5e9 0%, #7c3aed 100%);
+  }
+
+  .lab__css-coverage-stacking-negative {
+    position: absolute;
+    left: 16px;
+    top: 64px;
+    width: 88px;
+    height: 44px;
+    border-radius: 8px;
+    background: #22c55e;
+    z-index: -1;
+  }
+
+  .lab__css-coverage-stacking-back {
+    position: absolute;
+    left: 40px;
+    top: 20px;
+    width: 110px;
+    height: 72px;
+    border-radius: 8px;
+    background: #2563eb;
+    z-index: 1;
+  }
+
+  .lab__css-coverage-stacking-front {
+    position: absolute;
+    left: 104px;
+    top: 36px;
+    width: 110px;
+    height: 72px;
+    border-radius: 8px;
+    background: #e11d48;
+    z-index: 3;
+  }
+
+  .lab__css-coverage-stacking-middle {
+    position: absolute;
+    left: 168px;
+    top: 24px;
+    width: 96px;
+    height: 72px;
+    border-radius: 8px;
+    background: #facc15;
+    z-index: 2;
   }
 
   .lab__actions {
@@ -283,6 +654,23 @@ const IMAGE_SOURCE =
         <text x="34" y="352" font-size="46">Marked image backdrop</text>
         <text x="36" y="384" font-size="18" fill-opacity="0.75">data-liquid-glass-backdrop</text>
       </g>
+    </svg>`
+  )
+
+const BORDER_IMAGE_SOURCE =
+  'data:image/svg+xml,' +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60" viewBox="0 0 60 60">
+      <rect width="60" height="60" fill="#7c3aed"/>
+      <rect x="0" y="0" width="20" height="20" fill="#ef4444"/>
+      <rect x="40" y="0" width="20" height="20" fill="#0ea5e9"/>
+      <rect x="40" y="40" width="20" height="20" fill="#22c55e"/>
+      <rect x="0" y="40" width="20" height="20" fill="#facc15"/>
+      <rect x="20" y="0" width="20" height="20" fill="#f8fafc"/>
+      <rect x="0" y="20" width="20" height="20" fill="#f8fafc"/>
+      <rect x="40" y="20" width="20" height="20" fill="#f8fafc"/>
+      <rect x="20" y="40" width="20" height="20" fill="#f8fafc"/>
+      <rect x="20" y="20" width="20" height="20" fill="#111827"/>
     </svg>`
   )
 
@@ -521,12 +909,34 @@ function CanvasLab() {
 
 function ContainerLab() {
   const [variant, setVariant] = useState<'gradient' | 'solid'>('gradient')
+  const [swatch, setSwatch] = useState('#e11d48')
+  const [live, setLive] = useState(false)
+  const liveCanvasRef = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    if (!live) return
+    const canvas = liveCanvasRef.current
+    const context = canvas?.getContext('2d')
+    if (!canvas || !context) return
+    let frame: number | undefined
+    const draw = (time: number) => {
+      context.fillStyle = '#0f172a'
+      context.fillRect(0, 0, canvas.width, canvas.height)
+      context.fillStyle = '#facc15'
+      context.fillRect((time / 24) % canvas.width, 8, 22, 26)
+      frame = requestAnimationFrame(draw)
+    }
+    draw(performance.now())
+    return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame)
+    }
+  }, [live])
   return (
     <LabStyled>
       <h1 className="lab__title">Marked container backdrop</h1>
       <p className="lab__hint">
-        Standalone glass samples the marked container CSS background and leaves descendants to
-        scenes.
+        Standalone glass samples marked container content on WebKit and Firefox. Gradients and
+        simple backgrounds stay on the CSS painter; nested DOM content uses the bounded snapshot
+        route.
       </p>
       <div className="lab__media-stage">
         <div
@@ -534,7 +944,34 @@ function ContainerLab() {
             variant === 'solid' ? 'lab__container-backdrop--solid' : ''
           }`}
           data-liquid-glass-backdrop=""
-        />
+          data-testid="container-backdrop"
+        >
+          <span className="lab__container-badge">Card content</span>
+          <span
+            className="lab__container-swatch"
+            data-testid="container-swatch"
+            style={{ backgroundColor: swatch }}
+          />
+          <svg
+            className="lab__container-icon"
+            viewBox="0 0 38 38"
+            xmlns="http://www.w3.org/2000/svg"
+            aria-hidden="true"
+          >
+            <circle cx="19" cy="19" r="16" fill="#22c55e" />
+            <circle cx="19" cy="19" r="7" fill="#f8fafc" />
+          </svg>
+          {live ? (
+            <canvas
+              ref={liveCanvasRef}
+              width={148}
+              height={84}
+              className="lab__container-live"
+              data-testid="container-live"
+              aria-hidden="true"
+            />
+          ) : null}
+        </div>
         <LiquidGlass
           {...GLASS_STUDIO_DEFAULTS}
           refThickness={26}
@@ -556,6 +993,221 @@ function ContainerLab() {
         >
           {variant === 'gradient' ? 'Use solid background' : 'Use gradient background'}
         </button>
+        <button
+          type="button"
+          className="lab__button"
+          onClick={() =>
+            setSwatch((value) => (value === '#e11d48' ? '#22c55e' : '#e11d48'))
+          }
+        >
+          Change child color
+        </button>
+        <button type="button" className="lab__button" onClick={() => setLive((value) => !value)}>
+          {live ? 'Stop live child' : 'Start live child'}
+        </button>
+      </div>
+    </LabStyled>
+  )
+}
+
+function CssCoverageShadowHost() {
+  const hostRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host || host.shadowRoot) return
+    const shadowRoot = host.attachShadow({ mode: 'open' })
+    const wrap = document.createElement('div')
+    wrap.setAttribute(
+      'style',
+      'display:flex;align-items:center;gap:16px;width:100%;height:100%;' +
+        'padding:0 24px;box-sizing:border-box'
+    )
+    const leaf = document.createElement('div')
+    leaf.setAttribute(
+      'style',
+      'width:128px;height:64px;border-radius:10px;background:#22c55e;' +
+        'color:#0f172a;font:700 14px/64px system-ui,sans-serif;text-align:center'
+    )
+    leaf.textContent = 'Shadow leaf'
+    const dot = document.createElement('div')
+    dot.setAttribute(
+      'style',
+      'width:48px;height:48px;border-radius:50%;background:#f59e0b;flex:none'
+    )
+    wrap.append(leaf, dot)
+    shadowRoot.append(wrap)
+  }, [])
+  return (
+    <div
+      ref={hostRef}
+      className="lab__css-coverage-fixture lab__css-coverage-shadow-dom"
+      data-testid="css-coverage-shadow-dom"
+    />
+  )
+}
+
+function CssCoverageLab() {
+  return (
+    <LabStyled>
+      <h1 className="lab__title">CSS coverage fixture</h1>
+      <p className="lab__hint">
+        Conic gradient background, gradient-stroked shadow text and a rounded green child behind
+        one standalone glass pane.
+      </p>
+      <div className="lab__media-stage">
+        <div
+          className="lab__media-source lab__css-coverage-source"
+          data-liquid-glass-backdrop=""
+          data-testid="css-coverage-source"
+        >
+          <span className="lab__css-coverage-text">CSS</span>
+          <span className="lab__css-coverage-pill" />
+        </div>
+        <LiquidGlass
+          {...GLASS_STUDIO_DEFAULTS}
+          refThickness={26}
+          refDistance={0.05}
+          shapeRadius={100}
+          shapeRoundness={2}
+          className="lab__media-pane"
+        >
+          CSS coverage
+        </LiquidGlass>
+      </div>
+      <div className="lab__css-coverage-fixtures">
+        <div>
+          <p className="lab__css-coverage-caption">Multi-layer mask</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-mask-layers"
+            data-testid="css-coverage-mask-layers"
+          />
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">Clip path</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-clip-path"
+            data-testid="css-coverage-clip-path"
+          />
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">Border image</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-border-image"
+            data-testid="css-coverage-border-image"
+            style={{
+              borderImageSource: `url("${BORDER_IMAGE_SOURCE}")`,
+              borderImageSlice: '20',
+              borderImageRepeat: 'stretch',
+              borderImageWidth: '14px',
+              borderWidth: '14px',
+              borderStyle: 'solid',
+              borderColor: '#0f172a',
+            }}
+          >
+            Border image
+          </div>
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">Border styles</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-border-styles"
+            data-testid="css-coverage-border-styles"
+          >
+            Border styles
+          </div>
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">Text decoration</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-text-decoration"
+            data-testid="css-coverage-text-decoration"
+          >
+            <span className="lab__css-coverage-decorated">Coverage</span>
+            <span className="lab__css-coverage-decorated-dotted">dotted underline</span>
+          </div>
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">Pseudo content</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-pseudo-content"
+            data-testid="css-coverage-pseudo-content"
+          >
+            pseudo
+          </div>
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">List marker</p>
+          <ul
+            className="lab__css-coverage-fixture lab__css-coverage-list-marker"
+            data-testid="css-coverage-list-marker"
+          >
+            <li>Alpha</li>
+            <li>Beta</li>
+            <li>Gamma</li>
+          </ul>
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">Leaf filter</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-leaf-filter"
+            data-testid="css-coverage-leaf-filter"
+          >
+            <div className="lab__css-coverage-leaf-filter-leaf" />
+          </div>
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">Leaf transform</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-leaf-transform"
+            data-testid="css-coverage-leaf-transform"
+          >
+            <div className="lab__css-coverage-leaf-transform-leaf" />
+          </div>
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">Container overflow</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-container-overflow"
+            data-testid="css-coverage-container-overflow"
+          >
+            <div className="lab__css-coverage-overflow-escaping" />
+            <div className="lab__css-coverage-overflow-clipped" />
+          </div>
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">Mix blend</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-mix-blend"
+            data-testid="css-coverage-mix-blend"
+          >
+            <div className="lab__css-coverage-mix-blend-leaf" />
+          </div>
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">Backdrop chain</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-backdrop-chain"
+            data-testid="css-coverage-backdrop-chain"
+          >
+            <div className="lab__css-coverage-backdrop-pane">Backdrop chain</div>
+          </div>
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">Shadow DOM</p>
+          <CssCoverageShadowHost />
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">Stacking</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-stacking"
+            data-testid="css-coverage-stacking"
+          >
+            <div className="lab__css-coverage-stacking-negative" />
+            <div className="lab__css-coverage-stacking-back" />
+            <div className="lab__css-coverage-stacking-front" />
+            <div className="lab__css-coverage-stacking-middle" />
+          </div>
+        </div>
       </div>
     </LabStyled>
   )
@@ -858,6 +1510,7 @@ function LabContent() {
   if (view === 'image') return <ImageLab />
   if (view === 'canvas') return <CanvasLab />
   if (view === 'container') return <ContainerLab />
+  if (view === 'css-coverage') return <CssCoverageLab />
   if (view === 'video') return <VideoLab />
   if (view === 'compare') return <CompareLab />
   return <ControlsLab />

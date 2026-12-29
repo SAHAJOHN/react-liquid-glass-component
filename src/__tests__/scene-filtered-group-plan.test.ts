@@ -105,6 +105,39 @@ describe('nested filtered group plan', () => {
     expect(result.item.items.map((item) => item.kind)).toEqual(['sprite', 'backdrop'])
   })
 
+  it('preserves valid ordered backdrop operations and rejects invalid ones', () => {
+    const input = inputs()
+    const mask = document.createElement('canvas')
+    mask.width = 1
+    mask.height = 1
+    const backdrop: SceneItem = {
+      kind: 'backdrop',
+      bitmap: mask,
+      rect: { x: 15, y: 25, width: 20, height: 10 },
+      space: 'document',
+      opacity: 1,
+      sigma: 2,
+      radius: 0,
+      filterOps: [
+        { kind: 'sepia', amount: 0.5 },
+        { kind: 'hue-rotate', amount: 45 },
+      ],
+    }
+    input.items.push(backdrop)
+    const result = planFilteredGroup(input)
+    expect(result.status).toBe('ready')
+    if (result.status === 'ready')
+      expect(result.item.items[1]).toMatchObject({
+        kind: 'backdrop',
+        filterOps: [
+          { kind: 'sepia', amount: 0.5 },
+          { kind: 'hue-rotate', amount: 45 },
+        ],
+      })
+    input.items[1] = { ...backdrop, filterOps: [{ kind: 'contrast', amount: 5 }] }
+    expect(planFilteredGroup(input)).toEqual({ status: 'unsupported' })
+  })
+
   it('rejects nonfinite clip geometry before treating it as non-cutting', () => {
     const input = inputs()
     input.items[0]!.clips = [

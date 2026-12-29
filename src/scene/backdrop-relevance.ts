@@ -1,4 +1,4 @@
-import { parseBackdropFilter } from './backdrop-filter'
+import { parseBackdropFilterChain } from './backdrop-filter'
 import { isSupportedIndividualTranslate } from './translate'
 import { isEmptyLegacyClip } from './clip-geometry'
 import type { SceneFrame, SceneRect } from './types'
@@ -227,7 +227,7 @@ export function expandBackdropRelevance({
           if (rect.width < 0 || rect.height < 0) return false
           if (rect.width > 0 && rect.height > 0) {
             if (!validRect(rect) || layers.length >= MAX_LAYERS) return false
-            const parsed = value === null ? null : parseBackdropFilter(value)
+            const parsed = value === null ? null : parseBackdropFilterChain(value)
             const halo =
               parsed && translationOnly(element)
                 ? {

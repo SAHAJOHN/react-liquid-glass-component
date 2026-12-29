@@ -1,3 +1,4 @@
+import { isSupportedBackdropOps } from './backdrop-filter'
 import { roundedClipContainsRect } from './clip-geometry'
 import { MAX_SCENE_CLIPS, sceneClips } from './clip-stack'
 import { planSpriteBlur } from './sprite-blur-pass'
@@ -120,6 +121,15 @@ function planFilteredGroupAtScale(input: FilteredGroupPlanInput): FilteredGroupA
         item.sigma < 0 ||
         !Number.isFinite(item.radius) ||
         item.radius < 0 ||
+        (item.filterOps !== undefined && !isSupportedBackdropOps(item.filterOps)) ||
+        (item.filterSaturation !== undefined &&
+          (!Number.isFinite(item.filterSaturation) ||
+            item.filterSaturation < 0 ||
+            item.filterSaturation > 4)) ||
+        (item.filterBrightness !== undefined &&
+          (!Number.isFinite(item.filterBrightness) ||
+            item.filterBrightness < 0 ||
+            item.filterBrightness > 4)) ||
         item.bitmap.width <= 0 ||
         item.bitmap.height <= 0)
     )

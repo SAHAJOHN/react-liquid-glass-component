@@ -31,7 +31,18 @@ function fixture(overrides: Record<string, string> = {}) {
   const values = { ...defaults, ...overrides }
   const style = document.createElement('div').style
   vi.spyOn(style, 'getPropertyValue').mockImplementation((name) => values[name] ?? '')
-  const context = { setTransform: vi.fn() }
+  const context = {
+    setTransform: vi.fn(),
+    scale: vi.fn(),
+    save: vi.fn(),
+    restore: vi.fn(),
+    beginPath: vi.fn(),
+    rect: vi.fn(),
+    clip: vi.fn(),
+    translate: vi.fn(),
+    drawImage: vi.fn(),
+    globalCompositeOperation: 'source-over',
+  }
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
     context as unknown as CanvasRenderingContext2D
   )
@@ -86,7 +97,6 @@ describe('backdrop alpha mask', () => {
   })
 
   it.each([
-    'radial-gradient(black, transparent)',
     'linear-gradient(black, transparent), linear-gradient(black, transparent)',
     'linear-gradient(black -20%, transparent 100%)',
     'linear-gradient(black 0%, transparent 120%)',
@@ -97,6 +107,14 @@ describe('backdrop alpha mask', () => {
     const { style } = fixture({ 'mask-image': value, '-webkit-mask-image': value })
     expect(paintBackdropMask(style, 100, 40, 1)).toBeNull()
   })
+
+  it.each(['radial-gradient(black, transparent)', 'conic-gradient(black, transparent)'])(
+    'accepts supported non-linear mask gradient: %s',
+    (value) => {
+      const { style } = fixture({ 'mask-image': value, '-webkit-mask-image': value })
+      expect(paintBackdropMask(style, 100, 40, 1)).not.toBeNull()
+    }
+  )
 
   it('rejects unsafe dimensions and unsupported gradients', () => {
     const { style } = fixture()

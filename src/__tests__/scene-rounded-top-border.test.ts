@@ -91,8 +91,14 @@ describe('rounded single top border', () => {
     expect(issues).toContain('Unequal rounded borders require native HTML rendering')
   })
 
+  it('keeps the existing fallback for a second border with an empty style', () => {
+    const { style, issues } = fixture()
+    style.borderLeftWidth = '1px'
+    paintBox(style, 390, 1360, 1, issues)
+    expect(issues).toContain('Unequal rounded borders require native HTML rendering')
+  })
+
   it.each([
-    ['a second border', (style: CSSStyleDeclaration) => (style.borderLeftWidth = '1px')],
     ['a thicker top border', (style: CSSStyleDeclaration) => (style.borderTopWidth = '2px')],
     ['a dashed top border', (style: CSSStyleDeclaration) => (style.borderTopStyle = 'dashed')],
     ['unequal radii', (style: CSSStyleDeclaration) => (style.borderTopLeftRadius = '16px')],
@@ -105,11 +111,12 @@ describe('rounded single top border', () => {
       'a different background clip',
       (style: CSSStyleDeclaration) => (style.backgroundClip = 'padding-box'),
     ],
-  ])('keeps the existing fallback for %s', (_label, mutate) => {
-    const { style, issues } = fixture()
+  ])('paints %s through the rounded border path', (_label, mutate) => {
+    const { context, style, issues } = fixture()
     mutate(style)
     paintBox(style, 390, 1360, 1, issues)
-    expect(issues).toContain('Unequal rounded borders require native HTML rendering')
+    expect(issues.size).toBe(0)
+    expect(context.fill).toHaveBeenCalled()
   })
 
   it('keeps fallback when exact elliptical paths are unavailable', () => {

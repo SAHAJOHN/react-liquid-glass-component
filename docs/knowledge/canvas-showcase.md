@@ -21,7 +21,8 @@ renders the same homepage panes as standalone `LiquidGlass` surfaces over the sa
 as a backdrop, using the SVG backdrop filter on Chromium and media optics WebGL on WebKit and
 Firefox. Both modes keep the same controls, layout, background motion and pause behavior.
 Per-glyph rotated DOM text remains unsupported inside `LiquidGlassScene` and falls back; curved
-text must be painted in canvas or supplied as an image.
+text must be painted in canvas or supplied as an image. Static proven leaf boxes and pseudo boxes
+paint 2D transforms through bounded sprites. Group transforms remain fallback.
 
 Managed surfaces accept the material props listed in the API reference. `GLASS_STUDIO_DEFAULTS`
 and `GLASS_STUDIO_RANGES` provide values to controls and reset actions. The center is flat by
@@ -33,8 +34,11 @@ default. `convexity` is optional. `shapeWidth` and `shapeHeight` are sizing alia
 The scene compiler supports text, inline styles, colors, gradients, borders, images, SVG,
 video, and canvas elements. It tracks layout, content, fonts, media, scroll, and supported
 translate, scale, and opacity animation. It also handles identity `blur(0px)`, supported 2D
-translations, one alpha-gradient backdrop mask, uniform-radius backdrop-blur cards, and static
-opacity groups when their geometry is safe.
+translations, static leaf 2D transforms through bounded sprites, advanced clip paths,
+multi-layer gradient masks, simple border images, dashed, dotted and double borders, static
+list markers, pseudo-element generated text, leaf color filters, extended backdrop chains, a
+proven open Shadow DOM subset, proven direct stacking order, one alpha-gradient backdrop mask,
+uniform-radius backdrop-blur cards, and static opacity groups when their geometry is safe.
 
 The default renderer owns one WebGL context and one composed frame. It reuses render targets and blur
 kernels between frames. The scheduler wakes for scrolling, media, animation, resize, and
@@ -65,9 +69,11 @@ The compiler can skip a fading group when all its flat paints and shadows miss e
 region. It remeasures the group on scroll. A nested fade inside the glass can use an isolated
 bitmap when there is no intervening mask and the clips can be applied safely.
 
-Arbitrary CSS filters, unsupported combinations of shadows and opacity, generated pseudo-content,
-luminance masks, rotation and perspective, iframes, Shadow DOM and complex nested clipping
-can trigger fallback. The original HTML stays visible. `onStatusChange` reports the reasons.
+Arbitrary CSS filters, unsupported combinations of shadows and opacity, unsupported generated
+pseudo-content, URL or complex masks, group transforms and perspective, group color filters,
+`mix-blend-mode`, iframes, closed Shadow DOM, cross-boundary stacking and complex nested clipping
+can trigger fallback. Proven subsets for pseudo content, leaf transforms, open Shadow DOM and
+direct stacking order paint through bounded paths. The original HTML stays visible. `onStatusChange` reports the reasons.
 Backdrop blur is fail-closed when its Gaussian sampling footprint reaches unavailable viewport
 pixels, and cross-origin media needs CORS.
 
@@ -127,13 +133,28 @@ fade, and four-edge blur.
 
 `/lab` exercises the packaged components and standalone paths without a scene wrapper:
 `?case=controls` (packaged controls), `?case=image` (marked image), `?case=container` (marked
-generic container CSS background with gradient and solid variants), `?case=canvas` (live marked
-canvas with FPS readout), `?case=video` (marked video from a 60fps captureStream source with
-display and video frame FPS readouts), `?case=scene` (static scene canvas) and `?case=compare`
-(side-by-side managed scene lens against standalone 2D optics over the same animated canvas and
-pane bounds, with a pause control that also respects reduced motion). The container case toggles
-the container background class to verify that standalone media optics refreshes on style changes
-and stops requesting frames when idle.
+generic container with gradient background, badge text, color-changing swatch, inline SVG, pseudo
+element, optional live child canvas and controls for background, child color and live child),
+`?case=css-coverage` (conic gradient, combined gradient/stroked/shadow text and rounded child),
+`?case=canvas` (live marked canvas with FPS readout), `?case=video` (marked video from a 60fps
+captureStream source with display and video frame FPS readouts), `?case=scene` (static scene
+canvas) and `?case=compare` (side-by-side managed scene lens against standalone 2D optics over
+the same animated canvas and pane bounds, with a pause control that also respects reduced
+motion). The container case verifies that standalone media optics refreshes on background class
+and child style changes, updates live child content, and stops requesting frames when idle or
+when the live child stops.
+
+The container verification lever is `web/scripts/verify-container-backdrop.mjs`. It bundles the
+capture module with esbuild and checks route selection, child pixels, mutation refresh, shared
+panes, CSS fast path, fallback cases, budgets, bounded overflow paint probes and live/static
+child sampling in Chromium. The CSS coverage lever is `web/scripts/verify-css-coverage.mjs`. It
+checks conic sectors, repeating gradient tiles, multiply background blending, combined text
+fill/stroke/shadow and gradient-clipped text, solid text decorations, clip-path
+inset/circle/ellipse/polygon/path/rect/xywh, radial and multi-layer masks, multiple text shadows,
+image and leaf color filters, border images, dashed borders, list markers, pseudo content, leaf
+transforms, extended backdrop chains, open Shadow DOM, stacking order and fallback checks. The
+local completion record shows 92 checks in Chromium. Final WebKit and Firefox results for the
+new paths stay unverified until the lead browser matrix completes.
 
 ## Verification
 

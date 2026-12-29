@@ -132,7 +132,16 @@ vi.mock('../scene/backdrop-mask', () => ({
 }))
 
 const supported = 'blur(12px) saturate(1.8) brightness(1.1)'
-const expected = { kind: 'backdrop', sigma: 12, filterSaturation: 1.8, filterBrightness: 1.1 }
+const expected = {
+  kind: 'backdrop',
+  sigma: 12,
+  filterSaturation: 1.8,
+  filterBrightness: 1.1,
+  filterOps: [
+    { kind: 'saturate', amount: 1.8 },
+    { kind: 'brightness', amount: 1.1 },
+  ],
+}
 
 describe('backdrop filter chain compiler integration', () => {
   it('emits all filter parameters before an unmasked card and its content', () => {
@@ -183,11 +192,48 @@ describe('backdrop filter chain compiler integration', () => {
     compiler.dispose()
   })
 
+  it('emits reversed legacy operations in written order without legacy fields', () => {
+    const { root, cardStyle, compiler } = fixture()
+    cardStyle.value.backdropFilter = 'blur(12px) brightness(1.1) saturate(1.8)'
+    const result = compiler.compile(root, new Map(), frame, 'white', region)
+    expect(result.issues).not.toContain(filterError)
+    expect(result.scene.items[0]).toMatchObject({
+      kind: 'backdrop',
+      sigma: 12,
+      filterOps: [
+        { kind: 'brightness', amount: 1.1 },
+        { kind: 'saturate', amount: 1.8 },
+      ],
+    })
+    expect(result.scene.items[0]).not.toHaveProperty('filterSaturation')
+    compiler.dispose()
+  })
+
+  it('emits every extended color operation in written order', () => {
+    const { root, cardStyle, compiler } = fixture()
+    cardStyle.value.backdropFilter =
+      'blur(4px) contrast(1.2) grayscale(0.5) sepia(0.25) invert(0.1) hue-rotate(90deg)'
+    const result = compiler.compile(root, new Map(), frame, 'white', region)
+    expect(result.issues).not.toContain(filterError)
+    expect(result.scene.items[0]).toMatchObject({
+      kind: 'backdrop',
+      sigma: 4,
+      filterOps: [
+        { kind: 'contrast', amount: 1.2 },
+        { kind: 'grayscale', amount: 0.5 },
+        { kind: 'sepia', amount: 0.25 },
+        { kind: 'invert', amount: 0.1 },
+        { kind: 'hue-rotate', amount: 90 },
+      ],
+    })
+    compiler.dispose()
+  })
+
   it.each([
-    'blur(12px) brightness(1.1) saturate(1.8)',
     'url(#glass-filter) saturate(1.8)',
-    'blur(12px) contrast(1.2)',
     'blur(12px) saturate(1.8) brightness(4.1)',
+    'blur(12px) drop-shadow(0 0 2px black)',
+    `blur(12px) ${'saturate(1) '.repeat(9)}`,
   ])('keeps unsupported filter %s on the native path', (value) => {
     const { root, cardStyle, compiler } = fixture()
     cardStyle.value.backdropFilter = value
@@ -214,6 +260,23 @@ describe('backdrop filter chain compiler integration', () => {
     const result = compiler.compile(root, new Map(), frame, 'white', region)
     expect(result.issues).toContain(filterError)
     expect(result.scene.items.some((item) => item.kind === 'backdrop')).toBe(false)
+    compiler.dispose()
+  })
+
+  it('keeps a group color filter on the native path', () => {
+    const { root, wrapperStyle, compiler } = fixture()
+    wrapperStyle.value.filter = 'grayscale(1)'
+    const result = compiler.compile(root, new Map(), frame, 'white', region)
+    expect(result.issues).toContain(filterError)
+    expect(result.scene.items.some((item) => item.kind === 'filtered-group')).toBe(false)
+    compiler.dispose()
+  })
+
+  it('keeps mix-blend-mode on the native path', () => {
+    const { root, cardStyle, compiler } = fixture()
+    cardStyle.value.mixBlendMode = 'multiply'
+    const result = compiler.compile(root, new Map(), frame, 'white', region)
+    expect(result.issues).toContain('CSS blend modes require native HTML rendering')
     compiler.dispose()
   })
 
