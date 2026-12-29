@@ -54,18 +54,17 @@ repeat the root build/sync step. The sync updates only `dist/`; if the library's
 `package.json` exports or version change, reinstall the local dependency and verify the
 installed `package.json` reflects those changes as well.
 
-The current published release is `0.5.0` and includes the managed scene, Studio material
+The current published release is `0.6.0` and includes the managed scene, Studio material
 exports, interactive glare, layered foreground experiments, the `maxCanvasPixels` scene budget,
 `ScrollEdge`, packaged `SegmentedControl` and `TabBar`, standalone media optics for WebKit and
-Firefox, generic container CSS background sampling and the static canvas ancestor contract. The
-local working tree adds bounded scene-compiler snapshots for marked generic containers, shared
-container snapshot storage, live child invalidation and the container verification script, plus
-conic/repeating gradients, layered gradient geometry, four-value background positions, `space`
-and `round` repeats, `calc()` gradient stops, background blend modes, advanced clip-path and
-legacy clip support, multi-layer gradient masks, combined text shadows/strokes/gradient fills
-and solid text decorations, simple border-image slices, dashed, dotted and double borders,
-unequal rounded border widths, static list markers, pseudo-element generated text and single
-URL backgrounds, leaf element color filters, static leaf transforms, extended backdrop-filter
+Firefox, bounded scene-compiler snapshots for marked generic containers, shared container
+snapshot storage, live child invalidation, the container verification script, conic and
+repeating gradients, layered gradient geometry, four-value background positions, `space` and
+`round` repeats, `calc()` gradient stops, background blend modes, advanced clip-path and legacy
+clip support, multi-layer gradient masks, combined text shadows/strokes/gradient fills and
+solid text decorations, simple border-image slices, dashed, dotted and double borders, unequal
+rounded border widths, static list markers, pseudo-element generated text and single URL
+backgrounds, leaf element color filters, static leaf transforms, extended backdrop-filter
 chains, a proven open Shadow DOM subset, proven direct stacking order, bounded container
 overflow paint bounds with region-aware sampling, and the CSS coverage fixture. Group color
 filters, `mix-blend-mode`, group transforms, URL or complex masks, custom list markers, rich

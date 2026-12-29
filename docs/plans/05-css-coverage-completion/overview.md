@@ -1,7 +1,7 @@
 # CSS coverage completion plan
 
 Date: 2026-12-29
-Status: implemented locally. Chromium and Playwright WebKit verified; Firefox unverified. No release, commit, push or deploy has been made under this plan.
+Status: published as `0.6.0` on 2026-12-29. Chromium and Playwright WebKit verified; Firefox unverified. No deploy has been performed.
 
 ## Context
 

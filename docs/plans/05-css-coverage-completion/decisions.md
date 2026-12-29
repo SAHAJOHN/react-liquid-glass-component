@@ -1,7 +1,7 @@
 # Plan 05 final decision summary
 
 Date: 2026-12-29
-Status: implemented locally. Chromium and Playwright WebKit verified; Firefox unverified.
+Status: published as `0.6.0` on 2026-12-29. Chromium and Playwright WebKit verified; Firefox unverified.
 
 This record closes plan 05 at the local level. It summarizes plans 03, 04 and 05 coverage. It
 does not record a release. No commit, push, publish or deploy was made under this plan.
@@ -92,3 +92,16 @@ prove real iPhone thermal behavior.
 
 Bundle deltas and browser workload numbers are informational only. Thresholds were removed by
 user order on 2026-12-29. No gate rule was added or restored.
+
+
+## Release 0.6.0
+
+- Published `react-liquid-glass-component@0.6.0` on 2026-12-29 via npm web login and passkey
+  authentication.
+- Registry shasum `2e6767641c6a97146defd890246b00967a78acc5`, 17 tarball files, zero runtime
+  dependencies, `AGENT-GUIDE.md` included.
+- Pre-publish checks: 170 test files and 2123 tests, typecheck, lint, build, dist contract and
+  `npm pack --dry-run` passed.
+- `web/package.json` updated from `0.5.0` to `0.6.0`, `web/yarn.lock` refreshed, `yarn lint` and
+  `yarn build --webpack` passed.
+- No deploy was performed.
