@@ -481,6 +481,44 @@ describe('compiler pseudo content integration', () => {
     compiler.dispose()
   })
 
+  it('paints supported decorated pseudo text and repaints when decoration changes', () => {
+    const { root, compiler, context, pseudoBefore } = fixture({
+      targetOverrides: { 'background-color': 'rgb(255, 0, 0)' },
+      pseudoBefore: {
+        ...pseudoTextOverrides,
+        'text-decoration-line': 'underline',
+        'text-decoration-style': 'dotted',
+        'text-decoration-color': 'rgb(0, 255, 0)',
+      },
+      targetRect: new DOMRect(40, 80, 200, 100),
+      clientSize: { width: 200, height: 100 },
+    })
+    const first = compiler.compile(root, new Map(), frame, 'white')
+    expect(first.issues).not.toContain(generatedContentError)
+    expect(first.issues).not.toContain(
+      'Decorated pseudo-element generated text requires native HTML rendering'
+    )
+    const firstSprite = first.scene.items.find(
+      (item) => item.kind === 'sprite' && item.bitmap.dataset.source === 'rgb(0, 255, 0)'
+    )
+    expect(firstSprite).toBeDefined()
+    expect(context.fillRect.mock.calls.length).toBeGreaterThan(0)
+    const boxCalls = vi.mocked(paintBox).mock.calls.length
+    const decorationCalls = context.fillRect.mock.calls.length
+    pseudoBefore.textDecorationColor = 'rgb(255, 0, 0)'
+    const second = compiler.compile(root, new Map(), frame, 'white')
+    expect(second.issues).not.toContain(generatedContentError)
+    const secondSprite = second.scene.items.find(
+      (item) => item.kind === 'sprite' && item.bitmap.dataset.source === 'rgb(0, 255, 0)'
+    )
+    const spriteBitmap = (item: SceneItem | undefined) =>
+      item?.kind === 'sprite' ? item.bitmap : undefined
+    expect(spriteBitmap(secondSprite)).not.toBe(spriteBitmap(firstSprite))
+    expect(vi.mocked(paintBox).mock.calls.length).toBeGreaterThan(boxCalls)
+    expect(context.fillRect.mock.calls.length).toBeGreaterThan(decorationCalls)
+    compiler.dispose()
+  })
+
   it('repaints pseudo content when only the generated text changes', () => {
     const { root, compiler, context, pseudoBefore } = fixture({
       targetOverrides: { 'background-color': 'rgb(255, 0, 0)' },
@@ -648,18 +686,41 @@ describe('compiler text decoration integration', () => {
     compiler.dispose()
   })
 
-  it('keeps wavy decorations beside a text effect on fallback', () => {
-    const { root, compiler } = fixture({
+  it('paints wavy decorations beside a text effect', () => {
+    const { root, compiler, context } = fixture({
       text: 'Hi',
       targetOverrides: {
         'text-shadow': 'rgb(0, 0, 255) 1px 1px 2px',
         'text-decoration-line': 'underline',
         'text-decoration-style': 'wavy',
+        'text-decoration-thickness': '2px',
+        'text-decoration-color': 'rgb(255, 0, 0)',
       },
     })
     const result = compiler.compile(root, new Map(), frame, 'white')
-    expect(result.issues).toContain('CSS text shadows require native HTML rendering')
+    expect(result.issues).not.toContain('CSS text shadows require native HTML rendering')
+    expect(result.scene.items.some((item) => item.kind === 'sprite')).toBe(true)
+    expect(context.stroke).toHaveBeenCalled()
     compiler.dispose()
+  })
+
+  it('paints dashed and dotted plain decorations with segmented geometry', () => {
+    for (const style of ['dashed', 'dotted'] as const) {
+      const { root, compiler, context } = fixture({
+        text: 'Hi',
+        targetOverrides: {
+          'text-decoration-line': 'underline',
+          'text-decoration-style': style,
+          'text-decoration-thickness': '2px',
+          'text-decoration-color': 'rgb(255, 0, 0)',
+          'text-underline-offset': '3px',
+        },
+      })
+      const result = compiler.compile(root, new Map(), frame, 'white')
+      expect(result.issues).toEqual([])
+      expect(context.fillRect.mock.calls.length).toBeGreaterThan(1)
+      compiler.dispose()
+    }
   })
 })
 

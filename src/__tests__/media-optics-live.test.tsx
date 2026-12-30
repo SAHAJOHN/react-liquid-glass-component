@@ -1,5 +1,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { setStandaloneOpticsRuntimeForTests } from '../standalone-optics-loader'
+import * as backdropModule from '../container-backdrop'
 import { useMediaOptics, type MediaOpticsOptions } from '../media-optics'
 import * as refraction from '../webgl-refraction'
 import type { BackdropSource } from '../backdrop-target'
@@ -77,6 +79,14 @@ describe('live media optics', () => {
     })
 
   beforeEach(() => {
+    setStandaloneOpticsRuntimeForTests({
+      createWebGLRefraction: (
+        ...args: Parameters<typeof refraction.createWebGLRefraction>
+      ) => refraction.createWebGLRefraction(...args),
+      createContainerBackdropPainter: (
+        ...args: Parameters<typeof backdropModule.createContainerBackdropPainter>
+      ) => backdropModule.createContainerBackdropPainter(...args),
+    } as never)
     render.mockClear()
     dispose.mockClear()
     callbacks = new Map()

@@ -9,6 +9,7 @@ import {
 } from '../scene/matrix4'
 import {
   planProjectedPlane,
+  planProjectedPlaneFragment,
   translateProjectedPlanePlan,
   type ProjectedPlanePlan,
 } from '../scene/projected-plane-plan'
@@ -271,5 +272,129 @@ describe('projected plane planner', () => {
     const after = shifted.inverseHomography
     expect(after).not.toEqual(before)
     expect(translateProjectedPlanePlan(original, Number.NaN, 0)).toBeNull()
+  })
+})
+
+
+describe('projected plane local polygons and fragments', () => {
+  it('projects an explicit convex local polygon list', () => {
+    const triangle = [
+      { x: 0, y: 0 },
+      { x: 80, y: 0 },
+      { x: 0, y: 60 },
+    ]
+    const result = ready(plan({ transform: 'rotateY(20deg)' }, { localPolygons: [triangle] }))
+    expect(result.clippedPolygons).toHaveLength(1)
+    expect(result.clippedPolygons[0]?.vertices.length).toBeGreaterThanOrEqual(3)
+    const rect = ready(plan({ transform: 'rotateY(20deg)' }))
+    expect(rect.projectedBounds.width).toBeGreaterThan(result.projectedBounds.width - 0.001)
+    expect(result.localBounds).toEqual(localBounds)
+    expect(result.sourceRect).toEqual(bounds)
+  })
+
+  it('rejects invalid local polygon lists', () => {
+    expect(
+      unsupportedReason(plan({ transform: 'rotateY(20deg)' }, { localPolygons: [] }))
+    ).toBe('invalid-input')
+    expect(
+      unsupportedReason(
+        plan(
+          { transform: 'rotateY(20deg)' },
+          { localPolygons: [[{ x: 0, y: 0 }, { x: 10, y: 0 }]] }
+        )
+      )
+    ).toBe('invalid-input')
+    expect(
+      unsupportedReason(
+        plan(
+          { transform: 'rotateY(20deg)' },
+          {
+            localPolygons: [
+              [
+                { x: 0, y: 0 },
+                { x: 200, y: 0 },
+                { x: 0, y: 20 },
+              ],
+            ],
+          }
+        )
+      )
+    ).toBe('invalid-bounds')
+    expect(
+      unsupportedReason(
+        plan(
+          { transform: 'rotateY(20deg)' },
+          {
+            localPolygons: [
+              [
+                { x: 0, y: 0 },
+                { x: 10, y: 0 },
+                { x: 20, y: 0 },
+              ],
+            ],
+          }
+        )
+      )
+    ).toBe('invalid-bounds')
+  })
+
+  it('replans a local fragment with the source texture and matrix', () => {
+    const source = ready(plan({ transform: 'perspective(400px) rotateY(20deg)' }))
+    const polygon = [
+      { x: 0, y: 0 },
+      { x: 40, y: 0 },
+      { x: 40, y: 60 },
+      { x: 0, y: 60 },
+    ]
+    const fragment = planProjectedPlaneFragment(source, polygon)
+    expect(fragment.status).toBe('ready')
+    if (fragment.status !== 'ready') return
+    expect(fragment.matrix).toEqual(source.matrix)
+    expect(fragment.inverseHomography).toEqual(source.inverseHomography)
+    expect(fragment.sourceRect).toEqual(source.sourceRect)
+    expect(fragment.localBounds).toEqual(source.localBounds)
+    expect(fragment.textureWidth).toBe(source.textureWidth)
+    expect(fragment.textureHeight).toBe(source.textureHeight)
+    expect(fragment.clippedPolygons).toHaveLength(1)
+    expect(fragment.budgets.projectedPixels).toBeLessThanOrEqual(source.budgets.projectedPixels)
+    expect(fragment.facing).toBe(source.facing)
+  })
+
+  it('fails closed for invalid, near-plane and over-budget fragments', () => {
+    const source = ready(plan({ transform: 'rotateY(20deg)' }))
+    expect(planProjectedPlaneFragment(null as never, [{ x: 0, y: 0 }]).status).toBe('unsupported')
+    expect(
+      planProjectedPlaneFragment(source, [
+        { x: 0, y: 0 },
+        { x: 10, y: 0 },
+      ]).status
+    ).toBe('unsupported')
+    expect(
+      planProjectedPlaneFragment(source, [
+        { x: 0, y: 0 },
+        { x: 100, y: 0 },
+        { x: 0, y: 20 },
+      ]).status
+    ).toBe('unsupported')
+    const overBudget = planProjectedPlaneFragment(
+      source,
+      [
+        { x: 0, y: 0 },
+        { x: 80, y: 0 },
+        { x: 0, y: 60 },
+      ],
+      { maxPixels: 1 }
+    )
+    expect(overBudget.status).toBe('unsupported')
+    if (overBudget.status === 'unsupported') expect(overBudget.reason).toBe('over-budget')
+    const near = plan({ transform: 'perspective(100px) translateZ(96px)' })
+    if (near.status === 'ready') {
+      const nearFragment = planProjectedPlaneFragment(near, [
+        { x: 0, y: 0 },
+        { x: 80, y: 0 },
+        { x: 0, y: 60 },
+      ])
+      expect(nearFragment.status).toBe('unsupported')
+    }
   })
 })

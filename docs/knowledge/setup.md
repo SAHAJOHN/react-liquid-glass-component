@@ -3,7 +3,7 @@ title: 'Setup & Workflow'
 project: 'react-liquid-glass-component'
 type: 'reference'
 status: '✅ Active'
-last_updated: '2026-12-29'
+last_updated: '2026-12-30'
 ai_context: 'Development setup, build pipeline, testing, dist contract checks, and npm publish workflow for react-liquid-glass-component.'
 related:
   - 'architecture'
@@ -54,7 +54,8 @@ repeat the root build/sync step. The sync updates only `dist/`; if the library's
 `package.json` exports or version change, reinstall the local dependency and verify the
 installed `package.json` reflects those changes as well.
 
-The current published release is `0.6.0` and includes the managed scene, Studio material
+The package version in this release candidate is `0.7.0`. The latest published release is
+`0.6.0` until the npm publish gate runs. Version `0.7.0` includes the managed scene, Studio material
 exports, interactive glare, layered foreground experiments, the `maxCanvasPixels` scene budget,
 `ScrollEdge`, packaged `SegmentedControl` and `TabBar`, standalone media optics for WebKit and
 Firefox, bounded scene-compiler snapshots for marked generic containers, shared container
@@ -62,9 +63,8 @@ snapshot storage, live child invalidation, the container verification script, co
 repeating gradients, layered gradient geometry, four-value background positions, `space` and
 `round` repeats, `calc()` gradient stops, background blend modes, advanced clip-path and legacy
 clip support, multi-layer gradient masks, combined text shadows/strokes/gradient fills and
-solid text decorations, simple border-image slices, dashed, dotted and double borders, unequal
-rounded border widths, static list markers, pseudo-element generated text and single URL
-backgrounds, leaf element color filters, static leaf transforms, extended backdrop-filter
+solid, dotted, dashed and wavy text decorations, simple border-image slices including `round` and `space` repeats, dashed, dotted and double borders, unequal
+rounded border widths, static list markers including decimal-leading-zero, Greek and lower/upper latin aliases, pseudo-element generated text with bounded strings, escapes and supported decorations and single URL backgrounds with supported size, position and repeat modes, leaf element color filters, static leaf transforms, extended backdrop-filter
 chains, a proven open Shadow DOM subset, proven direct stacking order, bounded container
 overflow paint bounds with region-aware sampling, and the CSS coverage fixture. Group color
 filters, `mix-blend-mode`, group transforms, URL or complex masks, custom list markers, rich
@@ -235,24 +235,72 @@ No source files, configs, or demos are included. Runtime `dependencies` stays em
 - [ ] `cd web && node scripts/verify-responsive-pages.mjs <url>` — responsive checks pass
 - [ ] `node scripts/perf-gate.mjs bundle --baseline <published-version> --out <tmp>/bundle.json` — record bundle delta as informational
 
-## 3D coverage verification
+## Browser verification matrix
 
-Run the 3D coverage lever from `web/`: `node scripts/verify-3d-coverage.mjs`
-(Chromium via agent-browser). Playwright WebKit runs the same verify function
-through the temporary runner used for engine parity. Root checks are
-`npm test`, `npm run typecheck`, `npm run lint`, `npm run build`,
-`node scripts/check-dist.mjs`; web checks are `yarn lint` and
-`yarn build --webpack`. No commit, push, publish or deploy happens without
-explicit order.
+Browser probes use a root dev-only `playwright` dependency. Install browser binaries once:
+
+```bash
+npx playwright install chromium webkit
+```
+
+Install Firefox as well for the optional Firefox matrix run:
+
+```bash
+npx playwright install firefox
+```
+
+Run the shared runner from `web/`:
+
+```bash
+node scripts/verify-browser-matrix.mjs --engine chromium
+node scripts/verify-browser-matrix.mjs --engine webkit
+node scripts/verify-browser-matrix.mjs --engine chromium --only 3d-coverage,contained-scroll
+```
+
+Add `--only 3d-coverage,contained-scroll` for the scene scroll containment proof. The standalone
+contained scroll script is `cd web && node scripts/verify-contained-scroll.mjs`. It renders 2D
+and shared 3D managed scenes inside bordered 160px hosts and verifies absolute host-local canvases,
+content-box alignment, zero scene-frame events during scroll and stability after a non-scroll
+recompile. See the Scene canvas scroll containment invariants section in `AGENT-GUIDE.md` before
+changing scene canvas or projected 3D code.
+
+The runner writes structured JSON outside the repository with engine, probe name, checks, console
+and page errors, resource requests and duration. Existing standalone Chromium scripts keep
+working through agent-browser. `verify-lazy-3d.mjs` uses Playwright for Chromium and WebKit and
+no longer needs `PLAYWRIGHT_CORE_PATH`.
+
+Root checks are `npm test`, `npm run typecheck`, `npm run lint`, `npm run build`,
+`node scripts/check-dist.mjs`; web checks are `yarn lint` and `yarn build --webpack`. No commit,
+push, publish or deploy happens without explicit order.
+
+## CI workflows
+
+`.github/workflows/ci.yml` runs root checks on Node 22 and a demo job that downloads the freshly
+built root `dist/`, installs `web/` with `yarn install --frozen-lockfile`, syncs the dist into the
+installed package location, runs `yarn lint` and `LIQUID_GLASS_DIST_DIR=.next-ci yarn build
+--webpack`. The workflow contains no publish, deploy or secret steps.
+
+Local equivalents are the commands in this guide. The workflow was validated locally with a
+YAML parser, local command runs and a check for publish, deploy or secret steps. `actionlint` was
+unavailable locally. A GitHub-hosted run is required before claiming CI is green; current status is
+locally validated only.
+
+Firefox launches on macOS 27 through the runner's temporary `CFFIXED_USER_HOME` workaround and
+passes 3D coverage, CSS coverage, container backdrop, managed scene, contained scroll and lazy
+runtime probes. Run the browser matrix locally with `node scripts/verify-browser-matrix.mjs --engine chromium|webkit|firefox`.
+
+The manual real iPhone checklist is in `docs/knowledge/device-checklist.md`.
+A physical iPhone Chrome iOS 27.2.1 automatic run on 2026-12-30 recorded all
+automatic checks passing; manual checklist rows and Safari remain unverified.
+Headless runs never prove thermal behavior.
 
 ## Plan 09 lazy 3D runtime checks
 
 Run `cd web && node scripts/verify-lazy-3d.mjs` for Chromium and
-`node scripts/verify-lazy-3d.mjs --engine webkit` with `PLAYWRIGHT_CORE_PATH`
-set for WebKit. The probe bundles local source with code splitting and serves
-fixtures that prove 2D scenes and containers request no 3D chunk, 3D scenes and
-containers share one 3D chunk request, and forced failure reports an explicit
-reason with a working retry. Record report-only bundle splits with
+`node scripts/verify-lazy-3d.mjs --engine webkit` for WebKit. The probe bundles local source with
+code splitting and serves fixtures that prove 2D scenes and containers request no 3D chunk, 3D
+scenes and containers share one 3D chunk request, and forced failure reports an explicit reason
+with a working retry. Record report-only bundle splits with
 `node scripts/measure-lazy-split.mjs --out <tmp>/split.json` and
 `node scripts/perf-gate.mjs bundle --baseline 0.6.0 --out <tmp>/bundle.json`.
 No threshold or gate is attached.
@@ -264,10 +312,15 @@ src/__tests__/projected-plane-plan.test.ts
 src/__tests__/containing-block-3d.test.ts
 src/__tests__/projected-plane-cache.test.ts
 src/__tests__/scene-performance-diagnostics.test.ts` plus the full root and web
-checks. The 3D coverage lever now contains 72 checks covering intersecting-plane
-fallback, bounded near-plane crossing, nested preserve-3d projection, proven
-fixed/absolute containing blocks (positive and negative), projected plan/capture
-reuse counters and DOM mutation invalidation of a reused projected capture.
+checks. The 3D coverage lever now contains 141 checks covering sliced crossing
+preserve-3d planes, a three-plane fan, coplanar overlap, masked crossing planes,
+near-plane and over-budget slicing fallback, bounded near-plane crossing, nested
+preserve-3d projection, painted preserve-3d containers including border-image
+positive and unavailable source fallback, inner perspective fixed anchors
+(positive and negative), viewport-host fixed 3D roots with scroll stability,
+proven fixed/absolute containing blocks (positive and negative), projected
+plan/capture reuse counters and DOM mutation invalidation of a reused projected
+capture.
 The optional `?glassPerf=1` report exposes `cache.projectedPlanHits`,
 `cache.projectedPlanMisses`, `cache.projectedCaptureReuses` and
 `cache.projectedCaptureMisses` per session plus bounded `runtime3d.requests`,

@@ -1,5 +1,6 @@
 import {
   applyPoint4Raw,
+  clipPlanePolygon,
   clipPlaneQuad,
   MAT4_EPSILON,
   signedPolygonArea,
@@ -53,6 +54,8 @@ export interface ProjectedPlanePlanInput {
   perspectiveContext?: PerspectiveContext
   /** Optional preserve-3d ancestor transform in scene homogeneous coordinates. */
   parentMatrix?: Mat4
+  /** Optional convex local polygons for source texture fragments. Defaults to localBounds. */
+  localPolygons?: readonly (readonly Point2[])[]
   /** Optional scene-space clip rect applied when a quad crosses the near plane. */
   clipRect?: SceneRect
   rasterScale: number
@@ -225,6 +228,35 @@ export function planProjectedPlane(input: ProjectedPlanePlanInput): ProjectedPla
   if (!validRect(candidate.elementBounds) || !validRect(candidate.localBounds))
     return unsupported('invalid-bounds', sourceRect)
   if (!validRect(sourceCandidate)) return unsupported('invalid-bounds', sourceRect)
+  let localPolygons: readonly (readonly Point2[])[] | undefined
+  if (candidate.localPolygons !== undefined) {
+    if (!Array.isArray(candidate.localPolygons) || candidate.localPolygons.length === 0)
+      return unsupported('invalid-input', sourceRect)
+    if (candidate.localPolygons.length > 64) return unsupported('invalid-input', sourceRect)
+    const validated: (readonly Point2[])[] = []
+    for (const polygon of candidate.localPolygons) {
+      if (!Array.isArray(polygon) || polygon.length < 3 || polygon.length > 64)
+        return unsupported('invalid-input', sourceRect)
+      const points: Point2[] = []
+      for (const point of polygon) {
+        if (
+          !point ||
+          !Number.isFinite(point.x) ||
+          !Number.isFinite(point.y) ||
+          point.x < candidate.localBounds.x - 1e-6 ||
+          point.x > candidate.localBounds.x + candidate.localBounds.width + 1e-6 ||
+          point.y < candidate.localBounds.y - 1e-6 ||
+          point.y > candidate.localBounds.y + candidate.localBounds.height + 1e-6
+        )
+          return unsupported('invalid-bounds', sourceRect)
+        points.push({ x: point.x, y: point.y })
+      }
+      if (Math.abs(signedPolygonArea(points)) <= 1e-9)
+        return unsupported('invalid-bounds', sourceRect)
+      validated.push(points)
+    }
+    localPolygons = validated
+  }
   const transform = candidate.transform
   if (!transform || transform.status !== 'ready')
     return unsupported('invalid-transform', sourceRect)
@@ -282,35 +314,66 @@ export function planProjectedPlane(input: ProjectedPlanePlanInput): ProjectedPla
   if (!inverseHomography || !isFiniteMat3(inverseHomography))
     return unsupported('singular-transform', sourceRect)
 
-  const clipped = clipPlaneQuad(matrix, candidate.localBounds)
-  if (!clipped) return unsupported('near-plane', sourceRect)
-  let polygons: readonly NearClipPolygon[] = [clipped]
-  const rawCorners: Array<[number, number]> = [
-    [candidate.localBounds.x, candidate.localBounds.y],
-    [candidate.localBounds.x + candidate.localBounds.width, candidate.localBounds.y],
-    [
-      candidate.localBounds.x + candidate.localBounds.width,
-      candidate.localBounds.y + candidate.localBounds.height,
-    ],
-    [candidate.localBounds.x, candidate.localBounds.y + candidate.localBounds.height],
-  ]
-  const nearClipped = rawCorners.some(([x, y]) => {
-    const point = applyPoint4Raw(matrix, x, y, 0)
-    return !point || point.w < MAT4_EPSILON
-  })
-  if (nearClipped && clipRect) {
-    const vertices = clipPolygonToRect(clipped.vertices, clipRect)
-    if (vertices.length < 3) return unsupported('near-plane', sourceRect)
-    const signedArea = signedPolygonArea(vertices)
-    if (!Number.isFinite(signedArea) || Math.abs(signedArea) <= 1e-9)
-      return unsupported('near-plane', sourceRect)
-    polygons = [
-      {
-        vertices,
-        winding: signedArea > 0 ? 'positive' : 'negative',
-        area: Math.abs(signedArea),
-      },
+  let polygons: readonly NearClipPolygon[]
+  let nearClipped: boolean
+  if (localPolygons === undefined) {
+    const clipped = clipPlaneQuad(matrix, candidate.localBounds)
+    if (!clipped) return unsupported('near-plane', sourceRect)
+    polygons = [clipped]
+    const rawCorners: Array<[number, number]> = [
+      [candidate.localBounds.x, candidate.localBounds.y],
+      [candidate.localBounds.x + candidate.localBounds.width, candidate.localBounds.y],
+      [
+        candidate.localBounds.x + candidate.localBounds.width,
+        candidate.localBounds.y + candidate.localBounds.height,
+      ],
+      [candidate.localBounds.x, candidate.localBounds.y + candidate.localBounds.height],
     ]
+    nearClipped = rawCorners.some(([x, y]) => {
+      const point = applyPoint4Raw(matrix, x, y, 0)
+      return !point || point.w < MAT4_EPSILON
+    })
+    if (nearClipped && clipRect) {
+      const vertices = clipPolygonToRect(clipped.vertices, clipRect)
+      if (vertices.length < 3) return unsupported('near-plane', sourceRect)
+      const signedArea = signedPolygonArea(vertices)
+      if (!Number.isFinite(signedArea) || Math.abs(signedArea) <= 1e-9)
+        return unsupported('near-plane', sourceRect)
+      polygons = [
+        {
+          vertices,
+          winding: signedArea > 0 ? 'positive' : 'negative',
+          area: Math.abs(signedArea),
+        },
+      ]
+    }
+  } else {
+    const clippedPolygons: NearClipPolygon[] = []
+    nearClipped = false
+    for (const polygon of localPolygons) {
+      for (const vertex of polygon) {
+        const point = applyPoint4Raw(matrix, vertex.x, vertex.y, 0)
+        if (!point || !Number.isFinite(point.w)) return unsupported('non-finite', sourceRect)
+        if (point.w < MAT4_EPSILON) nearClipped = true
+      }
+      const clipped = clipPlanePolygon(matrix, polygon)
+      if (!clipped) continue
+      if (nearClipped && clipRect) {
+        const vertices = clipPolygonToRect(clipped.vertices, clipRect)
+        if (vertices.length < 3) continue
+        const signedArea = signedPolygonArea(vertices)
+        if (!Number.isFinite(signedArea) || Math.abs(signedArea) <= 1e-9) continue
+        clippedPolygons.push({
+          vertices,
+          winding: signedArea > 0 ? 'positive' : 'negative',
+          area: Math.abs(signedArea),
+        })
+      } else {
+        clippedPolygons.push(clipped)
+      }
+    }
+    if (clippedPolygons.length === 0) return unsupported('near-plane', sourceRect)
+    polygons = clippedPolygons
   }
   const projectedBounds = projectedBoundsFromPolygons(polygons)
   if (!projectedBounds) return unsupported('non-finite', sourceRect)
@@ -358,6 +421,150 @@ export function planProjectedPlane(input: ProjectedPlanePlanInput): ProjectedPla
       Math.abs(transform.matrix[13] ?? 0) > 1e-9 ||
       Math.abs(transform.matrix[14] ?? 0) > 1e-9 ||
       Math.abs((transform.matrix[15] ?? 1) - 1) > 1e-9,
+    budgets: {
+      textureWidth,
+      textureHeight,
+      texturePixels,
+      projectedWidth,
+      projectedHeight,
+      projectedPixels,
+      extraTargetPixels,
+    },
+  }
+}
+
+export interface ProjectedPlaneFragmentOptions {
+  maxTextureSize?: number
+  maxPixels?: number
+  extraTargetPixels?: number
+}
+
+export interface ProjectedPlaneFragmentSource {
+  sourceRect: SceneRect
+  localBounds: SceneRect
+  matrix: Mat4
+  homography: Mat3
+  inverseHomography: Mat3
+  clippedPolygons: readonly NearClipPolygon[]
+  projectedBounds: SceneRect
+  facing: PlaneFacing
+  visibleForBackface: boolean
+  mask?: { bitmap: HTMLCanvasElement; rect: SceneRect }
+  rasterScale?: number
+  textureWidth?: number
+  textureHeight?: number
+  budgets?: ProjectedPlaneBudgets
+  usedPerspective?: boolean
+}
+
+/**
+ * Re-plans one local convex fragment from a ready projected plane while
+ * keeping the source texture, local bounds, homography and matrix. Fails
+ * closed for near-clipped, invalid or over-budget fragments.
+ */
+export function planProjectedPlaneFragment(
+  source: ProjectedPlaneFragmentSource,
+  polygon: readonly Point2[],
+  options: ProjectedPlaneFragmentOptions = {}
+): ProjectedPlaneReadyPlan | ProjectedPlaneUnsupportedPlan {
+  const sourceRect = source?.sourceRect ?? { x: 0, y: 0, width: 0, height: 0 }
+  if (
+    !source ||
+    typeof source !== 'object' ||
+    !isFiniteMat4(source.matrix) ||
+    !validRect(source.localBounds) ||
+    !validRect(source.sourceRect) ||
+    !Array.isArray(source.inverseHomography) ||
+    source.inverseHomography.length !== 9 ||
+    !source.inverseHomography.every(Number.isFinite) ||
+    !Array.isArray(polygon) ||
+    polygon.length < 3 ||
+    polygon.length > 64
+  )
+    return unsupported('invalid-input', sourceRect)
+  const cleaned: Point2[] = []
+  for (const point of polygon) {
+    if (
+      !point ||
+      !Number.isFinite(point.x) ||
+      !Number.isFinite(point.y) ||
+      point.x < source.localBounds.x - 1e-6 ||
+      point.x > source.localBounds.x + source.localBounds.width + 1e-6 ||
+      point.y < source.localBounds.y - 1e-6 ||
+      point.y > source.localBounds.y + source.localBounds.height + 1e-6
+    )
+      return unsupported('invalid-bounds', sourceRect)
+    cleaned.push({ x: point.x, y: point.y })
+  }
+  if (Math.abs(signedPolygonArea(cleaned)) <= 1e-9) return unsupported('invalid-bounds', sourceRect)
+  let nearClipped = false
+  for (const point of cleaned) {
+    const raw = applyPoint4Raw(source.matrix, point.x, point.y, 0)
+    if (!raw || !Number.isFinite(raw.w)) return unsupported('non-finite', sourceRect)
+    if (raw.w < MAT4_EPSILON) nearClipped = true
+  }
+  if (nearClipped) return unsupported('near-plane', sourceRect)
+  const clipped = clipPlanePolygon(source.matrix, cleaned)
+  if (!clipped) return unsupported('near-plane', sourceRect)
+  const polygons: readonly NearClipPolygon[] = [clipped]
+  const projectedBounds = projectedBoundsFromPolygons(polygons)
+  if (!projectedBounds) return unsupported('non-finite', sourceRect)
+  const facing = planeFacingForPolygons(polygons)
+  const rasterScale =
+    typeof source.rasterScale === 'number' && source.rasterScale > 0 ? source.rasterScale : 1
+  const maxTextureSize = options.maxTextureSize ?? 4096
+  const maxPixels = options.maxPixels ?? 2_000_000
+  const extraTargetPixels = options.extraTargetPixels ?? source.budgets?.extraTargetPixels ?? 0
+  if (
+    !Number.isFinite(rasterScale) ||
+    rasterScale <= 0 ||
+    !validLimit(maxTextureSize) ||
+    !validLimit(maxPixels) ||
+    !Number.isFinite(extraTargetPixels) ||
+    extraTargetPixels < 0
+  )
+    return unsupported('invalid-input', sourceRect)
+  const textureWidth =
+    typeof source.textureWidth === 'number' && Number.isSafeInteger(source.textureWidth) && source.textureWidth > 0
+      ? source.textureWidth
+      : Math.ceil(source.sourceRect.width * rasterScale)
+  const textureHeight =
+    typeof source.textureHeight === 'number' && Number.isSafeInteger(source.textureHeight) && source.textureHeight > 0
+      ? source.textureHeight
+      : Math.ceil(source.sourceRect.height * rasterScale)
+  const projectedWidth = Math.ceil(projectedBounds.width * rasterScale)
+  const projectedHeight = Math.ceil(projectedBounds.height * rasterScale)
+  const texturePixels = textureWidth * textureHeight
+  const projectedPixels = projectedWidth * projectedHeight
+  if (
+    ![textureWidth, textureHeight, projectedWidth, projectedHeight].every(
+      (value) => Number.isSafeInteger(value) && value > 0
+    ) ||
+    textureWidth > maxTextureSize ||
+    textureHeight > maxTextureSize ||
+    projectedWidth > maxTextureSize ||
+    projectedHeight > maxTextureSize ||
+    texturePixels + extraTargetPixels > maxPixels ||
+    projectedPixels + extraTargetPixels > maxPixels
+  )
+    return unsupported('over-budget', sourceRect)
+  return {
+    status: 'ready',
+    sourceRect: source.sourceRect,
+    localBounds: source.localBounds,
+    matrix: source.matrix,
+    homography: source.homography,
+    inverseHomography: source.inverseHomography,
+    clippedPolygons: polygons,
+    projectedBounds,
+    facing,
+    visibleForBackface: source.visibleForBackface,
+    ...(source.mask ? { mask: source.mask } : {}),
+    rasterScale,
+    textureWidth,
+    textureHeight,
+    nearClipped: false,
+    usedPerspective: source.usedPerspective ?? true,
     budgets: {
       textureWidth,
       textureHeight,

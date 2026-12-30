@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   createsAbsoluteContainingBlock,
   createsFixedContainingBlock,
+  createsFixedContainingBlockByPerspective,
   proveContainingBlock3D,
+  proveContainingBlock3DPlacement,
+  proveFixedRootPlacement,
 } from '../scene/containing-block-3d'
 
 function fakeStyle(overrides: Record<string, string> = {}): CSSStyleDeclaration {
@@ -43,6 +46,7 @@ interface Harness {
   readStyle: (element: Element) => CSSStyleDeclaration
   readOffsetParent: (element: Element) => Element | null
   proof: (captureRoot?: Element | null) => ReturnType<typeof proveContainingBlock3D>
+  placement: (captureRoot?: Element | null) => ReturnType<typeof proveContainingBlock3DPlacement>
 }
 
 function createHarness(rootOverrides: Record<string, string> = { transform: 'rotateY(20deg)' }) {
@@ -72,6 +76,13 @@ function createHarness(rootOverrides: Record<string, string> = { transform: 'rot
     readOffsetParent: (element) => offsets.get(element) ?? null,
     proof: (captureRoot) =>
       proveContainingBlock3D({
+        root,
+        ...(captureRoot === undefined ? {} : { captureRoot }),
+        readStyle: harness.readStyle,
+        readOffsetParent: harness.readOffsetParent,
+      }),
+    placement: (captureRoot) =>
+      proveContainingBlock3DPlacement({
         root,
         ...(captureRoot === undefined ? {} : { captureRoot }),
         readStyle: harness.readStyle,
@@ -428,5 +439,305 @@ describe('proveContainingBlock3D fail-closed behaviour', () => {
     const harness = createHarness()
     for (let index = 0; index < 512; index += 1) harness.add(harness.root)
     expect(harness.proof()).toEqual({ fixed: true, absolute: true, perspectiveRoot: true })
+  })
+})
+
+describe('createsFixedContainingBlockByPerspective', () => {
+  it('accepts a positive perspective with no other fixed containing block cause', () => {
+    expect(createsFixedContainingBlockByPerspective(fakeStyle({ perspective: '400px' }))).toBe(true)
+    expect(
+      createsFixedContainingBlockByPerspective(fakeStyle({ perspective: ' 600px ', filter: 'none' }))
+    ).toBe(true)
+  })
+
+  it.each([
+    ['default style', {}],
+    ['none perspective', { perspective: 'none' }],
+    ['empty perspective', { perspective: '' }],
+    ['zero perspective', { perspective: '0px' }],
+    ['invalid perspective', { perspective: 'large' }],
+    ['transform', { perspective: '400px', transform: 'scale(1.1)' }],
+    ['translate', { perspective: '400px', translate: '10px 0' }],
+    ['filter', { perspective: '400px', filter: 'blur(2px)' }],
+    ['backdrop filter', { perspective: '400px', backdropFilter: 'blur(2px)' }],
+    ['contain layout', { perspective: '400px', contain: 'layout' }],
+    ['content visibility', { perspective: '400px', contentVisibility: 'hidden' }],
+    ['will-change transform', { perspective: '400px', willChange: 'transform' }],
+    ['will-change perspective', { perspective: '400px', willChange: 'perspective' }],
+  ])('rejects %s', (_label, overrides) => {
+    expect(createsFixedContainingBlockByPerspective(fakeStyle(overrides))).toBe(false)
+  })
+
+  it('rejects missing styles', () => {
+    expect(createsFixedContainingBlockByPerspective(null)).toBe(false)
+    expect(createsFixedContainingBlockByPerspective(undefined)).toBe(false)
+  })
+})
+
+describe('proveContainingBlock3DPlacement', () => {
+  it('classifies a clean subtree as root placement without a reason', () => {
+    const harness = createHarness()
+    harness.add(harness.root)
+    const placement = harness.placement()
+    expect(placement.fixed).toEqual({ kind: 'root', anchor: harness.root })
+    expect(placement.absolute).toEqual({ kind: 'root', anchor: harness.root })
+    expect(placement.perspectiveRoot).toBe(true)
+    expect(placement.innerFixedAnchors).toEqual([])
+    expect(placement.reason).toBeUndefined()
+  })
+
+  it('classifies a fixed descendant anchored to the root as root placement', () => {
+    const harness = createHarness()
+    const wrapper = harness.add(harness.root)
+    const leaf = harness.add(wrapper, { position: 'fixed' })
+    harness.setOffset(leaf, harness.root)
+    const placement = harness.placement()
+    expect(placement.fixed).toEqual({ kind: 'root', anchor: harness.root })
+    expect(placement.innerFixedAnchors).toEqual([])
+  })
+
+  it('records an inner perspective anchor and its chain to the root', () => {
+    const harness = createHarness()
+    const inner = harness.add(harness.root, { perspective: '400px' })
+    const leaf = harness.add(inner, { position: 'fixed' })
+    harness.setOffset(leaf, inner)
+    harness.setOffset(inner, harness.root)
+    const placement = harness.placement()
+    expect(placement.fixed.kind).toBe('inner')
+    if (placement.fixed.kind === 'inner') {
+      expect(placement.fixed.anchor).toBe(inner)
+      expect(placement.fixed.chain).toEqual([inner, harness.root])
+    }
+    expect(placement.innerFixedAnchors).toHaveLength(1)
+    expect(placement.innerFixedAnchors[0]).toMatchObject({
+      descendant: leaf,
+      anchor: inner,
+      chain: [inner, harness.root],
+    })
+    expect(placement.absolute).toEqual({ kind: 'root', anchor: harness.root })
+    expect(placement.perspectiveRoot).toBe(true)
+    expect(placement.reason).toBeUndefined()
+    const legacy = harness.proof()
+    expect(legacy.fixed).toBe(false)
+    expect(legacy.reason).toContain('inner')
+  })
+
+  it('records multiple inner anchors deterministically', () => {
+    const harness = createHarness()
+    const first = harness.add(harness.root, { perspective: '300px' })
+    const second = harness.add(harness.root, { perspective: '500px' })
+    const firstLeaf = harness.add(first, { position: 'fixed' })
+    const secondLeaf = harness.add(second, { position: 'fixed' })
+    harness.setOffset(firstLeaf, first)
+    harness.setOffset(first, harness.root)
+    harness.setOffset(secondLeaf, second)
+    harness.setOffset(second, harness.root)
+    const placement = harness.placement()
+    expect(placement.fixed.kind).toBe('inner')
+    expect(placement.innerFixedAnchors).toHaveLength(2)
+    expect(placement.innerFixedAnchors.map((entry) => entry.anchor).sort()).toEqual(
+      [first, second].sort()
+    )
+    expect(placement.innerFixedAnchors.map((entry) => entry.descendant).sort()).toEqual(
+      [firstLeaf, secondLeaf].sort()
+    )
+    expect(placement.innerFixedAnchors.every((entry) => entry.chain[entry.chain.length - 1] === harness.root)).toBe(
+      true
+    )
+  })
+
+  it('keeps an inner anchor with an unreadable chain invalid', () => {
+    const harness = createHarness()
+    const inner = harness.add(harness.root, { perspective: '400px' })
+    const leaf = harness.add(inner, { position: 'fixed' })
+    harness.setOffset(leaf, inner)
+    harness.setOffset(inner, harness.root)
+    const original = harness.readStyle
+    harness.readStyle = (element) => {
+      if (element === inner) throw new Error('unreadable')
+      return original(element)
+    }
+    const placement = harness.placement()
+    expect(placement.fixed.kind).toBe('invalid')
+    expect(placement.innerFixedAnchors).toEqual([])
+    expect(placement.reason).toContain('cannot be read')
+  })
+
+  it('classifies a fixed descendant without a containing block as unanchored', () => {
+    const harness = createHarness({})
+    const leaf = harness.add(harness.root, { position: 'fixed' })
+    harness.setOffset(leaf, harness.root)
+    const placement = harness.placement()
+    expect(placement.fixed).toEqual({ kind: 'unanchored' })
+    expect(placement.reason).toContain('no proven containing block')
+  })
+
+  it('classifies a fixed root without a capture containing block as unanchored', () => {
+    const harness = createHarness({ position: 'fixed' })
+    const capture = document.createElement('div')
+    document.body.appendChild(capture)
+    harness.setStyle(capture)
+    const middle = harness.add(capture)
+    middle.appendChild(harness.root)
+    const placement = harness.placement(capture)
+    expect(placement.fixed).toEqual({ kind: 'unanchored' })
+    expect(placement.absolute).toEqual({ kind: 'root', anchor: harness.root })
+    expect(placement.reason).toContain('Fixed placement of the 3D root')
+  })
+
+  it('classifies an absolute descendant anchored to an inner ancestor', () => {
+    const harness = createHarness()
+    const inner = harness.add(harness.root, { position: 'relative' })
+    const leaf = harness.add(inner, { position: 'absolute' })
+    harness.setOffset(leaf, inner)
+    harness.setOffset(inner, harness.root)
+    const placement = harness.placement()
+    expect(placement.absolute.kind).toBe('inner')
+    if (placement.absolute.kind === 'inner') {
+      expect(placement.absolute.anchor).toBe(inner)
+      expect(placement.absolute.chain).toEqual([inner, harness.root])
+    }
+    expect(harness.proof()).toEqual({ fixed: true, absolute: true, perspectiveRoot: true })
+  })
+
+  it('classifies invalid root input as invalid for both placement kinds', () => {
+    const placement = proveContainingBlock3DPlacement(null as never)
+    expect(placement.fixed.kind).toBe('invalid')
+    expect(placement.absolute.kind).toBe('invalid')
+    expect(placement.perspectiveRoot).toBe(false)
+    expect(placement.innerFixedAnchors).toEqual([])
+  })
+
+  it('fails closed with an invalid placement when the node budget is exceeded', () => {
+    const harness = createHarness()
+    for (let index = 0; index < 513; index += 1) harness.add(harness.root)
+    const placement = harness.placement()
+    expect(placement.fixed.kind).toBe('invalid')
+    expect(placement.absolute.kind).toBe('invalid')
+    expect(placement.perspectiveRoot).toBe(false)
+    expect(placement.innerFixedAnchors).toEqual([])
+    expect(placement.reason).toContain('node budget')
+  })
+
+  it('does not throw when style and offset readers throw', () => {
+    const harness = createHarness()
+    const placement = proveContainingBlock3DPlacement({
+      root: harness.root,
+      readStyle: () => {
+        throw new Error('style')
+      },
+      readOffsetParent: () => {
+        throw new Error('offset')
+      },
+    })
+    expect(placement.fixed.kind).toBe('invalid')
+    expect(placement.absolute.kind).toBe('invalid')
+    expect(placement.reason).toContain('cannot be read')
+  })
+})
+
+
+describe('proveFixedRootPlacement', () => {
+  it('reports a fixed host containing block inside the capture', () => {
+    const harness = createHarness({ position: 'fixed' })
+    const capture = document.createElement('div')
+    document.body.appendChild(capture)
+    harness.setStyle(capture, { transform: 'scale(1.05)' })
+    capture.appendChild(harness.root)
+    const proof = proveFixedRootPlacement({
+      root: harness.root,
+      captureRoot: capture,
+      readStyle: harness.readStyle,
+      readOffsetParent: harness.readOffsetParent,
+      isViewportHost: () => false,
+    })
+    expect(proof).toEqual({ stable: true, space: 'fixed-host' })
+  })
+
+  it('accepts a fixed root on a proven viewport host', () => {
+    const harness = createHarness({ position: 'fixed' })
+    const capture = document.createElement('div')
+    document.body.appendChild(capture)
+    harness.setStyle(capture, { position: 'fixed' })
+    capture.appendChild(harness.root)
+    const proof = proveFixedRootPlacement({
+      root: harness.root,
+      captureRoot: capture,
+      readStyle: harness.readStyle,
+      readOffsetParent: harness.readOffsetParent,
+      isViewportHost: (element) => element === capture,
+    })
+    expect(proof).toEqual({ stable: true, space: 'viewport' })
+  })
+
+  it('keeps a fixed root without a proven host on the unanchored fallback', () => {
+    const harness = createHarness({ position: 'fixed' })
+    const capture = document.createElement('div')
+    document.body.appendChild(capture)
+    harness.setStyle(capture)
+    capture.appendChild(harness.root)
+    const placement = harness.placement(capture)
+    expect(placement.fixed).toEqual({ kind: 'unanchored' })
+    expect(placement.fixedRootUnanchored).toBe(true)
+    expect(placement.unanchoredFixedDescendants).toEqual([])
+    const proof = proveFixedRootPlacement({
+      root: harness.root,
+      captureRoot: capture,
+      readStyle: harness.readStyle,
+      readOffsetParent: harness.readOffsetParent,
+      isViewportHost: () => false,
+    })
+    expect(proof).toEqual({
+      stable: false,
+      space: 'unanchored',
+      reason: 'Fixed placement of the 3D root has no containing block inside the capture',
+    })
+  })
+
+  it('records fixed descendants that resolve to the viewport', () => {
+    const harness = createHarness({})
+    const leaf = harness.add(harness.root, { position: 'fixed' })
+    harness.setOffset(leaf, harness.root)
+    const placement = harness.placement()
+    expect(placement.fixed).toEqual({ kind: 'unanchored' })
+    expect(placement.fixedRootUnanchored).toBe(false)
+    expect(placement.unanchoredFixedDescendants).toEqual([leaf])
+  })
+
+  it('reports stable viewport placement for a non-fixed root', () => {
+    const harness = createHarness()
+    const proof = proveFixedRootPlacement({
+      root: harness.root,
+      readStyle: harness.readStyle,
+      readOffsetParent: harness.readOffsetParent,
+    })
+    expect(proof).toEqual({ stable: true, space: 'viewport' })
+  })
+
+  it('fails closed for unreadable styles and invalid capture roots', () => {
+    const harness = createHarness({ position: 'fixed' })
+    const unreadable = proveFixedRootPlacement({
+      root: harness.root,
+      readStyle: () => {
+        throw new Error('style')
+      },
+    })
+    expect(unreadable.stable).toBe(false)
+    expect(unreadable.space).toBe('unanchored')
+    expect(unreadable.reason).toContain('cannot be read')
+
+    const capture = document.createElement('div')
+    const detached = proveFixedRootPlacement({
+      root: harness.root,
+      captureRoot: capture,
+      readStyle: harness.readStyle,
+      readOffsetParent: harness.readOffsetParent,
+    })
+    expect(detached.stable).toBe(false)
+    expect(detached.reason).toContain('does not contain')
+
+    const invalid = proveFixedRootPlacement(null as never)
+    expect(invalid.stable).toBe(false)
+    expect(invalid.reason).toContain('3D root element')
   })
 })

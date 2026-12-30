@@ -1,13 +1,27 @@
-import { afterEach, describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { act, render, screen } from '@testing-library/react'
 import { createRef } from 'react'
 import { LiquidGlass } from '../LiquidGlass'
 import * as renderer from '../webgl-refraction'
+import * as backdropModule from '../container-backdrop'
+import { resetStandaloneOpticsRuntimeForTests, setStandaloneOpticsRuntimeForTests } from '../standalone-optics-loader'
 import { LiquidGlassSceneContext } from '../scene/context'
 import { SceneStyles } from '../styles'
 
 describe('LiquidGlass', () => {
+  beforeEach(() => {
+    setStandaloneOpticsRuntimeForTests({
+      createWebGLRefraction: (
+        ...args: Parameters<typeof renderer.createWebGLRefraction>
+      ) => renderer.createWebGLRefraction(...args),
+      createContainerBackdropPainter: (
+        ...args: Parameters<typeof backdropModule.createContainerBackdropPainter>
+      ) => backdropModule.createContainerBackdropPainter(...args),
+    } as never)
+  })
+
   afterEach(() => {
+    resetStandaloneOpticsRuntimeForTests()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })

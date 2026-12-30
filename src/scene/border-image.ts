@@ -369,18 +369,6 @@ export function parseBorderImage(style: CSSStyleDeclaration): BorderImagePlan {
   const repeat = parseRepeatTokens(repeatValue ? whitespaceTokens(repeatValue) : [])
   if (!repeat)
     return { ...unsupportedPlan('Unsupported border-image repeat', source), borderWidths: widths }
-  if (repeat.horizontal === 'round' || repeat.horizontal === 'space' ||
-    repeat.vertical === 'round' || repeat.vertical === 'space')
-    return {
-      status: 'unsupported',
-      reason: 'Round and spaced border-image repeats are unsupported',
-      source,
-      slice,
-      width,
-      outset,
-      repeat,
-      borderWidths: widths,
-    }
   return { status: 'ready', source, slice, width, outset, repeat, borderWidths: widths }
 }
 
@@ -491,7 +479,7 @@ function tileEdge(
       },
     ]
   }
-  if (mode !== 'repeat') return null
+  if (mode !== 'repeat' && mode !== 'round' && mode !== 'space') return null
   const sourceAlong = horizontal ? source.width : source.height
   const sourceCross = horizontal ? source.height : source.width
   const destinationAlong = horizontal ? destination.width : destination.height
@@ -501,37 +489,115 @@ function tileEdge(
   const scale = destinationCross / sourceCross
   const tileAlong = sourceAlong * scale
   if (!Number.isFinite(tileAlong) || tileAlong <= 0) return null
-  const count = Math.ceil(destinationAlong / tileAlong)
+  const edgeOperation = (
+    sourceX: number,
+    sourceY: number,
+    sourceWidth: number,
+    sourceHeight: number,
+    destinationX: number,
+    destinationY: number,
+    destinationWidth: number,
+    destinationHeight: number
+  ): DrawOperation => ({
+    sourceX,
+    sourceY,
+    sourceWidth,
+    sourceHeight,
+    destinationX,
+    destinationY,
+    destinationWidth,
+    destinationHeight,
+  })
+  if (mode === 'space' && Math.floor(destinationAlong / tileAlong) < 2) {
+    budget.tiles += 1
+    if (budget.tiles > MAX_BORDER_IMAGE_TILES) return null
+    return [
+      edgeOperation(
+        source.x,
+        source.y,
+        source.width,
+        source.height,
+        destination.x,
+        destination.y,
+        destination.width,
+        destination.height
+      ),
+    ]
+  }
+  if (mode === 'repeat') {
+    const count = Math.ceil(destinationAlong / tileAlong)
+    budget.tiles += count
+    if (!Number.isSafeInteger(count) || budget.tiles > MAX_BORDER_IMAGE_TILES) return null
+    const operations: DrawOperation[] = []
+    for (let index = 0; index < count; index += 1) {
+      const along = index * tileAlong
+      const visibleAlong = Math.min(tileAlong, destinationAlong - along)
+      if (visibleAlong <= 0) break
+      const visibleSource = visibleAlong / scale
+      operations.push(
+        horizontal
+          ? edgeOperation(
+              source.x + index * sourceAlong,
+              source.y,
+              visibleSource,
+              source.height,
+              destination.x + along,
+              destination.y,
+              visibleAlong,
+              destination.height
+            )
+          : edgeOperation(
+              source.x,
+              source.y + index * sourceAlong,
+              source.width,
+              visibleSource,
+              destination.x,
+              destination.y + along,
+              destination.width,
+              visibleAlong
+            )
+      )
+    }
+    return operations
+  }
+  const count =
+    mode === 'round'
+      ? Math.max(1, Math.round(destinationAlong / tileAlong))
+      : Math.floor(destinationAlong / tileAlong)
+  if (!Number.isSafeInteger(count) || count <= 0 || budget.tiles + count > MAX_BORDER_IMAGE_TILES)
+    return null
   budget.tiles += count
-  if (!Number.isSafeInteger(count) || budget.tiles > MAX_BORDER_IMAGE_TILES) return null
+  const size =
+    mode === 'round'
+      ? destinationAlong / count
+      : tileAlong
+  const gap = mode === 'space' && count > 1 ? (destinationAlong - count * size) / (count - 1) : 0
+  if (![size, gap].every(Number.isFinite) || size <= 0 || gap < 0) return null
   const operations: DrawOperation[] = []
   for (let index = 0; index < count; index += 1) {
-    const along = index * tileAlong
-    const visibleAlong = Math.min(tileAlong, destinationAlong - along)
-    if (visibleAlong <= 0) break
-    const visibleSource = visibleAlong / scale
+    const along = index * (size + gap)
     operations.push(
       horizontal
-        ? {
-            sourceX: source.x + index * sourceAlong,
-            sourceY: source.y,
-            sourceWidth: visibleSource,
-            sourceHeight: source.height,
-            destinationX: destination.x + along,
-            destinationY: destination.y,
-            destinationWidth: visibleAlong,
-            destinationHeight: destination.height,
-          }
-        : {
-            sourceX: source.x,
-            sourceY: source.y + index * sourceAlong,
-            sourceWidth: source.width,
-            sourceHeight: visibleSource,
-            destinationX: destination.x,
-            destinationY: destination.y + along,
-            destinationWidth: destination.width,
-            destinationHeight: visibleAlong,
-          }
+        ? edgeOperation(
+            source.x,
+            source.y,
+            source.width,
+            source.height,
+            destination.x + along,
+            destination.y,
+            size,
+            destination.height
+          )
+        : edgeOperation(
+            source.x,
+            source.y,
+            source.width,
+            source.height,
+            destination.x,
+            destination.y + along,
+            destination.width,
+            size
+          )
     )
   }
   return operations

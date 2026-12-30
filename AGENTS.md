@@ -7,6 +7,31 @@
 - **`docs/knowledge/`**: agent knowledge docs; excluded from the npm tarball. Start with `docs/knowledge/agent-guide.md` for usage and performance rules before changing scene-related code.
 - The old `examples/` Vite playground was removed and replaced by `web/`.
 
+## Mandatory scene scroll invariants
+
+Read the **Scene canvas scroll containment invariants** section in `AGENT-GUIDE.md`
+before changing `src/scene/use-scene.ts`, projected 3D compiler paths, scene CSS
+or embedded scene fixtures.
+
+- A small static `presentation="scene"` host must use a host-local absolute
+  canvas sized to the host padding box inside borders; never leave it on the
+  fixed viewport clip canvas path.
+- Keep projected 3D items in document space with `liveGeometry === false` when
+  their geometry is scroll-stable. Do not mark nested captures live unless
+  their geometry truly changes on scroll.
+- Contained canvas geometry and local frame origin use the host padding box,
+  never the border box. WebKit counts border-box canvas overflow as internal
+  host scroll and flips back to the fixed canvas.
+- Embedded lab scene fixtures must set `min-height: 0` to override the base
+  scene stylesheet `min-height: 100vh`.
+- Before claiming scene scroll work is done, run
+  `npx vitest run src/__tests__/scene-contained-canvas.test.tsx`,
+  `cd web && node scripts/verify-browser-matrix.mjs --engine chromium --only 3d-coverage,contained-scroll`,
+  `cd web && node scripts/verify-browser-matrix.mjs --engine webkit --only 3d-coverage,contained-scroll`,
+  and `cd web && node scripts/verify-contained-scroll.mjs`. Both engines must
+  pass the contained scroll probe and the 3D coverage check
+  `Managed leaf rotateY keeps scroll-stable document geometry`.
+
 ## Library package
 
 - Entrypoint: `src/index.ts` exports `LiquidGlass`, `LiquidGlassScene`, Studio controls, and `ScrollEdge` with their public types.

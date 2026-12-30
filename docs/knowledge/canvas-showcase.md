@@ -36,7 +36,9 @@ video, and canvas elements. It tracks layout, content, fonts, media, scroll, and
 translate, scale, and opacity animation. It also handles identity `blur(0px)`, supported 2D
 translations, static leaf 2D transforms through bounded sprites, advanced clip paths,
 multi-layer gradient masks, simple border images, dashed, dotted and double borders, static
-list markers, pseudo-element generated text, leaf color filters, extended backdrop chains, a
+list markers, pseudo-element generated text (bounded strings, escapes and supported
+decorations) and single URL backgrounds with supported size, position and repeat modes,
+leaf element color filters, extended backdrop chains, a
 proven open Shadow DOM subset, proven direct stacking order, one alpha-gradient backdrop mask,
 uniform-radius backdrop-blur cards, and static opacity groups when their geometry is safe.
 
@@ -141,7 +143,11 @@ element, optional live child canvas and controls for background, child color and
 captureStream source with display and video frame FPS readouts), `?case=scene` (static scene
 canvas) and `?case=compare` (side-by-side managed scene lens against standalone 2D optics over
 the same animated canvas and pane bounds, with a pause control that also respects reduced
-motion). The container case verifies that standalone media optics refreshes on background class
+motion). `?case=lazy-runtime` shows scene status events for a 2D scene and two shared 3D scenes
+that report pending then ready, plus loaded script resource names; it uses only public
+`LiquidGlassScene` props and browser performance entries. Its 160px cards use contained
+host-local canvases for all three scenes so the cards follow page scroll with the compositor.
+The container case verifies that standalone media optics refreshes on background class
 and child style changes, updates live child content, and stops requesting frames when idle or
 when the live child stops.
 
@@ -150,14 +156,17 @@ capture module with esbuild and checks route selection, child pixels, mutation r
 panes, CSS fast path, fallback cases, budgets, bounded overflow paint probes and live/static
 child sampling in Chromium. The CSS coverage lever is `web/scripts/verify-css-coverage.mjs`. It
 checks conic sectors, repeating gradient tiles, multiply background blending, combined text
-fill/stroke/shadow and gradient-clipped text, solid text decorations, clip-path
+fill/stroke/shadow and gradient-clipped text, solid, dotted, dashed and wavy text decorations, clip-path
 inset/circle/ellipse/polygon/path/rect/xywh, radial and multi-layer masks, multiple text shadows,
 image and leaf color filters, border images, dashed borders, list markers, pseudo content, leaf
 transforms, extended backdrop chains, group color filter chains, blur plus color, destination
 snapshot blend modes, bounded group transforms, open Shadow DOM, stacking order and fallback
-checks. The final verification record is 130 checks in Chromium and 128 in Playwright WebKit
-with zero console errors. Firefox remains unverified because Playwright launch fails with
-`Could not find profile folder`.
+checks. The current browser matrix record is 140 checks in Chromium, 138 in
+Playwright WebKit and 140 in Firefox with zero console errors in all three
+engines. The repo-owned matrix runner is
+`cd web && node scripts/verify-browser-matrix.mjs --engine chromium|webkit|firefox`.
+Firefox launches through the runner's temporary `CFFIXED_USER_HOME` workaround
+on macOS 27 and passes CSS coverage with the stable marker geometry model.
 
 ## Verification
 
@@ -177,8 +186,22 @@ node scripts/verify-responsive-pages.mjs http://127.0.0.1:3102
 
 The responsive check covers 33 route and viewport combinations including 320px compact layouts,
 the compact bottom tab bar, desktop navbar, four native ScrollEdge modes and route cleanup.
-The managed scene and viewport asset scripts accept the current multi-clip scene shape. The
-showcase renderer check passes. The studio renderer check needs a clean pinned reference
+The repo-owned Playwright matrix is:
+
+```bash
+cd web
+node scripts/verify-browser-matrix.mjs --engine chromium
+node scripts/verify-browser-matrix.mjs --engine webkit
+node scripts/verify-browser-matrix.mjs --engine chromium --only 3d-coverage,lazy-3d
+```
+
+It covers 3D coverage, CSS coverage, container backdrop, managed scene,
+contained scroll, media optics sharing and lazy runtime probes and writes structured JSON outside the
+repository. The contained scroll probe runs 12 checks in Chromium, WebKit and
+Firefox. Root and demo checks plus the optional scheduled Chromium/WebKit probe
+workflow live in `.github/workflows/`; they were locally validated only and
+contain no publish or deploy step. The managed scene and viewport asset scripts accept the current
+multi-clip scene shape. The showcase renderer check passes. The studio renderer check needs a clean pinned reference
 checkout passed as an argument or through `LIQUID_GLASS_REFERENCE`; without it the script
 exits before running browser assertions.
 
@@ -195,8 +218,13 @@ LIQUID_GLASS_DIST_DIR=.next-preview-check yarn start
 
 `?case=3d-coverage` renders deterministic 3D fixtures: leaf rotateY, matrix3d,
 image, lucide icon, pseudo box, bounded group, blur/color/blend/mask combinations,
-preserve-3d two-plane depth order, backface visibility, perspective-origin, a 3D
-glass pane fallback case, proven fixed/absolute containing-block cases, and
-negative near-plane, singular, over-budget and inner containing-block cases.
+preserve-3d two-plane depth order, sliced crossing preserve-3d planes, a
+three-plane fan, coplanar overlap, nested preserve-3d composition, painted
+preserve-3d container, painted preserve-3d border-image container, inner fixed anchor, bounded near-plane crossing with
+clip, fixed descendant in a 3D group, unproven fixed containing-block fallback,
+backface visibility, perspective-origin, a 3D glass pane fallback case, proven
+fixed/absolute containing-block cases, and negative near-plane, singular,
+over-budget, masked crossing and inner containing-block cases.
 The browser script `web/scripts/verify-3d-coverage.mjs` probes the container and
-managed-scene paths in Chromium and Playwright WebKit (72 checks each).
+managed-scene paths in Chromium and Playwright WebKit (141 checks each); the
+Playwright matrix also passes 141 checks in Firefox.

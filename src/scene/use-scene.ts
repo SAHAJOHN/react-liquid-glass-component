@@ -95,6 +95,18 @@ function sceneUsesViewportSpace(items: readonly SceneItem[]): boolean {
   return false
 }
 
+function containedFrameBounds(host: HTMLElement, bounds: SceneRect): SceneRect | null {
+  const style = getComputedStyle(host)
+  const left = Number.parseFloat(style.borderLeftWidth) || 0
+  const top = Number.parseFloat(style.borderTopWidth) || 0
+  const right = Number.parseFloat(style.borderRightWidth) || 0
+  const bottom = Number.parseFloat(style.borderBottomWidth) || 0
+  const width = bounds.width - left - right
+  const height = bounds.height - top - bottom
+  if (!(width > 0) || !(height > 0)) return null
+  return { x: bounds.x + left, y: bounds.y + top, width, height }
+}
+
 function measureGlassOnlyGeometry(
   host: HTMLElement,
   glasses: ReadonlyMap<HTMLElement, GlassOptions>,
@@ -319,10 +331,12 @@ export function useScene(options: Options): void {
         if (!canvasContained) return
         canvasContained = false
         output.style.removeProperty('position')
+        output.style.removeProperty('inset')
         output.style.removeProperty('top')
         output.style.removeProperty('left')
         output.style.removeProperty('width')
         output.style.removeProperty('height')
+        output.style.removeProperty('display')
         return
       }
       if (!bounds) return
@@ -331,10 +345,15 @@ export function useScene(options: Options): void {
       if (canvasContained && output.style.width === width && output.style.height === height) return
       canvasContained = true
       output.style.position = 'absolute'
+      output.style.inset = '0px'
       output.style.top = '0px'
       output.style.left = '0px'
+      // Chromium keeps the old fixed containing block for a transition from
+      // fixed to absolute until a layout pass; size the canvas after that pass.
+      void output.offsetWidth
       output.style.width = width
       output.style.height = height
+      output.style.display = 'block'
       output.style.removeProperty('clip-path')
     }
     const maxPixels =
@@ -1147,12 +1166,14 @@ export function useScene(options: Options): void {
               else setScene()
             }
           }
+          const containedBounds = bounds ? containedFrameBounds(host, bounds) : null
           const contained =
             presentation === 'scene' &&
             foreground === 'canvas' &&
             !canvasContainer &&
             !hostFixed &&
             !!bounds &&
+            !!containedBounds &&
             !!compiled &&
             compiled.issues.length === 0 &&
             !compiled.liveGeometry &&
@@ -1163,16 +1184,16 @@ export function useScene(options: Options): void {
             host.scrollHeight <= host.clientHeight + 1 &&
             host.scrollWidth <= host.clientWidth + 1 &&
             !sceneUsesViewportSpace(compiled.scene.items)
-          setContainedCanvas(contained, bounds)
+          setContainedCanvas(contained, containedBounds ?? undefined)
           const renderFrame: SceneFrame =
-            contained && bounds
+            contained && containedBounds
               ? {
                   ...current,
-                  width: bounds.width,
-                  height: bounds.height,
-                  pixelRatio: resolvePixelRatio(bounds.width, bounds.height),
-                  scrollX: bounds.x,
-                  scrollY: bounds.y,
+                  width: containedBounds.width,
+                  height: containedBounds.height,
+                  pixelRatio: resolvePixelRatio(containedBounds.width, containedBounds.height),
+                  scrollX: containedBounds.x,
+                  scrollY: containedBounds.y,
                 }
               : current
           const canExpand =

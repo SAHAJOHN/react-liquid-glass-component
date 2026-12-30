@@ -150,6 +150,7 @@ export const LiquidGlassScene = forwardRef<HTMLDivElement, LiquidGlassSceneProps
           ref={setRoot}
           className={`liquid-glass-scene-root ${className}`.trim()}
           data-liquid-glass-scene=""
+          data-liquid-glass-scene-pending="true"
           data-liquid-glass-foreground-mode={
             nativeForeground || layered || attached ? foreground : undefined
           }

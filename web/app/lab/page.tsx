@@ -383,6 +383,85 @@ const LabStyled = styled.main`
     color: #38bdf8;
   }
 
+  .lab__css-coverage-pseudo-strings {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #0f172a;
+  }
+
+  .lab__css-coverage-pseudo-strings::before {
+    content: 'A' 'B\\43 ';
+    position: absolute;
+    left: 24px;
+    top: 20px;
+    width: 80px;
+    height: 80px;
+    font: 700 28px sans-serif;
+    color: #f8fafc;
+  }
+
+  .lab__css-coverage-pseudo-decoration {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #0f172a;
+  }
+
+  .lab__css-coverage-pseudo-decoration::before {
+    content: 'M';
+    position: absolute;
+    left: 24px;
+    top: 20px;
+    width: 80px;
+    height: 80px;
+    font: 700 32px sans-serif;
+    color: #f8fafc;
+    text-decoration-line: underline;
+    text-decoration-style: wavy;
+    text-decoration-skip-ink: none;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 6px;
+    text-decoration-color: #22c55e;
+  }
+
+  .lab__css-coverage-pseudo-background {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #0f172a;
+  }
+
+  .lab__css-coverage-pseudo-background::before {
+    content: '';
+    position: absolute;
+    left: 24px;
+    top: 20px;
+    width: 80px;
+    height: 80px;
+    background-color: #0000ff;
+    background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%3E%3Crect%20width%3D%2216%22%20height%3D%2216%22%20fill%3D%22%23f43f5e%22%2F%3E%3C%2Fsvg%3E");
+    background-size: 16px 16px;
+    background-position: 64px 64px;
+    background-repeat: no-repeat;
+  }
+
+  .lab__css-coverage-extended-markers {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+    margin: 0;
+    padding: 14px 12px 0 48px;
+    background: #0f172a;
+    color: #f8fafc;
+    font: 600 14px/1.5 system-ui, sans-serif;
+  }
+
+  .lab__css-coverage-extended-markers ol {
+    margin: 0;
+    padding: 0;
+  }
+
   .lab__css-coverage-list-marker {
     margin: 0;
     padding: 20px 0 0 40px;
@@ -921,8 +1000,13 @@ const LabStyled = styled.main`
   .lab__three-d-glass-scene {
     width: 180px;
     height: 150px;
+    min-height: 0;
     overflow: hidden;
     border-radius: 12px;
+  }
+
+  .lab__three-d-glass-scene .liquid-glass-scene__content {
+    height: 100%;
   }
 
   .lab__three-d-glass-content {
@@ -933,6 +1017,270 @@ const LabStyled = styled.main`
 
   .lab__three-d-glass-pane {
     transform: perspective(500px) rotateY(14deg);
+  }
+
+  .lab__three-d-near-clip-box {
+    position: absolute;
+    left: 50px;
+    top: 35px;
+    width: 80px;
+    height: 80px;
+    background: #2563eb;
+    transform: perspective(20px) rotateY(60deg);
+  }
+
+  .lab__three-d-cross-a {
+    background: #2563eb;
+    transform: rotateY(45deg);
+  }
+
+  .lab__three-d-cross-b {
+    background: #22c55e;
+    transform: rotateX(45deg);
+  }
+
+  .lab__three-d-nested-outer {
+    position: absolute;
+    inset: 0;
+    transform-style: preserve-3d;
+    transform: rotateY(18deg);
+  }
+
+  .lab__three-d-nested-inner {
+    position: absolute;
+    inset: 0;
+    transform-style: preserve-3d;
+    transform: translateZ(24px) rotateX(16deg);
+  }
+
+  .lab__three-d-nested-plane {
+    position: absolute;
+    left: 50px;
+    top: 35px;
+    width: 80px;
+    height: 80px;
+    background: #2563eb;
+    transform: translateZ(20px);
+  }
+
+  .lab__three-d-fixed-stage {
+    perspective: 400px;
+  }
+
+  .lab__three-d-fixed-group {
+    position: absolute;
+    left: 50px;
+    top: 35px;
+    width: 80px;
+    height: 80px;
+    background: #2563eb;
+    transform: rotateY(20deg);
+  }
+
+  .lab__three-d-fixed-child {
+    position: fixed;
+    left: 20px;
+    top: 20px;
+    width: 40px;
+    height: 40px;
+    background: #22c55e;
+  }
+
+  .lab__three-d-fixed-block {
+    position: absolute;
+    left: 50px;
+    top: 35px;
+    width: 80px;
+    height: 80px;
+    background: #2563eb;
+    transform: rotateY(20deg);
+  }
+
+  .lab__three-d-fixed-inner {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 80px;
+    height: 80px;
+    transform: translateZ(10px);
+  }
+
+  .lab__three-d-painted-preserve {
+    position: absolute;
+    inset: 0;
+    transform-style: preserve-3d;
+    background: linear-gradient(90deg, #2563eb, #a855f7);
+    border: 4px solid #22c55e;
+    border-radius: 14px;
+    transform: rotateY(14deg);
+  }
+
+  .lab__three-d-border-image-preserve {
+    position: absolute;
+    inset: 0;
+    transform-style: preserve-3d;
+    background: #1e293b;
+    border: 10px solid transparent;
+    border-image: linear-gradient(90deg, #22c55e, #38bdf8) 10;
+    transform: rotateY(14deg);
+  }
+
+  .lab__three-d-painted-front {
+    position: absolute;
+    left: 40px;
+    top: 35px;
+    width: 80px;
+    height: 80px;
+    background: #facc15;
+    transform: translateZ(34px) rotateY(-12deg);
+  }
+
+  .lab__three-d-painted-behind {
+    position: absolute;
+    left: 40px;
+    top: 35px;
+    width: 80px;
+    height: 80px;
+    background: #ef4444;
+    transform: translateZ(-34px) rotateY(12deg);
+  }
+
+  .lab__three-d-inner-anchor {
+    position: absolute;
+    inset: 0;
+    perspective: 400px;
+  }
+
+  .lab__three-d-inner-anchor-child {
+    position: fixed;
+    left: 18px;
+    top: 18px;
+    width: 44px;
+    height: 44px;
+    background: #22c55e;
+  }
+
+  .lab__three-d-slice-stage {
+    perspective: 600px;
+  }
+
+  .lab__three-d-slice-plane {
+    position: absolute;
+    left: 50px;
+    top: 35px;
+    width: 80px;
+    height: 80px;
+  }
+
+  .lab__three-d-slice-blue {
+    background: #2563eb;
+    transform: rotateY(45deg);
+  }
+
+  .lab__three-d-slice-green {
+    background: #22c55e;
+    transform: rotateY(-45deg);
+  }
+
+  .lab__three-d-slice-yellow {
+    background: #facc15;
+    transform: rotateY(12deg);
+  }
+
+  .lab__three-d-slice-cross {
+    background: #22c55e;
+    transform: rotateX(45deg);
+  }
+
+  .lab__three-d-slice-coplanar {
+    background: #22c55e;
+    transform: rotateY(20deg);
+  }
+
+  .lab__three-d-slice-coplanar-base {
+    background: #2563eb;
+    transform: rotateY(20deg);
+  }
+
+  .lab__lazy-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 20px;
+    max-width: 960px;
+    margin: 20px 0 24px;
+  }
+
+  .lab__lazy-card {
+    display: grid;
+    gap: 8px;
+  }
+
+  .lab__lazy-scene {
+    position: relative;
+    height: 160px;
+    min-height: 0;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    border-radius: 12px;
+    background: #0f172a;
+  }
+
+  .lab__lazy-scene .liquid-glass-scene__content {
+    height: 100%;
+  }
+
+  .lab__lazy-2d-content {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(135deg, #f59e0b 0%, #7c3aed 55%, #0ea5e9 100%);
+    color: #fff;
+    font-weight: 700;
+  }
+
+  .lab__lazy-3d-stage {
+    position: absolute;
+    inset: 0;
+    perspective: 400px;
+  }
+
+  .lab__lazy-3d-box {
+    position: absolute;
+    left: 60px;
+    top: 40px;
+    width: 80px;
+    height: 80px;
+    background: #2563eb;
+    transform: rotateY(24deg);
+  }
+
+  .lab__lazy-status {
+    margin: 0;
+    font-family: monospace;
+    font-size: 0.82rem;
+    color: rgba(255, 255, 255, 0.8);
+  }
+
+  .lab__lazy-events,
+  .lab__lazy-resources {
+    margin: 0;
+    padding-left: 20px;
+    display: grid;
+    gap: 6px;
+    max-width: 960px;
+    font-family: monospace;
+    font-size: 0.8rem;
+    color: rgba(255, 255, 255, 0.78);
+    overflow-wrap: anywhere;
+  }
+
+  .lab__lazy-section {
+    display: grid;
+    gap: 10px;
+    margin-top: 24px;
+    max-width: 960px;
   }
 
   .lab__actions {
@@ -1501,6 +1849,24 @@ function CssCoverageLab() {
           </div>
         </div>
         <div>
+          <p className="lab__css-coverage-caption">Border image repeat</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-border-image"
+            data-testid="css-coverage-border-image-repeat"
+            style={{
+              borderImageSource: `url("${BORDER_IMAGE_SOURCE}")`,
+              borderImageSlice: '20',
+              borderImageRepeat: 'round space',
+              borderImageWidth: '14px',
+              borderWidth: '14px',
+              borderStyle: 'solid',
+              borderColor: '#0f172a',
+            }}
+          >
+            Round space
+          </div>
+        </div>
+        <div>
           <p className="lab__css-coverage-caption">Border styles</p>
           <div
             className="lab__css-coverage-fixture lab__css-coverage-border-styles"
@@ -1529,6 +1895,47 @@ function CssCoverageLab() {
           </div>
         </div>
         <div>
+          <p className="lab__css-coverage-caption">Pseudo strings</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-pseudo-strings"
+            data-testid="css-coverage-pseudo-strings"
+          />
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">Pseudo decoration</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-pseudo-decoration"
+            data-testid="css-coverage-pseudo-decoration"
+          />
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">Pseudo background</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-pseudo-background"
+            data-testid="css-coverage-pseudo-background"
+          />
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">Extended markers</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-extended-markers"
+            data-testid="css-coverage-extended-markers"
+          >
+            <ol style={{ listStyleType: 'decimal-leading-zero' }}>
+              <li value={3}>Leading</li>
+            </ol>
+            <ol style={{ listStyleType: 'lower-greek' }}>
+              <li value={3}>Greek</li>
+            </ol>
+            <ol style={{ listStyleType: 'lower-latin' }}>
+              <li value={3}>Latin</li>
+            </ol>
+            <ol style={{ listStyleType: 'upper-latin' }}>
+              <li value={3}>Upper</li>
+            </ol>
+          </div>
+        </div>
+        <div>
           <p className="lab__css-coverage-caption">List marker</p>
           <ul
             className="lab__css-coverage-fixture lab__css-coverage-list-marker"
@@ -1538,6 +1945,17 @@ function CssCoverageLab() {
             <li>Beta</li>
             <li>Gamma</li>
           </ul>
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">Ordered markers</p>
+          <ol
+            className="lab__css-coverage-fixture lab__css-coverage-list-marker"
+            data-testid="css-coverage-ordered-markers"
+            style={{ listStyleType: 'upper-roman' }}
+          >
+            <li value={4}>Delta</li>
+            <li value={5}>Epsilon</li>
+          </ol>
         </div>
         <div>
           <p className="lab__css-coverage-caption">Leaf filter</p>
@@ -1775,6 +2193,98 @@ function ThreeDCoverageLab() {
           </div>
         </div>
         <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Intersecting preserve-3d planes</p>
+          <div className="lab__three-d-stage lab__three-d-preserve-stage" data-testid="3d-stage-preserve-intersect">
+            <div className="lab__three-d-preserve" data-testid="3d-preserve-intersect">
+              <div className="lab__three-d-plane lab__three-d-cross-a" data-testid="3d-preserve-cross-a" />
+              <div className="lab__three-d-plane lab__three-d-cross-b" data-testid="3d-preserve-cross-b" />
+            </div>
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Nested preserve-3d composition</p>
+          <div className="lab__three-d-stage lab__three-d-preserve-stage" data-testid="3d-stage-nested-preserve">
+            <div className="lab__three-d-nested-outer" data-testid="3d-nested-outer">
+              <div className="lab__three-d-nested-inner" data-testid="3d-nested-inner">
+                <div className="lab__three-d-nested-plane" data-testid="3d-nested-plane" />
+              </div>
+            </div>
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Near-plane crossing + clip</p>
+          <div className="lab__three-d-stage" data-testid="3d-stage-near-clip">
+            <div className="lab__three-d-near-clip-box" data-testid="3d-near-clip-box" />
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Fixed descendant in 3D group</p>
+          <div className="lab__three-d-stage lab__three-d-fixed-stage" data-testid="3d-stage-fixed-group">
+            <div className="lab__three-d-fixed-group" data-testid="3d-fixed-group">
+              <div className="lab__three-d-fixed-child" data-testid="3d-fixed-group-child" />
+            </div>
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Unproven fixed containing block</p>
+          <div className="lab__three-d-stage lab__three-d-fixed-stage" data-testid="3d-stage-fixed-block">
+            <div className="lab__three-d-fixed-block" data-testid="3d-fixed-block">
+              <div className="lab__three-d-fixed-inner" data-testid="3d-fixed-inner">
+                <div className="lab__three-d-fixed-child" data-testid="3d-fixed-block-child" />
+              </div>
+            </div>
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Sliced preserve-3d planes</p>
+          <div className="lab__three-d-stage lab__three-d-slice-stage" data-testid="3d-stage-sliced">
+            <div className="lab__three-d-slice-plane lab__three-d-slice-blue" data-testid="3d-sliced-blue" />
+            <div className="lab__three-d-slice-plane lab__three-d-slice-green" data-testid="3d-sliced-green" />
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Three-plane preserve-3d fan</p>
+          <div className="lab__three-d-stage lab__three-d-slice-stage" data-testid="3d-stage-slice-fan">
+            <div className="lab__three-d-slice-plane lab__three-d-slice-blue" data-testid="3d-slice-fan-blue" />
+            <div className="lab__three-d-slice-plane lab__three-d-slice-green" data-testid="3d-slice-fan-green" />
+            <div className="lab__three-d-slice-plane lab__three-d-slice-yellow" data-testid="3d-slice-fan-yellow" />
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Coplanar overlap</p>
+          <div className="lab__three-d-stage lab__three-d-slice-stage" data-testid="3d-stage-coplanar">
+            <div className="lab__three-d-slice-plane lab__three-d-slice-coplanar-base" data-testid="3d-coplanar-base" />
+            <div className="lab__three-d-slice-plane lab__three-d-slice-coplanar" data-testid="3d-coplanar-top" />
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Painted preserve-3d container</p>
+          <div className="lab__three-d-stage lab__three-d-preserve-stage" data-testid="3d-stage-painted-preserve">
+            <div className="lab__three-d-painted-preserve" data-testid="3d-painted-preserve">
+              <div className="lab__three-d-painted-behind" data-testid="3d-painted-behind" />
+              <div className="lab__three-d-painted-front" data-testid="3d-painted-front" />
+            </div>
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Painted preserve-3d border-image</p>
+          <div className="lab__three-d-stage lab__three-d-preserve-stage" data-testid="3d-stage-painted-preserve-border-image">
+            <div className="lab__three-d-border-image-preserve" data-testid="3d-painted-preserve-border-image">
+              <div className="lab__three-d-painted-front" data-testid="3d-border-image-front" />
+            </div>
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Inner fixed anchor</p>
+          <div className="lab__three-d-stage lab__three-d-fixed-stage" data-testid="3d-stage-inner-fixed">
+            <div className="lab__three-d-fixed-group" data-testid="3d-inner-fixed-group">
+              <div className="lab__three-d-inner-anchor" data-testid="3d-inner-fixed-anchor">
+                <div className="lab__three-d-inner-anchor-child" data-testid="3d-inner-fixed-child" />
+              </div>
+            </div>
+          </div>
+        </div>
+        <div className="lab__three-d-card">
           <p className="lab__three-d-caption">Backface</p>
           <div className="lab__three-d-stage lab__three-d-perspective" data-testid="3d-stage-backface">
             <div className="lab__three-d-backface lab__three-d-backface-visible" data-testid="3d-backface-visible" />
@@ -1788,7 +2298,7 @@ function ThreeDCoverageLab() {
           </div>
         </div>
         <div className="lab__three-d-card">
-          <p className="lab__three-d-caption">3D glass pane</p>
+          <p className="lab__three-d-caption">3D glass pane fallback</p>
           <div data-testid="3d-glass">
             <LiquidGlassScene background="#0f172a" className="lab__three-d-glass-scene">
               <div className="lab__three-d-glass-content" />
@@ -2111,6 +2621,122 @@ function CompareLab() {
   )
 }
 
+function LazyRuntimeLab() {
+  const [events, setEvents] = useState<Array<{ scene: string; status: string; reasons: string[] }>>([])
+  const [resources, setResources] = useState<string[]>([])
+  const record = (scene: string, state: { status: string; reasons?: readonly string[] }) => {
+    const reasons = state.reasons ? [...state.reasons] : []
+    setEvents((current) => {
+      const last = current[current.length - 1]
+      if (
+        last?.scene === scene &&
+        last.status === state.status &&
+        last.reasons.join('|') === reasons.join('|')
+      )
+        return current
+      return [...current, { scene, status: state.status, reasons }]
+    })
+  }
+  useEffect(() => {
+    const refresh = () => {
+      const names = performance
+        .getEntriesByType('resource')
+        .map((entry) => entry.name)
+        .filter((name) => name.endsWith('.js'))
+        .map((name) => {
+          try {
+            return new URL(name).pathname.split('/').pop() ?? name
+          } catch {
+            return name
+          }
+        })
+      setResources((current) => {
+        const next = Array.from(new Set(names))
+        return current.length === next.length && current.every((name, index) => name === next[index])
+          ? current
+          : next
+      })
+    }
+    const timer = window.setTimeout(refresh, 80)
+    return () => window.clearTimeout(timer)
+  }, [events.length])
+  const statusOf = (scene: string) => {
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      const event = events[index]
+      if (event?.scene === scene) return event.status
+    }
+    return 'waiting'
+  }
+  const render3dScene = (label: string, testId: string) => (
+    <div className="lab__lazy-card">
+      <p className="lab__three-d-caption">{label}</p>
+      <LiquidGlassScene
+        background="#0f172a"
+        className="lab__lazy-scene"
+        onStatusChange={(state) => record(label, state)}
+      >
+        <div className="lab__lazy-3d-stage">
+          <div className="lab__lazy-3d-box" />
+        </div>
+      </LiquidGlassScene>
+      <p className="lab__lazy-status" data-testid={testId}>
+        Status: {statusOf(label)}
+      </p>
+    </div>
+  )
+  return (
+    <LabStyled>
+      <h1 className="lab__title">Lazy 3D runtime status</h1>
+      <p className="lab__hint">
+        Scene status events and loaded script resources while a 2D scene stays eager and two 3D
+        scenes share one runtime load.
+      </p>
+      <div className="lab__lazy-grid">
+        <div className="lab__lazy-card">
+          <p className="lab__three-d-caption">2D scene</p>
+          <LiquidGlassScene
+            background="#0f172a"
+            className="lab__lazy-scene"
+            onStatusChange={(state) => record('2D scene', state)}
+          >
+            <div className="lab__lazy-2d-content">2D content</div>
+          </LiquidGlassScene>
+          <p className="lab__lazy-status" data-testid="lazy-runtime-status-2d">
+            Status: {statusOf('2D scene')}
+          </p>
+        </div>
+        {render3dScene('3D scene A', 'lazy-runtime-status-3d-a')}
+        {render3dScene('3D scene B', 'lazy-runtime-status-3d-b')}
+      </div>
+      <div className="lab__lazy-section">
+        <p className="lab__section-title">Scene status events</p>
+        <ol className="lab__lazy-events" data-testid="lazy-runtime-events">
+          {events.length === 0 ? (
+            <li>Waiting for scene status events.</li>
+          ) : (
+            events.map((event, index) => (
+              <li key={`${index}-${event.scene}-${event.status}`} data-status={event.status}>
+                {event.scene}: {event.status}
+                {event.reasons.length > 0 ? ` (${event.reasons.join('; ')})` : ''}
+              </li>
+            ))
+          )}
+        </ol>
+      </div>
+      <div className="lab__lazy-section">
+        <p className="lab__section-title">Loaded script resources ({resources.length})</p>
+        <ul className="lab__lazy-resources" data-testid="lazy-runtime-resources">
+          {resources.length === 0 ? (
+            <li>Collecting script resources</li>
+          ) : (
+            resources.map((name) => <li key={name}>{name}</li>)
+          )}
+        </ul>
+      </div>
+    </LabStyled>
+  )
+}
+
 function LabContent() {
   const params = useSearchParams()
   const view = params.get('case') ?? 'controls'
@@ -2120,6 +2746,7 @@ function LabContent() {
   if (view === 'container') return <ContainerLab />
   if (view === 'css-coverage') return <CssCoverageLab />
   if (view === '3d-coverage') return <ThreeDCoverageLab />
+  if (view === 'lazy-runtime') return <LazyRuntimeLab />
   if (view === 'video') return <VideoLab />
   if (view === 'compare') return <CompareLab />
   return <ControlsLab />

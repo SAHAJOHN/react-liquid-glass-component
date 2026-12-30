@@ -135,6 +135,39 @@ describe('contained scene canvas', () => {
     scrollX.mockRestore()
   })
 
+  it('sizes the contained canvas to the host padding box inside a border', async () => {
+    const rendered = render(
+      <LiquidGlassScene>
+        <div>Content</div>
+      </LiquidGlassScene>
+    )
+    const host = rendered.container.querySelector<HTMLElement>('[data-liquid-glass-scene]')
+    const canvas = rendered.container.querySelector<HTMLCanvasElement>(
+      '.liquid-glass-scene__canvas'
+    )
+    if (!host || !canvas) throw new Error('Missing scene host or canvas')
+    host.style.border = '1px solid black'
+    vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(25, 40, 300, 180))
+    Object.defineProperties(host, {
+      scrollWidth: { configurable: true, value: 298 },
+      clientWidth: { configurable: true, value: 298 },
+      scrollHeight: { configurable: true, value: 178 },
+      clientHeight: { configurable: true, value: 178 },
+    })
+    await tick()
+    expect(renderFrame).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        width: 298,
+        height: 178,
+        scrollX: 26,
+        scrollY: 41,
+      })
+    )
+    expect(canvas.style.width).toBe('298px')
+    expect(canvas.style.height).toBe('178px')
+    expect(canvas.style.position).toBe('absolute')
+  })
+
   it('keeps the fixed viewport canvas when the host is larger than the viewport', async () => {
     const { canvas } = await mountAndMeasure(new DOMRect(25, 40, 800, 900))
     expect(renderFrame).toHaveBeenLastCalledWith(

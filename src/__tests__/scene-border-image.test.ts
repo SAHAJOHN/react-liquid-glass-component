@@ -102,8 +102,6 @@ describe('border image plan', () => {
   })
 
   it.each([
-    ['round repeat', { borderImageRepeat: 'round stretch' }, 'round'],
-    ['space repeat', { borderImageRepeat: 'space' }, 'space'],
     ['complex source', { borderImageSource: 'cross-fade(url(a.png), red)' }, 'source'],
     ['multiple sources', { borderImageSource: 'url(a.png), url(b.png)' }, 'source'],
     ['calc slice', { borderImageSlice: 'calc(10px)' }, 'slice'],
@@ -130,6 +128,24 @@ describe('border image plan', () => {
   })
 })
 
+  it('plans round and space repeat modes', () => {
+    for (const [repeat, expected] of [
+      ['round stretch', { horizontal: 'round', vertical: 'stretch' }],
+      ['space', { horizontal: 'space', vertical: 'space' }],
+      ['round space', { horizontal: 'round', vertical: 'space' }],
+    ] as const) {
+      const plan = parseBorderImage(
+        styleFixture({
+          borderImageSource: 'url(image.png)',
+          borderImageSlice: '10',
+          borderImageRepeat: repeat,
+        })
+      )
+      expect(plan.status).toBe('ready')
+      expect(plan.repeat).toEqual(expected)
+    }
+  })
+
 describe('border image painter', () => {
   it('paints stretched corners and edges with outset expansion', () => {
     const plan = parseBorderImage(
@@ -153,6 +169,56 @@ describe('border image painter', () => {
     expect(context.drawImage).toHaveBeenCalledTimes(8)
     expect(context.drawImage).toHaveBeenNthCalledWith(1, expect.any(HTMLImageElement), 0, 0, 40, 10, -2, -2, 7, 7)
     expect(context.drawImage).toHaveBeenNthCalledWith(5, expect.any(HTMLImageElement), 40, 0, 40, 10, 5, -2, 90, 7)
+  })
+
+  it('tiles round edges to an exact count', () => {
+    const plan = parseBorderImage(
+      styleFixture({
+        borderImageSource: 'url(image.png)',
+        borderImageSlice: '10',
+        borderImageWidth: '5px',
+        borderImageRepeat: 'round stretch',
+      })
+    )
+    expect(plan.status).toBe('ready')
+    const { context } = contextFixture()
+    expect(
+      paintBorderImage(
+        context as unknown as CanvasRenderingContext2D,
+        plan,
+        100,
+        80,
+        new Map([['image.png', image(100, 80)]])
+      )
+    ).toBe(true)
+    expect(context.drawImage).toHaveBeenCalledTimes(10)
+    expect(context.drawImage).toHaveBeenNthCalledWith(5, expect.any(HTMLImageElement), 10, 0, 80, 10, 5, 0, 45, 5)
+    expect(context.drawImage).toHaveBeenNthCalledWith(6, expect.any(HTMLImageElement), 10, 0, 80, 10, 50, 0, 45, 5)
+  })
+
+  it('tiles space edges with distributed gaps', () => {
+    const plan = parseBorderImage(
+      styleFixture({
+        borderImageSource: 'url(image.png)',
+        borderImageSlice: '10',
+        borderImageWidth: '5px',
+        borderImageRepeat: 'space stretch',
+      })
+    )
+    expect(plan.status).toBe('ready')
+    const { context } = contextFixture()
+    expect(
+      paintBorderImage(
+        context as unknown as CanvasRenderingContext2D,
+        plan,
+        100,
+        80,
+        new Map([['image.png', image(100, 80)]])
+      )
+    ).toBe(true)
+    expect(context.drawImage).toHaveBeenCalledTimes(10)
+    expect(context.drawImage).toHaveBeenNthCalledWith(5, expect.any(HTMLImageElement), 10, 0, 80, 10, 5, 0, 40, 5)
+    expect(context.drawImage).toHaveBeenNthCalledWith(6, expect.any(HTMLImageElement), 10, 0, 80, 10, 55, 0, 40, 5)
   })
 
   it('paints the center only with fill and resolves multipliers and percents', () => {

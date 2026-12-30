@@ -145,17 +145,19 @@ These props apply when `LiquidGlass` is outside a `LiquidGlassScene`.
   `calc()` gradient stops, Canvas `background-blend-mode` operations, `clip-path` `path()`,
   `rect()`, `xywh()`, `calc()` lengths, per-corner rounded inset, inset, circle, ellipse and
   polygon shapes, legacy rectangular `clip`, multi-layer gradient masks with size, position,
-  repeat, alpha or luminance mode and composites, simple border-image slices, dashed, dotted
-  and double borders, unequal rounded border widths, static disc, circle, square and decimal
-  list markers, pseudo-element simple generated text and single URL backgrounds, bounded text
-  shadows combined with stroke, gradient fill and solid non-skipping decorations, leaf element
+  repeat, alpha or luminance mode and composites, simple border-image slices including `round` and `space` repeats, dashed, dotted
+  and double borders, unequal rounded border widths, static disc, circle, square, decimal,
+  decimal-leading-zero, alphabetic (including lower/upper latin), Greek and Roman list markers,
+  pseudo-element generated text (adjacent quoted strings, bounded simple and hex escapes and
+  solid, dotted, dashed or wavy decorations) and single URL backgrounds with supported size,
+  position and repeat modes, bounded text
+  shadows combined with stroke, gradient fill and solid, dotted, dashed or wavy non-skipping decorations, leaf element
   color filter chains, static leaf 2D transforms through bounded sprites, extended
   `backdrop-filter` chains, a proven open Shadow DOM subset, and proven direct stacking order.
   Leaf color filters paint only when a Canvas 2D pixel-change capability probe proves the
   browser filter changes pixels. Static canvas and video media support `object-fit: none` and
   `scale-down` with pixel and keyword `object-position`. 3D transforms, rich inline text inside transformed groups,
-  blur or blend combined with group transforms, URL or complex masks, border-image `round` or `space`
-  repeats, custom markers and counters, rich inline text, unsupported decorations, live media
+  blur or blend combined with group transforms, URL or complex masks, malformed, unavailable or over-budget border-image sources or repeats, custom markers and counters, rich inline text, unsupported pseudo content functions or decorations, live media
   `none` or `scale-down` fitting and live length positions, closed Shadow DOM, cross-boundary
   stacking, iframes, object and embed content, and active editing controls fall back to the own
   CSS background painter when possible, then CSS frost and rim. Snapshot limits are 2048 CSS px
@@ -351,9 +353,12 @@ The following effects have dedicated raster paths when their structure is provab
   The path uses Canvas 2D behind a pixel-change capability probe. Group color filters on
   non-leaf elements, `drop-shadow`, blur chains beyond existing isolated paths and unsupported
   functions remain fallback.
-- A pseudo-element with simple quoted generated text or one URL background in a proven absolute
-  box. Counters, `attr()`, replaced content, overflowing generated text and unsupported pseudo
-  layouts remain fallback.
+- A pseudo-element with bounded generated text or one URL background in a proven absolute
+  box. Generated text supports adjacent quoted strings, bounded simple and hex escapes and
+  solid, dotted, dashed or wavy decorations whose bounds fit the measured box. Single URL
+  backgrounds support the box painter's size, position and repeat modes. Counters, `attr()`,
+  replaced content, newline or unsupported escapes, overflowing generated text or decorations,
+  unavailable or over-budget images and unsupported pseudo layouts remain fallback.
 - A static leaf box or pseudo box with a finite 2D transform and transform-origin. The leaf
   paints into a bounded sprite under the composed matrix. Group transforms, perspective,
   preserve-3d, singular matrices and non-finite values remain fallback.
@@ -511,9 +516,8 @@ the same asset readiness checks and scene status events.
 
 Unmarked canvases inside opacity groups, additional backdrop layers in a group, unsupported inset shadows,
 URL or complex masks, clip paths the parser rejects, SVG `url(...)` filters, and unproven complex
-clipping remain native HTML paths. Simple border-image slices, static disc, circle, square and
-decimal list markers, dashed, dotted and double borders and unequal rounded border widths paint
-through proven paths. Border-image `round` or `space` repeats, unloadable sources, custom list
+clipping remain native HTML paths. Simple border-image slices, static disc, circle, square, decimal, decimal-leading-zero, alphabetic (including lower/upper latin), Greek and Roman list markers, dashed, dotted and double borders and unequal rounded border widths paint
+through proven paths. Malformed or over-budget border-image repeats, unloadable or malformed sources, custom list
 markers and counters, and unproven marker boxes remain fallback. Open Shadow DOM paints a proven
 composed subset. Slot assigned nodes paint in slot order. Unassigned light children stay hidden.
 Closed shadow roots, unreadable assignment, protected markers inside a shadow tree and leaf hosts

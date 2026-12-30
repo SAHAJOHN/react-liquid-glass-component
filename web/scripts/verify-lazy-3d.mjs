@@ -1,13 +1,12 @@
-// Run from web/: node scripts/verify-lazy-3d.mjs [--engine chromium|webkit]
-// WebKit needs PLAYWRIGHT_CORE_PATH pointing at a playwright-core install.
+// Run from web/: node scripts/verify-lazy-3d.mjs [--engine chromium|webkit|firefox] [--json]
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { extname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { ENGINES, contextOptions, launchBrowser } from './browser-probe-runner.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const requireFromRoot = createRequire(new URL('../../package.json', import.meta.url))
@@ -16,7 +15,8 @@ const { build } = requireFromRoot('esbuild')
 const args = process.argv.slice(2)
 const engineIndex = args.indexOf('--engine')
 const engine = engineIndex >= 0 ? args[engineIndex + 1] : 'chromium'
-assert.ok(engine === 'chromium' || engine === 'webkit', `unsupported engine ${engine}`)
+const jsonOutput = args.includes('--json')
+assert.ok(ENGINES.includes(engine), `unsupported engine ${engine}`)
 
 const threeDInputs = [
   'src/scene/matrix4.ts',
@@ -47,6 +47,15 @@ const probe = {
   resources: [],
 }
 window.__probe = probe
+const originalGetContext = HTMLCanvasElement.prototype.getContext
+const webglContexts = []
+HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+  const context = originalGetContext.call(this, type, ...args)
+  if (context && /webgl/i.test(String(type)) && !webglContexts.includes(context))
+    webglContexts.push(context)
+  return context
+}
+probe.webglContexts = webglContexts
 window.addEventListener('error', (event) => probe.errors.push(String(event.message)))
 window.addEventListener('unhandledrejection', (event) => probe.errors.push(String(event.reason)))
 const originalError = console.error
@@ -62,6 +71,8 @@ const scenarios = {
   'container-3d': () => import('./container-fixture'),
   'container-shared': () => import('./container-fixture'),
   'loader-failure': () => import('./compiler-fixture'),
+  'standalone-plain': () => import('./standalone-fixture'),
+  'standalone-media': () => import('./standalone-fixture'),
 }
 const scenario = new URLSearchParams(location.search).get('scenario') || 'scene-2d'
 ;(async () => {
@@ -72,8 +83,12 @@ const scenario = new URLSearchParams(location.search).get('scenario') || 'scene-
     probe.error = String(error?.stack || error)
   } finally {
     probe.resources = performance.getEntriesByType('resource').map((entry) => {
-      const url = new URL(entry.name)
-      return url.pathname
+      try {
+        const url = new URL(entry.name, location.href)
+        return url.pathname
+      } catch {
+        return entry.name
+      }
     })
     probe.done = true
   }
@@ -377,10 +392,120 @@ export async function run() {
 }
 `
 
+
+const standaloneFixture = `
+import { createElement } from 'react'
+import { createRoot } from 'react-dom/client'
+import { LiquidGlass } from ${importPath('src/index.ts')}
+
+const image = (color) =>
+  'data:image/svg+xml,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="140" height="100"><rect width="140" height="100" fill="' +
+      color +
+      '"/></svg>'
+  )
+
+export async function run(kind) {
+  document.body.style.cssText = 'margin:0;background:#0f172a'
+  const host = document.createElement('div')
+  host.style.cssText = 'position:relative;width:420px;height:180px'
+  document.body.append(host)
+  const root = createRoot(host)
+  const marked = kind === 'standalone-media'
+  const panes = marked
+    ? [
+        { left: 20, top: 20, color: '#ff0000' },
+        { left: 180, top: 20, color: '#00ff00' },
+      ]
+    : [{ left: 20, top: 20, color: null }]
+  root.render(
+    createElement(
+      'div',
+      { style: { position: 'relative', width: '420px', height: '180px' } },
+      panes.map((pane, index) =>
+        pane.color
+          ? createElement('img', {
+              key: 'backdrop-' + index,
+              src: image(pane.color),
+              alt: '',
+              'data-liquid-glass-backdrop': '',
+              style: {
+                position: 'absolute',
+                left: pane.left + 'px',
+                top: pane.top + 'px',
+                width: '140px',
+                height: '100px',
+              },
+            })
+          : null
+      ),
+      panes.map((pane, index) =>
+        createElement(
+          LiquidGlass,
+          {
+            key: 'pane-' + index,
+            borderRadius: 24,
+            distortionScale: -150,
+            style: {
+              position: 'absolute',
+              left: pane.left + 'px',
+              top: pane.top + 'px',
+              width: '140px',
+              height: '100px',
+            },
+          },
+          'Pane'
+        )
+      )
+    )
+  )
+  const deadline = performance.now() + 8000
+  let mode = null
+  while (performance.now() < deadline) {
+    const svg = host.querySelectorAll('.liquid-glass--svg').length
+    const media = host.querySelectorAll('.liquid-glass--media').length
+    const webgl = host.querySelectorAll('.liquid-glass--webgl').length
+    const fallback = host.querySelectorAll('.liquid-glass--fallback').length
+    const imagesReady = Array.from(host.querySelectorAll('img')).every(
+      (img) => img.complete && img.naturalWidth > 0
+    )
+    if (host.querySelectorAll('.liquid-glass').length === panes.length && imagesReady) {
+      if (svg === panes.length) {
+        mode = 'svg'
+        break
+      }
+      if (media === panes.length && webgl === panes.length) {
+        mode = 'media'
+        break
+      }
+      if (!marked && fallback === panes.length) {
+        mode = 'fallback'
+        break
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  const canvases = Array.from(host.querySelectorAll('canvas.liquid-glass__webgl'))
+  const pixels = canvases.map((canvas) => {
+    const context = canvas.getContext('2d')
+    if (!context || canvas.width <= 0 || canvas.height <= 0) return [0, 0, 0, 0]
+    return Array.from(
+      context.getImageData(Math.floor(canvas.width / 2), Math.floor(canvas.height / 2), 1, 1).data
+    )
+  })
+  const webglContexts = window.__probe.webglContexts.length
+  root.unmount()
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  return { mode, paneCount: panes.length, webglContexts, pixels }
+}
+`
+
 writeFileSync(join(srcDir, 'main.tsx'), mainSource)
 writeFileSync(join(srcDir, 'scene-fixture.tsx'), sceneFixture)
 writeFileSync(join(srcDir, 'container-fixture.tsx'), containerFixture)
 writeFileSync(join(srcDir, 'compiler-fixture.tsx'), compilerFixture)
+writeFileSync(join(srcDir, 'standalone-fixture.tsx'), standaloneFixture)
 
 const buildResult = await build({
   absWorkingDir: root,
@@ -406,6 +531,14 @@ const threeDChunks = new Set(
     .map(([name]) => name.split('/').pop())
 )
 assert.ok(threeDChunks.size > 0, 'expected the 3D runtime chunk to be identifiable')
+const standaloneChunks = new Set(
+  Object.entries(meta.outputs)
+    .filter(([, output]) =>
+      Object.keys(output.inputs).some((input) => /standalone-optics-runtime\.ts$/.test(input))
+    )
+    .map(([name]) => name.split('/').pop())
+)
+assert.ok(standaloneChunks.size > 0, 'expected the standalone optics runtime chunk to be identifiable')
 
 writeFileSync(
   join(siteDir, 'index.html'),
@@ -445,6 +578,10 @@ function countThreeD(resources) {
   return resources.filter((resource) => threeDChunks.has(resource.split('/').pop())).length
 }
 
+function countStandalone(resources) {
+  return resources.filter((resource) => standaloneChunks.has(resource.split('/').pop())).length
+}
+
 const scenarios = [
   'scene-2d',
   'scene-3d',
@@ -453,97 +590,38 @@ const scenarios = [
   'container-3d',
   'container-shared',
   'loader-failure',
+  'standalone-plain',
+  'standalone-media',
 ]
 const results = {}
+const browserErrors = {}
 const checks = []
 function check(condition, message) {
   if (!condition) throw new Error(`${engine}: ${message}`)
   checks.push(message)
 }
 
-function agentBrowser(session, cliArgs) {
-  return new Promise((resolve, reject) => {
-    const child = spawn('agent-browser', ['--session', session, '--json', ...cliArgs], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    let stdout = ''
-    let stderr = ''
-    child.stdout.on('data', (chunk) => {
-      stdout += chunk
-    })
-    child.stderr.on('data', (chunk) => {
-      stderr += chunk
-    })
-    child.on('error', reject)
-    child.on('close', (code) => {
-      if (code !== 0) {
-        reject(new Error(stderr || stdout))
-        return
-      }
-      let response
-      try {
-        response = JSON.parse(stdout)
-      } catch {
-        reject(new Error(`invalid agent-browser output: ${stdout.slice(0, 500)}`))
-        return
-      }
-      if (!response.success) {
-        reject(new Error(JSON.stringify(response.error)))
-        return
-      }
-      resolve(response.data)
-    })
-  })
-}
-
-async function runChromium() {
-  const session = `liquid-lazy-3d-${process.pid}`
-  let opened = false
-  try {
-    await agentBrowser(session, ['open', 'about:blank'])
-    opened = true
-    await agentBrowser(session, ['set', 'viewport', '1280', '900'])
-    for (const scenario of scenarios) {
-      await agentBrowser(session, ['open', scenarioUrl(scenario)])
-      const deadline = Date.now() + 20_000
-      let polled
-      while (Date.now() < deadline) {
-        polled = await agentBrowser(session, [
-          'eval',
-          'window.__probe && window.__probe.done ? JSON.stringify(window.__probe) : "pending"',
-        ])
-        const value =
-          typeof polled.result === 'string'
-            ? polled.result
-            : (polled.result?.value ?? polled.result)
-        if (value && value !== 'pending') {
-          results[scenario] = JSON.parse(value)
-          break
-        }
-        await new Promise((resolve) => setTimeout(resolve, 50))
-      }
-      if (!results[scenario]) throw new Error(`scenario timeout ${scenario}`)
-    }
-  } finally {
-    if (opened) await agentBrowser(session, ['close']).catch(() => {})
-  }
-}
-
-async function runWebKit() {
-  const playwrightPath = process.env.PLAYWRIGHT_CORE_PATH
-  assert.ok(playwrightPath, 'Set PLAYWRIGHT_CORE_PATH for WebKit verification')
-  const playwright = requireFromRoot(playwrightPath)
-  const browser = await playwright.webkit.launch({ headless: true })
+async function runWithPlaywright() {
+  const browser = await launchBrowser(engine)
   try {
     for (const scenario of scenarios) {
-      const context = await browser.newContext({
-        viewport: { width: 1280, height: 900 },
-      })
+      const context = await browser.newContext(contextOptions({ width: 1280, height: 900 }))
       const page = await context.newPage()
-      await page.goto(scenarioUrl(scenario), { waitUntil: 'domcontentloaded' })
-      await page.waitForFunction(() => window.__probe?.done === true, { timeout: 20_000 })
-      results[scenario] = await page.evaluate(() => window.__probe)
-      await context.close()
+      const errors = []
+      page.on('console', (message) => {
+        if (message.type() === 'error') errors.push(message.text())
+      })
+      page.on('pageerror', (error) => {
+        errors.push(error instanceof Error ? error.message : String(error))
+      })
+      try {
+        await page.goto(scenarioUrl(scenario), { waitUntil: 'domcontentloaded' })
+        await page.waitForFunction(() => window.__probe?.done === true, { timeout: 20_000 })
+        results[scenario] = await page.evaluate(() => window.__probe)
+      } finally {
+        browserErrors[scenario] = errors
+        await context.close()
+      }
     }
   } finally {
     await browser.close()
@@ -551,11 +629,13 @@ async function runWebKit() {
 }
 
 try {
-  if (engine === 'chromium') await runChromium()
-  else await runWebKit()
+  await runWithPlaywright()
 
   for (const scenario of scenarios) {
     const result = results[scenario]
+    const errors = [...(result.errors ?? []), ...(browserErrors[scenario] ?? [])]
+    result.errors = errors
+    if (errors.length > 0 && !result.error) result.error = errors.join(' | ')
     check(!result.error, `${scenario} has no probe error (${result.error})`)
     check(result.resources.length > 0, `${scenario} records resources`)
   }
@@ -637,33 +717,90 @@ try {
   check(failure.retryProjected, 'retry emits the projected item')
   check(failure.requests === 2, 'retry performs one fresh 3D load')
 
-  console.log(
-    JSON.stringify(
-      {
-        engine,
-        checks: checks.length,
-        threeDChunks: [...threeDChunks],
-        scenarios: Object.fromEntries(
-          scenarios.map((scenario) => [
-            scenario,
-            {
-              resources: results[scenario].resources.filter((resource) =>
-                resource.startsWith('/chunks/')
-              ),
-              threeDRequests: countThreeD(results[scenario].resources),
-              result: results[scenario].result,
-            },
-          ])
-        ),
-      },
-      null,
-      2
-    )
+  const standalonePlain = results['standalone-plain']
+  check(standalonePlain.result.mode !== null, 'standalone-plain resolves a fallback or SVG mode')
+  check(
+    countStandalone(standalonePlain.resources) === 0,
+    'standalone-plain requests no standalone optics runtime chunk'
   )
-  console.log(`PASS lazy 3D runtime: ${checks.length} checks (${engine})`)
+  check(
+    standalonePlain.result.webglContexts === 0,
+    'standalone-plain creates no WebGL context'
+  )
+
+  const standaloneMedia = results['standalone-media']
+  if (standaloneMedia.result.mode === 'media') {
+    check(
+      countStandalone(standaloneMedia.resources) === 1,
+      'standalone-media panes share one standalone optics runtime chunk request'
+    )
+    check(
+      standaloneMedia.result.webglContexts === 1,
+      'standalone-media panes share one WebGL context'
+    )
+    check(
+      standaloneMedia.result.pixels[0]?.[0] > standaloneMedia.result.pixels[0]?.[1],
+      'standalone-media first pane paints red pixels'
+    )
+    check(
+      standaloneMedia.result.pixels[1]?.[1] > standaloneMedia.result.pixels[1]?.[0],
+      'standalone-media second pane paints green pixels'
+    )
+  } else {
+    check(standaloneMedia.result.mode === 'svg', 'standalone-media resolves SVG mode or media mode')
+    check(
+      countStandalone(standaloneMedia.resources) === 0,
+      'standalone-media SVG path requests no standalone optics runtime chunk'
+    )
+    check(
+      standaloneMedia.result.webglContexts === 0,
+      'standalone-media SVG path creates no WebGL context'
+    )
+  }
+
+  const payload = {
+    engine,
+    checks: checks.length,
+    messages: checks,
+    errors: scenarios.flatMap((scenario) => results[scenario].errors ?? []),
+    requests: scenarios.flatMap((scenario) => results[scenario].resources ?? []),
+    threeDChunks: [...threeDChunks],
+    standaloneChunks: [...standaloneChunks],
+    scenarios: Object.fromEntries(
+      scenarios.map((scenario) => [
+        scenario,
+        {
+          resources: results[scenario].resources.filter((resource) =>
+            resource.startsWith('/chunks/')
+          ),
+          threeDRequests: countThreeD(results[scenario].resources),
+          result: results[scenario].result,
+        },
+      ])
+    ),
+  }
+  if (jsonOutput) console.log(JSON.stringify(payload))
+  else {
+    console.log(JSON.stringify(payload, null, 2))
+    console.log(`PASS lazy 3D runtime: ${checks.length} checks (${engine})`)
+  }
 } catch (error) {
-  console.error(error instanceof Error ? error.message : error)
-  console.error(JSON.stringify(results, null, 2))
+  const message = error instanceof Error ? error.message : String(error)
+  if (jsonOutput) {
+    console.log(
+      JSON.stringify({
+        engine,
+        error: message,
+        checks: checks.length,
+        messages: checks,
+        errors: [...Object.values(browserErrors).flat(), message],
+        requests: [],
+      })
+    )
+  } else {
+    console.error(message)
+    console.error(JSON.stringify(results, null, 2))
+  }
   process.exitCode = 1
 } finally {
   server.close()

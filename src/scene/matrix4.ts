@@ -543,31 +543,24 @@ function interpolateHomogeneous(a: Point4, b: Point4, epsilon: number): Point4 {
 }
 
 /**
- * Projects the local quad (top-left, top-right, bottom-right, bottom-left at
- * `z = 0`) and clips it in homogeneous space against `w - epsilon >= 0` with
- * Sutherland-Hodgman interpolation of all four components, then
- * perspective-divides. Duplicate and collinear points are removed. Returns
- * `null` when fewer than 3 vertices survive, any value is non-finite, or the
- * signed area is effectively zero (degenerate polygons are never returned).
+ * Projects a convex local polygon at `z = 0` and clips it in homogeneous space
+ * against `w - epsilon >= 0` with Sutherland-Hodgman interpolation of all four
+ * components, then perspective-divides. Duplicate and collinear points are
+ * removed. Returns `null` when fewer than 3 vertices survive, any value is
+ * non-finite, or the signed area is effectively zero.
  */
-export function clipPlaneQuad(
+export function clipPlanePolygon(
   m: Mat4,
-  localBounds: SceneRect,
+  vertices: readonly Point2[],
   epsilon: number = MAT4_EPSILON
 ): NearClipPolygon | null {
-  if (!isFiniteMat4(m) || !localBounds || !isFiniteRect(localBounds)) return null
+  if (!isFiniteMat4(m) || !Array.isArray(vertices) || vertices.length < 3) return null
   if (!Number.isFinite(epsilon) || epsilon < 0) return null
-  if (localBounds.width <= 0 || localBounds.height <= 0) return null
 
-  const corners: Point2[] = [
-    { x: localBounds.x, y: localBounds.y },
-    { x: localBounds.x + localBounds.width, y: localBounds.y },
-    { x: localBounds.x + localBounds.width, y: localBounds.y + localBounds.height },
-    { x: localBounds.x, y: localBounds.y + localBounds.height },
-  ]
   const polygon: Point4[] = []
-  for (const corner of corners) {
-    const point = applyPoint4Raw(m, corner.x, corner.y, 0)
+  for (const vertex of vertices) {
+    if (!vertex || !isFiniteComponents([vertex.x, vertex.y])) return null
+    const point = applyPoint4Raw(m, vertex.x, vertex.y, 0)
     if (!point) return null
     polygon.push(point)
   }
@@ -598,15 +591,40 @@ export function clipPlaneQuad(
     divided.push(projected)
   }
 
-  const vertices = removeDuplicateAndCollinearPoints(divided)
-  if (vertices.length < 3) return null
-  const signedArea = signedPolygonArea(vertices)
+  const cleaned = removeDuplicateAndCollinearPoints(divided)
+  if (cleaned.length < 3) return null
+  const signedArea = signedPolygonArea(cleaned)
   if (!Number.isFinite(signedArea) || Math.abs(signedArea) <= MIN_POLYGON_AREA) return null
   return {
-    vertices,
+    vertices: cleaned,
     winding: signedArea > 0 ? 'positive' : 'negative',
     area: Math.abs(signedArea),
   }
+}
+
+/**
+ * Projects the local quad (top-left, top-right, bottom-right, bottom-left at
+ * `z = 0`) and clips it through `clipPlanePolygon`.
+ */
+export function clipPlaneQuad(
+  m: Mat4,
+  localBounds: SceneRect,
+  epsilon: number = MAT4_EPSILON
+): NearClipPolygon | null {
+  if (!isFiniteMat4(m) || !localBounds || !isFiniteRect(localBounds)) return null
+  if (!Number.isFinite(epsilon) || epsilon < 0) return null
+  if (localBounds.width <= 0 || localBounds.height <= 0) return null
+
+  return clipPlanePolygon(
+    m,
+    [
+      { x: localBounds.x, y: localBounds.y },
+      { x: localBounds.x + localBounds.width, y: localBounds.y },
+      { x: localBounds.x + localBounds.width, y: localBounds.y + localBounds.height },
+      { x: localBounds.x, y: localBounds.y + localBounds.height },
+    ],
+    epsilon
+  )
 }
 
 /**

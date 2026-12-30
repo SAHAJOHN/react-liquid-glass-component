@@ -301,13 +301,16 @@ describe('compiler border image integration', () => {
     compiler.dispose()
   })
 
-  it('keeps the border image issue for an unsupported repeat mode', () => {
-    const { root, compiler } = fixture({
-      targetOverrides: { ...borderOverrides, borderImageRepeat: 'round stretch' },
-    })
-    const result = compiler.compile(root, new Map(), frame, 'white')
-    expect(result.issues).toContain(borderImageError)
-    compiler.dispose()
+  it('paints round and space border image repeat modes', () => {
+    for (const repeat of ['round stretch', 'space stretch']) {
+      const { root, compiler } = fixture({
+        targetOverrides: { ...borderOverrides, borderImageRepeat: repeat },
+      })
+      const result = compiler.compile(root, new Map(), frame, 'white')
+      expect(result.issues).not.toContain(borderImageError)
+      expect(result.scene.items.some((item) => item.kind === 'sprite')).toBe(true)
+      compiler.dispose()
+    }
   })
 })
 
@@ -321,7 +324,7 @@ describe('compiler list marker integration', () => {
     expect(result.issues).not.toContain(listMarkerError)
     const marker = result.scene.items.find(
       (item) =>
-        item.kind === 'sprite' && item.rect.x === 34 && item.rect.y === 20 && item.rect.width === 5
+        item.kind === 'sprite' && item.rect.x === 34 && item.rect.y === 16.5 && item.rect.width === 5
     )
     expect(marker).toBeDefined()
     compiler.dispose()

@@ -352,6 +352,7 @@ async function verifyScene(api) {
     check(bodyChanges > 10, 'Automatically compiled DOM text is refracted inside the central body')
     return {
       checks: checks.length,
+      messages: checks,
       changedTextPixels,
       invalidations,
       legacyPropChanges,

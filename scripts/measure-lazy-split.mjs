@@ -23,6 +23,7 @@ const THREE_D_BASENAMES = new Set([
   'projected-plane-cache.ts',
   'projected-plane-pass.ts',
   'plane-intersection.ts',
+  'plane-slicing.ts',
   'containing-block-3d.ts',
 ])
 
@@ -106,6 +107,14 @@ const MEASUREMENTS = [
       `import { createSceneRenderer } from ${srcImport('src/scene/renderer.ts')}\n` +
       `import { createContainerCapture } from ${srcImport('src/container-capture.ts')}\n` +
       'export { createSceneCompiler, createSceneRenderer, createContainerCapture }\n',
+  },
+  {
+    name: 'standalone-optics-runtime',
+    sourcefile: 'standalone-optics-runtime.js',
+    description:
+      'Entry statically imports the standalone media optics runtime namespace. It reports the lazy runtime chunk gzip that is no longer reachable from the LiquidGlass eager entry.',
+    contents:
+      `import * as runtime from ${srcImport('src/standalone-optics-runtime.ts')}\nexport { runtime }\n`,
   },
   {
     name: 'scene-3d-module',

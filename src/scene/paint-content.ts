@@ -197,13 +197,59 @@ export interface SimpleUnderline {
 
 export type TextDecorationLine = 'underline' | 'line-through' | 'overline'
 
+export type TextDecorationStyle = 'solid' | 'dotted' | 'dashed' | 'wavy'
+
 export interface TextDecorationPlan {
   lines: TextDecorationLine[]
-  style: 'solid'
+  style: TextDecorationStyle
   color: string
   thickness: number
   /** Baseline offset for the underline in CSS px, positive downward. */
   offset: number
+}
+
+export function paintDecorationLine(
+  context: CanvasRenderingContext2D,
+  x: number,
+  top: number,
+  width: number,
+  thickness: number,
+  style: TextDecorationStyle,
+  color: string
+): void {
+  if (!(width > 0) || !(thickness > 0)) return
+  if (style === 'solid' || style === 'dotted' || style === 'dashed') {
+    context.fillStyle = color
+    if (style === 'solid') {
+      context.fillRect(x, top, width, thickness)
+      return
+    }
+    const dash = style === 'dotted' ? Math.max(1, thickness) : Math.max(2, thickness * 2)
+    const gap = Math.max(1, thickness)
+    const period = dash + gap
+    for (let offset = 0; offset < width; offset += period) {
+      context.fillRect(x + offset, top, Math.min(dash, width - offset), thickness)
+    }
+    return
+  }
+  const previousStroke = context.strokeStyle
+  const previousLineWidth = context.lineWidth
+  context.strokeStyle = color
+  context.lineWidth = Math.max(1, thickness)
+  const amplitude = Math.max(0.5, thickness)
+  const wavelength = Math.max(4, thickness * 4)
+  const center = top + thickness / 2
+  const steps = Math.max(2, Math.ceil(width))
+  context.beginPath()
+  for (let index = 0; index <= steps; index += 1) {
+    const pointX = x + (width * index) / steps
+    const pointY = center + Math.sin(((pointX - x) / wavelength) * Math.PI * 2) * amplitude
+    if (index === 0) context.moveTo(pointX, pointY)
+    else context.lineTo(pointX, pointY)
+  }
+  context.stroke()
+  context.strokeStyle = previousStroke
+  context.lineWidth = previousLineWidth
 }
 
 /** Only the explicit solid, non-skipping underline has a predictable Canvas equivalent. */
@@ -370,6 +416,8 @@ export function paintText(
     const decorationTops = [underlineTop, lineThroughTop, overlineTop].filter(
       (top): top is number => top !== undefined
     )
+    const decorationReach =
+      decoration?.style === 'wavy' ? decoration.thickness * 1.5 : 0
     if (options.verifyBounds) {
       const ink = context.measureText(text)
       const values = [
@@ -406,13 +454,13 @@ export function paintText(
         top,
         shadow ? top + shadow.y - halo : top,
         underline ? y + underline.offset : top,
-        ...decorationTops
+        ...decorationTops.map((value) => value - decorationReach)
       )
       const maxY = Math.max(
         bottom,
         shadow ? bottom + shadow.y + halo : bottom,
         underline ? y + underline.offset + underline.thickness : bottom,
-        ...decorationTops.map((top) => top + (decoration?.thickness ?? 0))
+        ...decorationTops.map((value) => value + (decoration?.thickness ?? 0) + decorationReach)
       )
       const antialias = 1 / ratio
       if (
@@ -424,8 +472,15 @@ export function paintText(
         throw new Error('Text effect exceeds the bitmap bounds')
     }
     if (decoration && underlineTop !== undefined) {
-      context.fillStyle = decoration.color
-      context.fillRect(x, underlineTop, context.measureText(text).width, decoration.thickness)
+      paintDecorationLine(
+        context,
+        x,
+        underlineTop,
+        context.measureText(text).width,
+        decoration.thickness,
+        decoration.style,
+        decoration.color
+      )
       context.fillStyle = options.fill ?? style.color
     } else if (!decoration && options.underline) {
       context.fillStyle = options.underline.color
@@ -440,12 +495,27 @@ export function paintText(
     context.fillText(text, x, y)
     if (options.stroke) context.strokeText(text, x, y)
     if (decoration && (lineThroughTop !== undefined || overlineTop !== undefined)) {
-      context.fillStyle = decoration.color
       const textWidth = context.measureText(text).width
       if (lineThroughTop !== undefined)
-        context.fillRect(x, lineThroughTop, textWidth, decoration.thickness)
+        paintDecorationLine(
+          context,
+          x,
+          lineThroughTop,
+          textWidth,
+          decoration.thickness,
+          decoration.style,
+          decoration.color
+        )
       if (overlineTop !== undefined)
-        context.fillRect(x, overlineTop, textWidth, decoration.thickness)
+        paintDecorationLine(
+          context,
+          x,
+          overlineTop,
+          textWidth,
+          decoration.thickness,
+          decoration.style,
+          decoration.color
+        )
       context.fillStyle = options.fill ?? style.color
     }
     if (

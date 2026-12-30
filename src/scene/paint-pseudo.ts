@@ -1,4 +1,6 @@
-import { backgroundUrl, boxRadii, paintBox, splitCss } from './paint-box'
+import { backgroundUrl, boxRadii, paintBox, parseBackgroundPosition, splitCss } from './paint-box'
+import { paintDecorationLine, type TextDecorationPlan } from './paint-content'
+import { inspectTextDecoration } from './text-effects'
 import { isSupportedIndividualTranslate } from './translate'
 import type { SceneRect } from './types'
 
@@ -322,6 +324,9 @@ export function measurePseudoBox(
   pseudo: PseudoName,
   readStyle: StyleReader = (target, name) => getComputedStyle(target, name)
 ): PseudoBoxMeasurement {
+  // Replaced images cannot generate pseudo-elements. Firefox reports an empty
+  // string content for img::before instead of none.
+  if (element instanceof HTMLImageElement) return { status: 'none' }
   const style = readStyle(element, pseudo)
   if (none(style.content) || style.display === 'none' || style.visibility === 'hidden')
     return { status: 'none' }
@@ -588,6 +593,8 @@ export interface PseudoContentOptions {
   images?: ReadonlyMap<string, HTMLImageElement>
   /** Resolve a background URL to a decoded image, or undefined when unavailable. */
   loadImage?: (source: string) => HTMLImageElement | undefined
+  /** Report whether an unavailable URL is still loading so the scene can retry. */
+  isImageLoading?: (source: string) => boolean
 }
 
 export type PseudoContentPlan =
@@ -598,6 +605,7 @@ export type PseudoContentPlan =
       kind: 'text' | 'image'
       pseudo: PseudoName
       text?: string
+      decoration?: TextDecorationPlan
       source?: string
       image?: HTMLImageElement
       rect: SceneRect
@@ -626,37 +634,134 @@ export type PaintedPseudoContent =
 export type PseudoTextContent =
   { status: 'empty' } | { status: 'text'; text: string } | { status: 'unsupported'; reason: string }
 
-/** Accept only one quoted string; counters, attributes, functions and nested quotes fall back. */
-export function parsePseudoTextContent(content: string): PseudoTextContent {
+export interface PseudoTextParseLimits {
+  maxTextLength: number
+  maxEscapes: number
+}
+
+const DEFAULT_PSEUDO_TEXT_LIMITS: PseudoTextParseLimits = {
+  maxTextLength: 4096,
+  maxEscapes: 256,
+}
+
+const PSEUDO_TEXT_LIMIT_REASON = 'Pseudo-element content exceeds the safe text limit'
+const PSEUDO_ESCAPE_LIMIT_REASON = 'Pseudo-element content escapes exceed the safe limit'
+const PSEUDO_COMPLEX_REASON = 'Complex pseudo-element content requires native HTML rendering'
+const PSEUDO_TRAILING_REASON =
+  'Multiple or nested pseudo-element content strings require native HTML rendering'
+const PSEUDO_UNTERMINATED_REASON =
+  'Unterminated pseudo-element content requires native HTML rendering'
+const PSEUDO_ESCAPES_REASON = 'Complex pseudo-element content escapes require native HTML rendering'
+const PSEUDO_LINE_BREAK_REASON =
+  'Pseudo-element generated text line breaks require native HTML rendering'
+
+const isCssWhitespace = (character: string): boolean =>
+  character === ' ' ||
+  character === '\t' ||
+  character === '\n' ||
+  character === '\f' ||
+  character === '\r'
+
+const lineBreakCodePoints = new Set([0x000a, 0x000d, 0x2028, 0x2029])
+
+/**
+ * Accept adjacent quoted strings and bounded simple or hex escapes.
+ * Counters, attributes, functions, nested quotes and unterminated strings fall back.
+ */
+export function parsePseudoTextContent(
+  content: string,
+  limits?: Partial<PseudoTextParseLimits>
+): PseudoTextContent {
   const unsupported = (reason: string): PseudoTextContent => ({ status: 'unsupported', reason })
-  const value = content.trim()
-  const quote = value[0]
-  if (quote !== '"' && quote !== "'")
-    return unsupported('Complex pseudo-element content requires native HTML rendering')
-  let text = ''
-  for (let index = 1; index < value.length; index += 1) {
-    const character = value[index] ?? ''
-    if (character === quote) {
-      if (index !== value.length - 1)
-        return unsupported(
-          'Multiple or nested pseudo-element content strings require native HTML rendering'
-        )
-      return text ? { status: 'text', text } : { status: 'empty' }
+  let maxTextLength = DEFAULT_PSEUDO_TEXT_LIMITS.maxTextLength
+  let maxEscapes = DEFAULT_PSEUDO_TEXT_LIMITS.maxEscapes
+  if (limits !== undefined) {
+    if (!limits || typeof limits !== 'object' || Array.isArray(limits))
+      return unsupported(PSEUDO_TEXT_LIMIT_REASON)
+    if (limits.maxTextLength !== undefined) {
+      if (!Number.isInteger(limits.maxTextLength) || limits.maxTextLength <= 0)
+        return unsupported(PSEUDO_TEXT_LIMIT_REASON)
+      maxTextLength = limits.maxTextLength
     }
-    if (character === '\n' || character === '\r')
-      return unsupported('Complex pseudo-element content requires native HTML rendering')
-    if (character === '\\') {
-      const next = value[index + 1] ?? ''
-      if (next === '\\' || next === '"' || next === "'" || next === '/') {
-        text += next
-        index += 1
-        continue
-      }
-      return unsupported('Complex pseudo-element content escapes require native HTML rendering')
+    if (limits.maxEscapes !== undefined) {
+      if (!Number.isInteger(limits.maxEscapes) || limits.maxEscapes <= 0)
+        return unsupported(PSEUDO_ESCAPE_LIMIT_REASON)
+      maxEscapes = limits.maxEscapes
     }
-    text += character
   }
-  return unsupported('Unterminated pseudo-element content requires native HTML rendering')
+  if (typeof content !== 'string') return unsupported(PSEUDO_COMPLEX_REASON)
+  const value = content.trim()
+  let index = 0
+  let text = ''
+  let escapes = 0
+  let sawString = false
+  const skipCssWhitespace = () => {
+    while (index < value.length && isCssWhitespace(value[index] ?? '')) index += 1
+  }
+  skipCssWhitespace()
+  while (index < value.length) {
+    const quote = value[index] ?? ''
+    if (quote !== '"' && quote !== "'")
+      return unsupported(sawString ? PSEUDO_TRAILING_REASON : PSEUDO_COMPLEX_REASON)
+    sawString = true
+    index += 1
+    let closed = false
+    while (index < value.length) {
+      const character = value[index] ?? ''
+      if (character === quote) {
+        closed = true
+        index += 1
+        break
+      }
+      if (character === '\n' || character === '\r') return unsupported(PSEUDO_COMPLEX_REASON)
+      if (character === '\\') {
+        escapes += 1
+        if (escapes > maxEscapes) return unsupported(PSEUDO_ESCAPE_LIMIT_REASON)
+        const next = value[index + 1] ?? ''
+        if (next === '\\' || next === '"' || next === "'" || next === '/') {
+          text += next
+          index += 2
+          if (text.length > maxTextLength) return unsupported(PSEUDO_TEXT_LIMIT_REASON)
+          continue
+        }
+        if (/^[0-9a-fA-F]$/.test(next)) {
+          let cursor = index + 1
+          let hex = ''
+          while (
+            cursor < value.length &&
+            hex.length < 6 &&
+            /^[0-9a-fA-F]$/.test(value[cursor] ?? '')
+          ) {
+            hex += value[cursor]
+            cursor += 1
+          }
+          const codePoint = Number.parseInt(hex, 16)
+          // One CSS whitespace after the hex digits is part of the escape, not text.
+          if (value[cursor] === '\r' && value[cursor + 1] === '\n') cursor += 2
+          else if (cursor < value.length && isCssWhitespace(value[cursor] ?? '')) cursor += 1
+          index = cursor
+          if (lineBreakCodePoints.has(codePoint)) return unsupported(PSEUDO_LINE_BREAK_REASON)
+          if (
+            codePoint === 0 ||
+            (codePoint >= 0xd800 && codePoint <= 0xdfff) ||
+            codePoint > 0x10ffff
+          )
+            return unsupported(PSEUDO_ESCAPES_REASON)
+          text += String.fromCodePoint(codePoint)
+          if (text.length > maxTextLength) return unsupported(PSEUDO_TEXT_LIMIT_REASON)
+          continue
+        }
+        return unsupported(PSEUDO_ESCAPES_REASON)
+      }
+      text += character
+      index += 1
+      if (text.length > maxTextLength) return unsupported(PSEUDO_TEXT_LIMIT_REASON)
+    }
+    if (!closed) return unsupported(PSEUDO_UNTERMINATED_REASON)
+    skipCssWhitespace()
+  }
+  if (!sawString) return unsupported(PSEUDO_COMPLEX_REASON)
+  return text ? { status: 'text', text } : { status: 'empty' }
 }
 
 /** Extract the URL only when the background is a single url() layer. */
@@ -665,6 +770,42 @@ export function singlePseudoBackgroundUrl(backgroundImage: string): string | nul
   if (layers.length !== 1) return null
   const source = backgroundUrl(layers[0] ?? '')
   return source ? source : null
+}
+
+// paintBackgroundImage matches size keywords exactly, and computed styles serialize them lowercase.
+function isSupportedPseudoBackgroundSizeLayer(value: string): boolean {
+  const layer = value.trim()
+  if (!layer) return true
+  if (layer === 'cover' || layer === 'contain') return true
+  const tokens = layer.split(/\s+/)
+  if (tokens.length < 1 || tokens.length > 2) return false
+  return tokens.every((token) => {
+    if (token === 'auto') return true
+    if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:px|%)$/i.test(token)) return false
+    const amount = Number.parseFloat(token)
+    return Number.isFinite(amount) && amount > 0
+  })
+}
+
+function isSupportedPseudoBackgroundSize(value: string): boolean {
+  return splitCss(value).every((layer) => isSupportedPseudoBackgroundSizeLayer(layer))
+}
+
+function isSupportedPseudoBackgroundRepeatLayer(value: string): boolean {
+  const layer = value.trim().toLowerCase()
+  if (!layer) return true
+  const tokens = layer.split(/\s+/)
+  const modes: readonly string[] = ['repeat', 'no-repeat', 'space', 'round']
+  if (tokens.length === 1) {
+    const token = tokens[0] ?? ''
+    return token === 'repeat-x' || token === 'repeat-y' || modes.includes(token)
+  }
+  if (tokens.length === 2) return tokens.every((token) => modes.includes(token))
+  return false
+}
+
+function isSupportedPseudoBackgroundRepeat(value: string): boolean {
+  return splitCss(value).every((layer) => isSupportedPseudoBackgroundRepeatLayer(layer))
 }
 
 function pseudoStyleWith(
@@ -732,6 +873,7 @@ export function measurePseudoContent(
   if (!none(style.maskImage) || !none(style.getPropertyValue('-webkit-mask-image')))
     return unsupported('Masked pseudo-element content requires native HTML rendering')
   let image: HTMLImageElement | undefined
+  let decoration: TextDecorationPlan | undefined
   if (parsed.status === 'text') {
     if (hasUrlLayer)
       return unsupported(
@@ -741,15 +883,10 @@ export function measurePseudoContent(
       return unsupported(
         'Pseudo-element generated text with line breaks requires native HTML rendering'
       )
-    const decorationLine = (
-      style.textDecorationLine ||
-      style.getPropertyValue('text-decoration-line') ||
-      ''
-    )
-      .trim()
-      .toLowerCase()
-    if (decorationLine && decorationLine !== 'none')
+    const decorationResult = inspectTextDecoration(style)
+    if (decorationResult === 'unsupported')
       return unsupported('Decorated pseudo-element generated text requires native HTML rendering')
+    decoration = decorationResult ?? undefined
     const fontSize = px(style.fontSize ?? '')
     if (fontSize === undefined || fontSize <= 0 || fontSize > 256)
       return unsupported('Pseudo-element generated text size must resolve to pixels')
@@ -766,13 +903,16 @@ export function measurePseudoContent(
   } else {
     if (!source)
       return unsupported('Complex pseudo-element background images require native HTML rendering')
-    if (!allLayers(style.backgroundSize, ['auto', 'auto auto', 'cover', 'contain', '100% 100%']))
+    if (!isSupportedPseudoBackgroundSize(style.backgroundSize ?? ''))
       return unsupported('Pseudo-element background sizing requires native HTML rendering')
     const positions = splitCss(style.backgroundPosition ?? '')
-    if (positions.some((layer) => layer.trim() && layer.trim().split(/\s+/).length > 2))
+    if (
+      positions.some(
+        (layer) => layer.trim() && !parseBackgroundPosition(layer.trim(), 100, 100, 10, 10)
+      )
+    )
       return unsupported('Pseudo-element background position requires native HTML rendering')
-    const repeats = splitCss(style.backgroundRepeat ?? '')
-    if (repeats.some((layer) => layer.includes('round') || layer.includes('space')))
+    if (!isSupportedPseudoBackgroundRepeat(style.backgroundRepeat ?? ''))
       return unsupported('Pseudo-element background repeat requires native HTML rendering')
     const borders = [
       style.borderLeftWidth,
@@ -789,10 +929,13 @@ export function measurePseudoContent(
     )
       return unsupported('Pseudo-element background origin requires native HTML rendering')
     image = resolvePseudoImage(source, options)
-    if (!image)
+    if (!image) {
+      if (options?.isImageLoading?.(source))
+        return unsupported('Pseudo-element background image is loading')
       return unsupported(
         'Pseudo-element background image is not available from the injected asset loader'
       )
+    }
   }
   const measured = measurePseudoBox(element, pseudo, (target, name) => {
     const candidate = readStyle(target, name)
@@ -809,6 +952,7 @@ export function measurePseudoContent(
     kind: parsed.status === 'text' ? 'text' : 'image',
     pseudo,
     ...(parsed.status === 'text' ? { text: parsed.text } : {}),
+    ...(decoration ? { decoration } : {}),
     ...(source ? { source } : {}),
     ...(image ? { image } : {}),
     rect: measured.rect,
@@ -876,7 +1020,68 @@ function paintPseudoGeneratedText(
         : contentLeft
   const y = contentTop + ascent
   if (y + descent > contentTop + contentHeight) return false
+  const decoration = plan.decoration
+  const fontSizePx = px(style.fontSize ?? '')
+  if (
+    decoration?.lines.includes('line-through') &&
+    (fontSizePx === undefined || !Number.isFinite(fontSizePx))
+  )
+    return false
+  const underlineTop = decoration?.lines.includes('underline') ? y + decoration.offset : undefined
+  const lineThroughTop =
+    decoration?.lines.includes('line-through') && fontSizePx !== undefined
+      ? y - fontSizePx * 0.3
+      : undefined
+  const overlineTop = decoration?.lines.includes('overline') ? y - ascent : undefined
+  if (decoration) {
+    const reach = decoration.style === 'wavy' ? Math.ceil(decoration.thickness * 1.5) : 0
+    const contentBottom = contentTop + contentHeight
+    const tops = [underlineTop, lineThroughTop, overlineTop].filter(
+      (top): top is number => top !== undefined
+    )
+    if (
+      tops.some(
+        (top) => top - reach < contentTop || top + decoration.thickness + reach > contentBottom
+      )
+    )
+      return false
+  }
+  if (decoration && underlineTop !== undefined) {
+    paintDecorationLine(
+      context,
+      x,
+      underlineTop,
+      textWidth,
+      decoration.thickness,
+      decoration.style,
+      decoration.color
+    )
+    context.fillStyle = style.color
+  }
   context.fillText(displayText, x, y)
+  if (decoration && lineThroughTop !== undefined) {
+    paintDecorationLine(
+      context,
+      x,
+      lineThroughTop,
+      textWidth,
+      decoration.thickness,
+      decoration.style,
+      decoration.color
+    )
+  }
+  if (decoration && overlineTop !== undefined) {
+    paintDecorationLine(
+      context,
+      x,
+      overlineTop,
+      textWidth,
+      decoration.thickness,
+      decoration.style,
+      decoration.color
+    )
+  }
+  if (decoration) context.fillStyle = style.color
   return true
 }
 

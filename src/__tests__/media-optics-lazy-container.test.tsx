@@ -1,7 +1,10 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { setStandaloneOpticsRuntimeForTests } from '../standalone-optics-loader'
+import * as backdropModule from '../container-backdrop'
 import type { MediaOpticsOptions } from '../media-optics'
 import type { BackdropSource } from '../backdrop-target'
+import * as refraction from '../webgl-refraction'
 import type { ContainerCapture, ContainerCaptureResult } from '../container-capture'
 
 const lazyState = vi.hoisted(() => {
@@ -96,6 +99,15 @@ function simpleBackground(element: HTMLElement) {
 
 async function loadUseMediaOptics() {
   vi.resetModules()
+  const loader = await import('../standalone-optics-loader')
+  loader.setStandaloneOpticsRuntimeForTests({
+    createWebGLRefraction: (
+      ...args: Parameters<typeof refraction.createWebGLRefraction>
+    ) => refraction.createWebGLRefraction(...args),
+    createContainerBackdropPainter: (
+      ...args: Parameters<typeof backdropModule.createContainerBackdropPainter>
+    ) => backdropModule.createContainerBackdropPainter(...args),
+  } as never)
   const mod = await import('../media-optics')
   return mod.useMediaOptics
 }
@@ -121,6 +133,14 @@ describe('lazy container capture in media optics', () => {
   }
 
   beforeEach(() => {
+    setStandaloneOpticsRuntimeForTests({
+      createWebGLRefraction: (
+        ...args: Parameters<typeof refraction.createWebGLRefraction>
+      ) => refraction.createWebGLRefraction(...args),
+      createContainerBackdropPainter: (
+        ...args: Parameters<typeof backdropModule.createContainerBackdropPainter>
+      ) => backdropModule.createContainerBackdropPainter(...args),
+    } as never)
     let resolveGateFn!: () => void
     const promise = new Promise<void>((resolve) => {
       resolveGateFn = resolve

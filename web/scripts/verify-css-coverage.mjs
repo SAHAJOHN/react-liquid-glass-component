@@ -360,6 +360,71 @@ async function verify(api) {
     }
   )
 
+  for (const style of ['dotted', 'dashed', 'wavy']) {
+    await withContainer(
+      'background:#1e293b;display:flex;align-items:center;justify-content:center',
+      `<span style="font:700 56px sans-serif;color:rgb(255,255,255);text-decoration-line:underline;text-decoration-style:${style};text-decoration-skip-ink:none;text-decoration-thickness:4px;text-underline-offset:6px;text-decoration-color:rgb(0,255,0)">M</span>`,
+      async ({ capture, ctx, sample }) => {
+        const result = await drawReady(capture, ctx)
+        check(
+          result.status === 'ready' && result.route === 'snapshot',
+          `${style} text decoration uses snapshot route`
+        )
+        const data = sample.getContext('2d').getImageData(0, 0, sample.width, sample.height).data
+        let green = 0
+        for (let index = 0; index < data.length; index += 4) {
+          if (data[index + 3] < 40) continue
+          if (data[index + 1] > 180 && data[index] < 120 && data[index + 2] < 120) green += 1
+        }
+        check(green > 12, `${style} text decoration paints colored pixels (${green})`)
+      }
+    )
+  }
+
+  await withContainer(
+    'background:#ff0000;border:4px solid #0000ff;border-image:linear-gradient(#0000ff,#0000ff) 16 / 4px / 0 space',
+    `<span style="position:absolute;left:40px;top:40px;width:80px;height:80px;background:#0000ff"></span>`,
+    async ({ capture, ctx, sample }) => {
+      const result = await drawReady(capture, ctx)
+      check(result.status === 'ready' && result.route === 'snapshot', 'Border image space repeat uses snapshot route')
+      check(near(pixel(sample, 40, 22), [0, 0, 255]), 'Border image space repeat paints the first tile')
+      check(near(pixel(sample, 60, 22), [255, 0, 0]), 'Border image space repeat leaves a gap')
+      check(near(pixel(sample, 80, 22), [0, 0, 255]), 'Border image space repeat paints the second tile')
+    }
+  )
+
+  await withContainer(
+    'background:#ff0000;border:4px solid #0000ff;border-image:linear-gradient(#0000ff,#0000ff) 16 / 4px / 0 round',
+    `<span style="position:absolute;left:40px;top:40px;width:80px;height:80px;background:#0000ff"></span>`,
+    async ({ capture, ctx, sample }) => {
+      const result = await drawReady(capture, ctx)
+      check(result.status === 'ready' && result.route === 'snapshot', 'Border image round repeat uses snapshot route')
+      check(near(pixel(sample, 34, 22), [0, 0, 255]), 'Border image round repeat paints the first scaled tile')
+      check(near(pixel(sample, 60, 22), [0, 0, 255]), 'Border image round repeat fills the edge without gaps')
+    }
+  )
+
+  for (const [type, value, label] of [
+    ['upper-roman', 4, 'Upper roman list marker'],
+    ['lower-alpha', 3, 'Lower alpha list marker'],
+  ]) {
+    await withContainer(
+      'background:#ff0000',
+      `<ol style="margin:0;padding:0;list-style-type:${type}"><li value="${value}" style="list-style-type:${type};width:80px;height:80px;margin-left:40px;margin-top:40px;background:#0000ff;color:#ffffff">Item</li></ol>`,
+      async ({ capture, ctx, sample }) => {
+        const result = await drawReady(capture, ctx)
+        check(result.status === 'ready' && result.route === 'snapshot', `${label} uses snapshot route`)
+        const data = sample.getContext('2d').getImageData(0, 0, sample.width, sample.height).data
+        let white = 0
+        for (let index = 0; index < data.length; index += 4) {
+          if (data[index + 3] < 40) continue
+          if (data[index] > 220 && data[index + 1] > 220 && data[index + 2] > 220) white += 1
+        }
+        check(white > 4, `${label} paints white pixels (${white})`)
+      }
+    )
+  }
+
   await withContainer(
     'background:#ff0000;border:12px dashed #0000ff',
     `<span style="position:absolute;left:40px;top:40px;width:80px;height:80px;background:#0000ff"></span>`,
@@ -501,6 +566,144 @@ async function verify(api) {
 
   await withContainer(
     'background:#ff0000',
+    `<style>.css-coverage-pseudo-strings::before{content:"A" "B\\43 ";position:absolute;left:0;top:0;width:80px;height:80px;font:700 28px sans-serif;color:#ffffff}</style><div class="css-coverage-pseudo-strings" style="position:absolute;left:40px;top:40px;width:80px;height:80px;background:#0000ff"></div>`,
+    async ({ capture, ctx, sample }) => {
+      const result = await drawReady(capture, ctx)
+      check(
+        result.status === 'ready' && result.route === 'snapshot',
+        `Adjacent pseudo-element content strings use snapshot route (${JSON.stringify(result)})`
+      )
+      const data = sample.getContext('2d').getImageData(0, 0, sample.width, sample.height).data
+      let white = 0
+      for (let index = 0; index < data.length; index += 4) {
+        if (data[index + 3] < 40) continue
+        if (data[index] > 220 && data[index + 1] > 220 && data[index + 2] > 220) white += 1
+      }
+      check(white > 10, `Adjacent pseudo-element content strings paint glyph pixels (${white})`)
+      check(
+        near(pixel(sample, 130, 130), [0, 0, 255]),
+        'Adjacent pseudo-element strings keep parent pixels'
+      )
+    }
+  )
+
+  for (const [style, minimum, label] of [
+    ['solid', 12, 'Solid pseudo-element decoration'],
+    ['dotted', 8, 'Dotted pseudo-element decoration'],
+    ['dashed', 8, 'Dashed pseudo-element decoration'],
+    ['wavy', 8, 'Wavy pseudo-element decoration'],
+  ]) {
+    await withContainer(
+      'background:#ff0000',
+      `<style>.css-coverage-pseudo-decoration::before{content:"M";position:absolute;left:0;top:0;width:80px;height:80px;font:700 32px sans-serif;color:#ffffff;text-decoration-line:underline;text-decoration-style:${style};text-decoration-skip-ink:none;text-decoration-thickness:2px;text-underline-offset:6px;text-decoration-color:#00ff00}</style><div class="css-coverage-pseudo-decoration" style="position:absolute;left:40px;top:40px;width:80px;height:80px;background:#0000ff"></div>`,
+      async ({ capture, ctx, sample }) => {
+        const result = await drawReady(capture, ctx)
+        check(
+          result.status === 'ready' && result.route === 'snapshot',
+          `${label} uses snapshot route (${JSON.stringify(result)})`
+        )
+        const data = sample.getContext('2d').getImageData(0, 0, sample.width, sample.height).data
+        let white = 0
+        let green = 0
+        for (let index = 0; index < data.length; index += 4) {
+          if (data[index + 3] < 40) continue
+          const r = data[index]
+          const g = data[index + 1]
+          const b = data[index + 2]
+          if (r > 220 && g > 220 && b > 220) white += 1
+          if (g > 180 && r < 120 && b < 120) green += 1
+        }
+        check(white > 10, `${label} paints glyph pixels (${white})`)
+        check(green > minimum, `${label} paints colored pixels (${green})`)
+      }
+    )
+  }
+
+  await withContainer(
+    'background:#ff0000',
+    `<style>.css-coverage-pseudo-bg-norepeat::before{content:"";position:absolute;left:0;top:0;width:80px;height:80px;background-color:#0000ff;background-image:url("${imageUrl}");background-size:20px 20px;background-position:60px 60px;background-repeat:no-repeat}</style><div class="css-coverage-pseudo-bg-norepeat" style="position:absolute;left:40px;top:40px;width:80px;height:80px;background:#0000ff"></div>`,
+    async ({ capture, ctx, sample }) => {
+      const result = await drawReady(capture, ctx)
+      check(
+        result.status === 'ready' && result.route === 'snapshot',
+        `Sized and positioned pseudo-element background uses snapshot route (${JSON.stringify(result)})`
+      )
+      check(near(pixel(sample, 130, 130), [255, 0, 0]), 'Pseudo-element background paints the offset image tile')
+      check(
+        near(pixel(sample, 70, 70), [0, 0, 255]),
+        'Pseudo-element background keeps the base color outside the tile'
+      )
+    }
+  )
+
+  await withContainer(
+    'background:#ff0000',
+    `<style>.css-coverage-pseudo-bg-repeat-x::before{content:"";position:absolute;left:0;top:0;width:80px;height:80px;background-color:#0000ff;background-image:url("${imageUrl}");background-size:20px 20px;background-position:0 0;background-repeat:repeat-x}</style><div class="css-coverage-pseudo-bg-repeat-x" style="position:absolute;left:40px;top:40px;width:80px;height:80px;background:#0000ff"></div>`,
+    async ({ capture, ctx, sample }) => {
+      const result = await drawReady(capture, ctx)
+      check(
+        result.status === 'ready' && result.route === 'snapshot',
+        `Pseudo-element repeat-x background uses snapshot route (${JSON.stringify(result)})`
+      )
+      check(near(pixel(sample, 80, 70), [255, 0, 0]), 'Pseudo-element repeat-x paints the horizontal tile row')
+      check(near(pixel(sample, 80, 100), [0, 0, 255]), 'Pseudo-element repeat-x leaves lower rows to the base color')
+    }
+  )
+
+  await withContainer(
+    'background:#ff0000',
+    `<style>.css-coverage-pseudo-bg-repeat-y::before{content:"";position:absolute;left:0;top:0;width:80px;height:80px;background-color:#0000ff;background-image:url("${imageUrl}");background-size:20px 20px;background-position:0 0;background-repeat:repeat-y}</style><div class="css-coverage-pseudo-bg-repeat-y" style="position:absolute;left:40px;top:40px;width:80px;height:80px;background:#0000ff"></div>`,
+    async ({ capture, ctx, sample }) => {
+      const result = await drawReady(capture, ctx)
+      check(
+        result.status === 'ready' && result.route === 'snapshot',
+        `Pseudo-element repeat-y background uses snapshot route (${JSON.stringify(result)})`
+      )
+      check(near(pixel(sample, 70, 80), [255, 0, 0]), 'Pseudo-element repeat-y paints the vertical tile column')
+      check(near(pixel(sample, 100, 80), [0, 0, 255]), 'Pseudo-element repeat-y leaves right columns to the base color')
+    }
+  )
+
+  await withContainer(
+    'background:#ff0000',
+    `<style>.css-coverage-pseudo-bg-space::before{content:"";position:absolute;left:0;top:0;width:80px;height:80px;background-color:#0000ff;background-image:url("${imageUrl}");background-size:30px 80px;background-position:0 0;background-repeat:space}</style><div class="css-coverage-pseudo-bg-space" style="position:absolute;left:40px;top:40px;width:80px;height:80px;background:#0000ff"></div>`,
+    async ({ capture, ctx, sample }) => {
+      const result = await drawReady(capture, ctx)
+      check(
+        result.status === 'ready' && result.route === 'snapshot',
+        `Pseudo-element space background repeat uses snapshot route (${JSON.stringify(result)})`
+      )
+      check(near(pixel(sample, 75, 80), [255, 0, 0]), 'Pseudo-element space repeat paints the first tile')
+      check(near(pixel(sample, 100, 80), [0, 0, 255]), 'Pseudo-element space repeat leaves the distributed gap')
+      check(near(pixel(sample, 125, 80), [255, 0, 0]), 'Pseudo-element space repeat paints the second tile')
+    }
+  )
+
+  await withContainer(
+    'background:#ff0000',
+    `<style>.css-coverage-pseudo-bg-round::before{content:"";position:absolute;left:0;top:0;width:80px;height:80px;background-color:#0000ff;background-image:url("${imageUrl}");background-size:24px 80px;background-position:0 0;background-repeat:round}</style><div class="css-coverage-pseudo-bg-round" style="position:absolute;left:40px;top:40px;width:80px;height:80px;background:#0000ff"></div>`,
+    async ({ capture, ctx, sample }) => {
+      const result = await drawReady(capture, ctx)
+      check(
+        result.status === 'ready' && result.route === 'snapshot',
+        `Pseudo-element round background repeat uses snapshot route (${JSON.stringify(result)})`
+      )
+      check(near(pixel(sample, 70, 80), [255, 0, 0]), 'Pseudo-element round repeat paints the first scaled tile')
+      check(near(pixel(sample, 100, 80), [255, 0, 0]), 'Pseudo-element round repeat fills the edge without gaps')
+    }
+  )
+
+  await withContainer(
+    'background:#ff0000',
+    `<style>.css-coverage-pseudo-bg-budget::before{content:"";position:absolute;left:0;top:0;width:160px;height:160px;background-color:#0000ff;background-image:url("${imageUrl}");background-size:1px 1px;background-repeat:repeat}</style><div class="css-coverage-pseudo-bg-budget" style="position:absolute;left:0;top:0;width:160px;height:160px;background:#0000ff"></div>`,
+    async ({ capture, ctx, sample }) => {
+      const result = await drawReady(capture, ctx)
+      checkFallback(result, sample, 'Over-budget pseudo-element background tiling')
+    }
+  )
+
+  await withContainer(
+    'background:#ff0000',
     `<ul style="margin:0;padding:0"><li style="width:80px;height:80px;margin-left:40px;margin-top:40px;background:#0000ff;color:#ffffff">Item</li></ul>`,
     async ({ capture, ctx, sample }) => {
       const result = await drawReady(capture, ctx)
@@ -509,6 +712,59 @@ async function verify(api) {
       check(near(pixel(sample, 100, 100), [0, 0, 255]), 'List item background keeps its pixels')
     }
   )
+
+  for (const [kind, label, minimum] of [
+    ['circle', 'Circle list marker', 2],
+    ['square', 'Square list marker', 10],
+    ['decimal', 'Decimal list marker', 5],
+  ]) {
+    await withContainer(
+      'background:#ff0000',
+      `<ul style="margin:0;padding:0"><li style="list-style-type:${kind};width:80px;height:80px;margin-left:40px;margin-top:40px;background:#0000ff;color:#ffffff">Item</li></ul>`,
+      async ({ capture, ctx, sample }) => {
+        const result = await drawReady(capture, ctx)
+        check(
+          result.status === 'ready' && result.route === 'snapshot',
+          `${label} uses snapshot route`
+        )
+        const data = sample.getContext('2d').getImageData(0, 0, sample.width, sample.height).data
+        let white = 0
+        for (let index = 0; index < data.length; index += 4) {
+          if (data[index + 3] < 40) continue
+          if (data[index] > 220 && data[index + 1] > 220 && data[index + 2] > 220) white += 1
+        }
+        check(white > minimum, `${label} paints white pixels (${white})`)
+        check(near(pixel(sample, 100, 100), [0, 0, 255]), `${label} keeps list item pixels`)
+      }
+    )
+  }
+
+  for (const [type, value, label] of [
+    ['decimal-leading-zero', 3, 'Decimal leading zero list marker'],
+    ['lower-greek', 3, 'Lower greek list marker'],
+    ['lower-latin', 3, 'Lower latin list marker'],
+    ['upper-latin', 3, 'Upper latin list marker'],
+  ]) {
+    await withContainer(
+      'background:#ff0000',
+      `<ol style="margin:0;padding:0;list-style-type:${type}"><li value="${value}" style="list-style-type:${type};width:80px;height:80px;margin-left:40px;margin-top:40px;background:#0000ff;color:#ffffff">Item</li></ol>`,
+      async ({ capture, ctx, sample }) => {
+        const result = await drawReady(capture, ctx)
+        check(
+          result.status === 'ready' && result.route === 'snapshot',
+          `${label} uses snapshot route (${JSON.stringify(result)})`
+        )
+        const data = sample.getContext('2d').getImageData(0, 0, sample.width, sample.height).data
+        let white = 0
+        for (let index = 0; index < data.length; index += 4) {
+          if (data[index + 3] < 40) continue
+          if (data[index] > 220 && data[index + 1] > 220 && data[index + 2] > 220) white += 1
+        }
+        check(white > 4, `${label} paints white pixels (${white})`)
+        check(near(pixel(sample, 100, 100), [0, 0, 255]), `${label} keeps list item pixels`)
+      }
+    )
+  }
 
   await withContainer(
     'background:#ff0000;mask-image:url(mask.png)',

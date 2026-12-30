@@ -1,5 +1,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { setStandaloneOpticsRuntimeForTests } from '../standalone-optics-loader'
+import * as backdropModule from '../container-backdrop'
 import { useMediaOptics, type MediaOpticsOptions } from '../media-optics'
 import * as refraction from '../webgl-refraction'
 import * as captureModule from '../container-capture'
@@ -71,6 +73,14 @@ describe('media optics container live loop', () => {
   }
 
   beforeEach(() => {
+    setStandaloneOpticsRuntimeForTests({
+      createWebGLRefraction: (
+        ...args: Parameters<typeof refraction.createWebGLRefraction>
+      ) => refraction.createWebGLRefraction(...args),
+      createContainerBackdropPainter: (
+        ...args: Parameters<typeof backdropModule.createContainerBackdropPainter>
+      ) => backdropModule.createContainerBackdropPainter(...args),
+    } as never)
     captureState.draw = vi.fn(() => ({ status: 'ready', route: 'snapshot' }))
     captureState.isLive = vi.fn(() => true)
     captureState.dispose = vi.fn()

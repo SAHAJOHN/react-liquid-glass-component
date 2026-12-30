@@ -544,8 +544,11 @@ Headless measurements do not prove real iPhone thermal behavior.
 
 This pass adds the local coverage from plans 03, 04 and 05. New bounded paths cover multi-layer
 gradient masks, advanced clip paths, simple border-image slices, dashed, dotted and double
-borders, unequal rounded border widths, static list markers, text decorations with text
-effects, pseudo-element generated text and single URL backgrounds, leaf element color filters
+borders, unequal rounded border widths, static list markers including
+decimal-leading-zero, Greek and lower/upper latin aliases, text decorations with text
+effects, pseudo-element generated text with bounded strings, escapes and supported
+decorations and single URL backgrounds with supported size, position and repeat modes,
+leaf element color filters
 behind a Canvas pixel probe, four-value background positions, `space` and `round` repeats,
 `calc()` gradient stops, static canvas and video `object-fit` and `object-position` subsets,
 static leaf transforms through bounded sprites, bounded container overflow paint bounds with
@@ -590,6 +593,14 @@ Plan 08 added true 3D plane intersection rejection, bounded near-plane polygon
 clipping, nested preserve-3d transform composition, containing-block proofs for
 fixed/absolute placement under perspective roots and projected groups, and
 projected plane/capture reuse counters in optional `?glassPerf=1` diagnostics.
+Plan 11 extended the proof with an additive placement model for proven inner
+perspective-only fixed anchors, painted preserve-3d box planes and fixed 3D roots
+on proven viewport hosts; all measurements remain report-only without thresholds.
+Plan 12 added pure plane slicing and projected polygon fragment planning. After
+Plan 12, report-only bundle numbers against 0.6.0 are raw ESM gzip 189,467 ->
+236,269 bytes (+24.7%), consumer gzip 187,026 -> 229,633 bytes (+22.78%),
+managed scene 2D reachable 158,389 bytes, container 2D reachable 166,955 bytes
+with zero 3D modules, and the 3D runtime module 21,846 bytes.
 Test suite grew to 191 files and 2,584 tests; 3D browser coverage grew to 72
 checks in Chromium and Playwright WebKit with zero console errors. CSS coverage
 passes 131 Chromium / 129 WebKit checks, container backdrop 32 checks in both
@@ -666,3 +677,150 @@ and 16.8 ms p95 in Chromium and 10 ms p50 and 11 ms p95 in WebKit for both
 modes. Container snapshots reached ready in 9.8 ms (2D) and 24.9 ms (3D) in
 Chromium, and 12 ms (2D) and 28 ms (3D) in WebKit. These local numbers include
 chunk fetch time and are report-only.
+
+## Verification matrix pass on 2026-12-30
+
+Plan 10 added the repo-owned Playwright browser matrix, cross-engine fixes,
+CI workflows, lab fixtures and safe cleanup. The new `playwright` dependency is
+development-only; runtime dependencies remain empty.
+
+Root verification: 193 test files and 2,766 tests pass. Typecheck, lint, build
+and `node scripts/check-dist.mjs` pass. Web lint passes with the existing `<img>`
+warning and the webpack build passes with the synced local dist. Both CI
+workflows were validated locally with a YAML parser and local command runs;
+`actionlint` was unavailable and no GitHub-hosted run has occurred yet.
+
+| Browser matrix probe | Chromium | Playwright WebKit | Firefox 162.0 |
+| --- | ---: | ---: | ---: |
+| 3D coverage | 135 pass | 135 pass | 135 pass |
+| CSS coverage | 157 pass | 155 pass | 157 pass |
+| Container backdrop | 32 pass | 32 pass | 32 pass |
+| Managed scene | 82 pass | 82 pass | 82 pass |
+| Contained scene scroll | 12 pass | 12 pass | 12 pass |
+| Lazy 3D runtime | 57 pass | 58 pass | 58 pass |
+
+Chromium and WebKit pass the complete matrix with zero console or page errors.
+The WebKit managed scene now passes 82 assertions after `createDisplacementMapSvg`
+replaced CSS `filter: blur(...)` inside the SVG image with an SVG
+`<feGaussianBlur>` filter primitive that both engines rasterize. Chromium map
+pixels differ by at most 2 of 255 per channel from the prior CSS filter, and all
+Chromium assertions stay green. Firefox launches through the runner's temporary
+`CFFIXED_USER_HOME` workaround on macOS 27 and now passes CSS coverage after
+the marker geometry model normalizes engine marker box width and line metrics.
+
+Plan 16 added a lazy standalone media optics runtime chunk. Report-only
+`splitting-aware liquid-glass-eager` gzip dropped from 16,190 to 10,721 bytes
+while the standalone optics runtime chunk is 5,822 bytes; raw dist ESM gzip is
+237,304 bytes and consumer gzip 230,008 bytes. Chromium SVG panes request no
+standalone runtime chunk; WebKit and Firefox marked panes share one chunk
+request and one WebGL context.
+
+Standalone Chromium probes through agent-browser pass: managed scene 82
+assertions, glass edges, glass interior, glass thickness 135 assertions, iOS
+lens 9 checks, viewport assets 95 checks, showcase renderer 97 assertions,
+responsive layout 33 route and viewport combinations plus interactions, and
+scene shadow 10 comparisons. The studio reference probe was skipped because
+`LIQUID_GLASS_REFERENCE` is unset.
+
+Lab views `?case=3d-coverage` and `?case=lazy-runtime` pass in Chromium and
+WebKit with zero console errors. The lazy runtime view observes the 2D scene
+ready and both shared 3D scenes pending then ready with loaded script resource
+entries.
+
+Report-only bundle measurements against published 0.6.0:
+
+| Metric | 0.6.0 | Plan 10 | Delta |
+| --- | ---: | ---: | ---: |
+| Raw dist ESM gzip | 189467 | 229864 | +21.32% |
+| Consumer metric gzip | 187026 | 223492 | +19.5% |
+
+Splitting-aware source changes from Plan 09 to Plan 10:
+
+| Measurement | Plan 09 | Plan 10 | Delta | 3D modules |
+| --- | ---: | ---: | ---: | ---: |
+| `liquid-glass-eager` reachable gzip | 16109 | 16190 | +81 | 0 |
+| `scene-2d-eager` reachable gzip | 156392 | 156466 | +74 | 0 |
+| `container-2d-eager` reachable gzip | 164955 | 165029 | +74 | 0 |
+| `scene-3d-module` reachable gzip | 20168 | 20168 | 0 | 7 |
+
+The dist 3D runtime chunk moved from 12,692 to 12,767 gzip bytes. All bundle
+values remain report-only with no threshold or gate.
+
+Report-only lazy probe workload on local headless browsers at 1280x900:
+
+| Scenario | Chromium ready ms | WebKit ready ms | Firefox ready ms |
+| --- | ---: | ---: | ---: |
+| `scene-2d` | 1101.9 | 203 | 187 |
+| `scene-3d` | 1150.2 | 172 | 178 |
+| `scene-shared` | 1631.9 | 188 | 209 |
+| `container-2d` | 268.5 | 12 | 12 |
+| `container-3d` | 338.9 | 28 | 26 |
+| `container-shared` | 339.4 | 33 | 31 |
+
+Chromium frame intervals stayed at 16.7 ms p50 and p95; WebKit and Firefox
+stayed at 10 ms p50 and 10 to 12 ms p95. Playwright Chromium headless shell
+timings are not directly comparable to the earlier agent-browser Chromium
+record, and none of these headless values prove real device thermal behavior.
+
+Unverified boundaries remain: the studio
+reference probe without an external checkout, CI green status until a
+GitHub-hosted run, and all real iPhone checklist items in
+`docs/knowledge/device-checklist.md`.
+
+## Contained 3D scroll follow-up on 2026-12-30
+
+A user-reported scroll follow-up on `?case=lazy-runtime` traced to two causes.
+The lab scene classes inherited the base `min-height: 100vh`, making each
+fixture viewport tall, and projected 3D scenes were marked `liveGeometry` even
+though their items stay in document space. The lab now sets `min-height: 0` and
+projected 3D items keep scroll-stable document geometry, so contained 3D scenes
+use the existing host-local absolute canvas that scrolls with the compositor.
+At 1280x800 and 390x844 all three canvases are absolute and track the host
+content box inside the 1px border at every scroll step, zero scene-frame events
+fire during scroll, and 3D pixels stay intact. The fix also sizes contained
+canvases to the host padding box inside borders so WebKit does not count scene
+canvas overflow as internal host scroll. Chromium also needs a layout read
+between switching the canvas from fixed to absolute and sizing it. The React
+contained scroll probe now verifies three 2D and shared 3D scenes in Chromium,
+WebKit and Firefox with 12 checks each, and the 3D coverage probe reports 73
+checks per engine with scroll-stable document geometry.
+
+## Plan 19 low-risk fallback closure on 2026-12-30
+
+Root verification: 194 test files and 2,900 tests pass. Typecheck, lint, build
+and `node scripts/check-dist.mjs` pass. Web lint passes with the existing `<img>`
+warning and the webpack build passes with temporary build output removed and
+`web/tsconfig.json` restored.
+
+Browser matrix results stay report-only and use fixed viewport, fixed DPR and
+solid colors. Baseline before Phase 19 source edits was 3D coverage 135 and CSS
+coverage 157 Chromium / 155 WebKit / 157 Firefox with zero errors.
+
+| Browser matrix probe | Chromium | WebKit | Firefox |
+| --- | ---: | ---: | ---: |
+| 3D coverage | 141 | 141 | 141 |
+| CSS coverage | 202 | 200 | 202 |
+| Container backdrop | 32 | 32 | 32 |
+| Managed scene | 82 | 82 | 82 |
+| Contained scroll | 12 | 12 | 12 |
+| Media optics sharing | 5 | 14 | 14 |
+| Lazy 3D runtime | 57 | 58 | 58 |
+
+Report-only bundle measurements against 0.6.0: raw dist ESM gzip
+189,467 -> 238,813 bytes (+26.04%); perf-gate consumer metric 187,026 ->
+231,609 bytes (+23.84%). Splitting-aware reachable gzip moved from Plan 17
+values: `liquid-glass-eager` 10,720 -> 10,721; `scene-2d-eager` 159,627 ->
+160,482 (+855); `container-2d-eager` 168,190 -> 169,044 (+854). The standalone
+optics runtime stays 5,822 bytes and the 3D module stays 21,846 bytes. All
+numbers are report-only with no threshold or gate.
+
+Headless browser runs cannot prove real iPhone Safari sharpness, glass
+quality, scroll, interaction or thermal behavior. On 2026-12-30 a physical
+iPhone running iOS 27.2.1 Chrome iOS 159.0.8154.57 completed
+`/device-checklist`: homepage managed scene ready in 177 ms with 11 panes, demo
+scene ready with 5 panes, and the 20-second scroll workload reported 1200
+frames, avg 60 fps, p50 17 ms, p95 18 ms, max 25 ms, zero long frames >34 ms.
+These numbers are report-only with no threshold. Visual sharpness, touch drag
+and rotation, thermal behavior, battery idle, keyboard focus,
+reduced-motion/transparency/contrast toggles and real iPhone Safari remain
+unverified. No commit, push, publish, deploy or version bump occurred.

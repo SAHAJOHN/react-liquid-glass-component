@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { BackdropSource } from './backdrop-target'
-import { createContainerBackdropPainter, type ContainerBackdropPainter } from './container-backdrop'
+import type { ContainerBackdropPainter } from './container-backdrop'
 import type { ContainerCapture } from './container-capture'
-import { createWebGLRefraction } from './webgl-refraction'
+import {
+  currentStandaloneOpticsRuntime,
+  loadStandaloneOpticsRuntime,
+  type StandaloneOpticsRuntime,
+} from './standalone-optics-loader'
 
 export interface MediaBackdropRegion {
   x: number
@@ -211,7 +215,10 @@ export function useMediaOptics(options: MediaOpticsOptions): boolean {
     const element = root.current
     const output = canvas.current
     if (!enabled || !element || !output || !source) return
-    const renderer = createWebGLRefraction(output)
+    let cancelled = false
+    let cleanup: (() => void) | undefined
+    const start = (runtime: StandaloneOpticsRuntime): (() => void) | undefined => {
+    const renderer = runtime.createWebGLRefraction(output)
     if (!renderer) return
     const media = source
     const target = media.element
@@ -364,7 +371,7 @@ export function useMediaOptics(options: MediaOpticsOptions): boolean {
       }, markUnsupported)
     }
     if (media.kind === 'element') {
-      painter = createContainerBackdropPainter(target, onContainerUpdate)
+      painter = runtime.createContainerBackdropPainter(target, onContainerUpdate)
       startLazyContainerCapture()
     }
     redraw.current = () => {
@@ -596,6 +603,30 @@ export function useMediaOptics(options: MediaOpticsOptions): boolean {
         video.removeEventListener('ended', onVideoPause)
       }
       renderer.dispose()
+    }
+    }
+    const existing = currentStandaloneOpticsRuntime()
+    if (existing) {
+      cleanup = start(existing)
+      return () => {
+        cancelled = true
+        redraw.current = null
+        cleanup?.()
+      }
+    }
+    void loadStandaloneOpticsRuntime().then(
+      (runtime) => {
+        if (cancelled) return
+        cleanup = start(runtime)
+      },
+      () => {
+        if (!cancelled) setReady(false)
+      }
+    )
+    return () => {
+      cancelled = true
+      redraw.current = null
+      cleanup?.()
     }
   }, [enabled, root, canvas, sourceKind, sourceElement, source])
 

@@ -3,11 +3,12 @@ import {
   paintText,
   type TextDecorationLine,
   type TextDecorationPlan,
+  type TextDecorationStyle,
   type TextPaintOptions,
 } from './paint-content'
 import type { SceneRect } from './types'
 
-export type { TextDecorationLine, TextDecorationPlan } from './paint-content'
+export type { TextDecorationLine, TextDecorationPlan, TextDecorationStyle } from './paint-content'
 
 interface Insets {
   left: number
@@ -75,7 +76,9 @@ const pxLength = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)px$/
  * decoration present alongside a text effect, so callers keep native fallback
  * instead of painting a line the browser would position or dash differently.
  */
-function inspectDecoration(style: CSSStyleDeclaration): TextDecorationPlan | null | 'unsupported' {
+export function inspectTextDecoration(
+  style: CSSStyleDeclaration
+): TextDecorationPlan | null | 'unsupported' {
   const line = (value(style, 'text-decoration-line') || style.textDecorationLine || '')
     .trim()
     .toLowerCase()
@@ -88,7 +91,12 @@ function inspectDecoration(style: CSSStyleDeclaration): TextDecorationPlan | nul
     return 'unsupported'
   const lines = decorationLines.filter((name) => tokens.includes(name))
   const decorationStyle = value(style, 'text-decoration-style').trim().toLowerCase()
-  if (decorationStyle && decorationStyle !== 'solid') return 'unsupported'
+  if (decorationStyle && !['solid', 'dotted', 'dashed', 'wavy'].includes(decorationStyle))
+    return 'unsupported'
+  const resolvedStyle: TextDecorationStyle =
+    decorationStyle === 'dotted' || decorationStyle === 'dashed' || decorationStyle === 'wavy'
+      ? decorationStyle
+      : 'solid'
   const skipInk = (value(style, 'text-decoration-skip-ink') || '').trim().toLowerCase()
   if (skipInk && skipInk !== 'none') return 'unsupported'
   const thicknessRaw = (value(style, 'text-decoration-thickness') || '').trim()
@@ -110,7 +118,7 @@ function inspectDecoration(style: CSSStyleDeclaration): TextDecorationPlan | nul
     resolvedColor = (value(style, 'color') || style.color || '').trim()
     if (!color(resolvedColor)) return 'unsupported'
   } else if (!color(colorRaw)) return 'unsupported'
-  return { lines, style: 'solid', color: resolvedColor, thickness, offset }
+  return { lines, style: resolvedStyle, color: resolvedColor, thickness, offset }
 }
 
 function singleTextLeaf(element: HTMLElement): boolean {
@@ -162,7 +170,7 @@ export function inspectTextEffect(
   const fill = value(style, '-webkit-text-fill-color') || style.color
   const fontSize = Number.parseFloat(value(style, 'font-size') || style.fontSize)
   if (!Number.isFinite(fontSize) || fontSize <= 0 || fontSize > 256) return { kind: 'unsupported' }
-  const decorationResult = inspectDecoration(style)
+  const decorationResult = inspectTextDecoration(style)
   if (decorationResult === 'unsupported') return { kind: 'unsupported' }
   const decoration = decorationResult ?? undefined
   // Room for glyph overhang as well as subpixel antialiasing. Very unusual
@@ -231,17 +239,22 @@ export function inspectTextEffect(
     insets.bottom = Math.max(insets.bottom, inset)
   }
   if (decoration) {
+    const reach = decoration.style === 'wavy' ? Math.ceil(decoration.thickness * 1.5) : 0
     if (decoration.lines.includes('underline')) {
       if (decoration.offset > 0)
         insets.bottom = Math.max(
           insets.bottom,
-          Math.ceil(decoration.offset + decoration.thickness + 2)
+          Math.ceil(decoration.offset + decoration.thickness + 2) + reach
         )
       else if (decoration.offset < 0)
-        insets.top = Math.max(insets.top, Math.ceil(-decoration.offset + 2))
+        insets.top = Math.max(insets.top, Math.ceil(-decoration.offset + 2) + reach)
     }
     if (decoration.lines.includes('overline'))
-      insets.top = Math.max(insets.top, Math.ceil(fontSize + decoration.thickness + 2))
+      insets.top = Math.max(insets.top, Math.ceil(fontSize + decoration.thickness + 2) + reach)
+    if (decoration.lines.includes('line-through')) {
+      insets.top = Math.max(insets.top, reach + Math.ceil(fontSize))
+      insets.bottom = Math.max(insets.bottom, reach + Math.ceil(fontSize * 0.4))
+    }
   }
   return {
     kind,
@@ -290,7 +303,7 @@ export function inspectPlainDecorationEffect(
       if (root && ancestor === root) break
       if (!root && !ancestor.parentElement) break
     }
-    const decoration = inspectDecoration(style)
+    const decoration = inspectTextDecoration(style)
     if (!decoration || decoration === 'unsupported') return null
     const fontSize = Number.parseFloat(value(style, 'font-size') || style.fontSize)
     if (!Number.isFinite(fontSize) || fontSize <= 0 || fontSize > 256) return null
@@ -303,17 +316,18 @@ export function inspectPlainDecorationEffect(
       right: glyphInset,
       bottom: glyphInset,
     }
+    const reach = decoration.style === 'wavy' ? Math.ceil(decoration.thickness * 1.5) : 0
     if (decoration.lines.includes('underline')) {
       if (decoration.offset > 0)
         insets.bottom = Math.max(
           insets.bottom,
-          Math.ceil(decoration.offset + decoration.thickness + 2)
+          Math.ceil(decoration.offset + decoration.thickness + 2) + reach
         )
       else if (decoration.offset < 0)
-        insets.top = Math.max(insets.top, Math.ceil(-decoration.offset + 2))
+        insets.top = Math.max(insets.top, Math.ceil(-decoration.offset + 2) + reach)
     }
     if (decoration.lines.includes('overline'))
-      insets.top = Math.max(insets.top, Math.ceil(fontSize + decoration.thickness + 2))
+      insets.top = Math.max(insets.top, Math.ceil(fontSize + decoration.thickness + 2) + reach)
     return { kind: 'decoration', fill, insets, decoration }
   } catch {
     return null

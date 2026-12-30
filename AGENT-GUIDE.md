@@ -96,8 +96,8 @@ Do not use a scene when:
   supported marked container DOM snapshot and one lightweight 2D pane is enough;
 - the page behind the pane is arbitrary DOM on WebKit or Firefox and you cannot add a backdrop
   marker; standalone unmarked panes fall back to CSS frost and rim there;
-- the page relies on unsupported scene content (unproven 3D containing blocks or intersecting
-  preserve-3d planes, rich inline text inside transformed groups, blur or blend combined with
+- the page relies on unsupported scene content (unproven 3D containing blocks, complex-paint
+  preserve-3d containers or intersecting preserve-3d planes, rich inline text inside transformed groups, blur or blend combined with
   group transforms, per-glyph rotated DOM text, closed Shadow DOM, complex masks or clipping,
   iframes) or writes DOM styles every frame; use standalone glass, a marked canvas/video, or
   simplify the scene;
@@ -139,14 +139,17 @@ containers fall back to the CSS background painter when possible, then CSS frost
   repeating gradients with layer size, position and repeat, four-value edge-offset
   positions, `space` and `round` repeats and `calc()` gradient stops), borders
   (solid, dashed, dotted and double styles, unequal rounded border widths, simple
-  border-image slices), box shadows, pseudo-elements (simple generated text and
-  single URL backgrounds), overflow clipping, normal layout, static disc, circle,
-  square and decimal list markers, `clip-path` (`path()`, `rect()`, `xywh()`,
+  border-image slices), box shadows, pseudo-elements (generated text with adjacent
+  quoted strings, bounded simple and hex escapes and supported decorations, plus
+  single URL backgrounds with supported size, position and repeat modes), overflow
+  clipping, normal layout, static disc, circle, square, decimal,
+  decimal-leading-zero, alphabetic (including lower/upper latin), Greek and Roman
+  list markers, `clip-path` (`path()`, `rect()`, `xywh()`,
   `calc()` lengths, per-corner `inset(... round ...)` radii, inset, circle, ellipse
   and polygon shapes, legacy rectangular `clip`), multi-layer gradient masks with
   size, position, repeat, alpha or luminance mode and composite operations,
   bounded text shadows with combined stroke, gradient fill and solid non-skipping
-  text decorations, and leaf element color filter chains. `background-blend-mode`
+  solid, dotted, dashed and wavy text decorations, and leaf element color filter chains. `background-blend-mode`
   supports all Canvas blend modes. Leaf color filters paint through Canvas 2D only
   when a pixel-change capability probe proves the browser filter changes pixels;
   otherwise they fall back. Static leaf 2D transforms and transform-origin paint
@@ -156,7 +159,7 @@ containers fall back to the CSS background painter when possible, then CSS frost
   through slot assignment. Direct stacking order paints when a stacking context
   is proven. Group color filter chains on bounded subtrees (color-only chains and one leading blur plus color), `mix-blend-mode` on proven isolated leaves or groups through a destination-snapshot WebGL blend pass, and bounded group 2D transforms through a matrix-aware offscreen group pass. Compiler-unsupported content falls back to the own CSS background
   painter when possible, otherwise to CSS frost and rim. Remaining fallback
-  boundaries include unproven 3D containing blocks or intersecting preserve-3d planes, singular or non-finite group matrices, rich inline text inside transformed groups, scaled or transformed ancestors, blur or blend combined with a group transform, masks or shadow boundaries inside groups, glass panes, live media, protected controls, URL or complex masks, border-image `round` or `space` repeats, custom markers and counters, closed Shadow DOM, live media length positions, cross-shadow stacking and active editing controls, rich inline text and unsupported text decorations, iframes, object or embed content.
+  boundaries include unproven 3D containing blocks, complex-paint preserve-3d containers or malformed, unavailable or over-budget preserve-3d border images, intersecting preserve-3d planes, singular or non-finite group matrices, rich inline text inside transformed groups, scaled or transformed ancestors, blur or blend combined with a group transform, masks or shadow boundaries inside groups, glass panes, live media, protected controls, URL or complex masks, malformed, unavailable or over-budget border-image sources or repeats, custom markers and counters, closed Shadow DOM, live media length positions, cross-shadow stacking and active editing controls, rich inline text and unsupported pseudo content functions or text decorations, iframes, object or embed content.
 - Snapshot limits are 2048 CSS px per side, 1,500,000 CSS px of container area
   and 600 nodes including the root. A proven paint-union bounds rect can expand
   past the border box within those budgets. Ancestor overflow clipping applies
@@ -307,7 +310,7 @@ override them on any ancestor.
 | Token | Default |
 | --- | --- |
 | `--liquid-glass-accent` | `#5ac8fa` |
-| `--liquid-glass-accent-contrast` | `#062133` |
+| `--liquid-glass-accent-contrast` | `#062135` |
 | `--liquid-glass-lens-tint` | `rgba(255, 255, 255, 0.35)` |
 | `--liquid-glass-radius` | `9999px` |
 | `--liquid-glass-shadow` | `0 1px 3px rgba(0, 0, 0, 0.25)` |
@@ -536,12 +539,13 @@ anywhere.
 - Do not trust fps alone. A page capped at 60fps can still be recompiling the
   scene every frame and melting a phone.
 - WebKit claims need WebKit or a real Safari device test. Chromium headless
-  cannot prove iPhone behavior. Firefox detection has unit coverage; attempt a
-  Firefox runtime check when a launchable browser is available and label it
-  unverified when it is not. Cached Firefox 162 fails launch with
-  `Could not find profile folder`, so Firefox runtime stays unverified. Real
-  iPhone sharpness, scroll, interaction and thermal results stay unverified
-  without hardware; headless metrics never replace a real phone run.
+  cannot prove iPhone behavior. Firefox launches through the browser matrix
+  runner with a temporary `CFFIXED_USER_HOME` on macOS 27 and passes 3D
+  coverage, CSS coverage, container backdrop, managed scene and lazy runtime
+  probes with normalized marker geometry. Real iPhone sharpness, scroll, interaction and thermal
+  results stay unverified without hardware; use
+  `docs/knowledge/device-checklist.md` and headless metrics never replace a
+  real phone run.
 
 ## Routing
 
@@ -557,6 +561,41 @@ anywhere.
   https://github.com/SAHAJOHN/react-liquid-glass-component/blob/main/docs/knowledge/ios-liquid-glass.md
 - Install, build, test, and release flow:
   https://github.com/SAHAJOHN/react-liquid-glass-component/blob/main/docs/knowledge/setup.md
+- Real iPhone manual verification checklist:
+  https://github.com/SAHAJOHN/react-liquid-glass-component/blob/main/docs/knowledge/device-checklist.md
+
+## Scene canvas scroll containment invariants
+
+Read this before changing `src/scene/use-scene.ts`, projected 3D compiler paths,
+scene CSS or embedded scene fixtures. The contained scene canvas is a library
+contract, not a lab-only convenience.
+
+- A `presentation="scene"` host that fits inside the viewport, has no internal
+  scroll overflow, contains only document-space items and has scroll-stable
+  geometry must render into a host-local `position: absolute` canvas sized to
+  the host padding box. The compositor then scrolls the host and canvas together
+  with zero `liquid-glass:scene-frame` events. Never leave a small static scene
+  on the fixed viewport clip canvas path.
+- Keep `liveGeometry` for geometry that truly changes on scroll. Do not set
+  `liveGeometry` on nested projected 3D captures that stay in document space.
+  Static projected items must keep `liveGeometry === false` and document-space
+  items. Genuinely live geometry keeps the documented fixed canvas fallback.
+- The contained canvas sits at the host padding edge. Its size, local frame
+  origin and `scrollX`/`scrollY` use the host padding box inside borders
+  (`containedFrameBounds`). Sizing the border box at the padding edge overflows
+  the host scroll box in WebKit and makes a later compile switch back to the
+  fixed canvas. Chromium also needs the layout read between switching from fixed
+  to absolute and sizing the canvas.
+- Any lab fixture or custom scene CSS that sets scene dimensions must override
+  the base scene `min-height: 100vh` with `min-height: 0` and size
+  `.liquid-glass-scene__content` to the intended height.
+- Required proof after touching these areas: run
+  `npx vitest run src/__tests__/scene-contained-canvas.test.tsx`,
+  `cd web && node scripts/verify-browser-matrix.mjs --engine chromium --only 3d-coverage,contained-scroll`,
+  `cd web && node scripts/verify-browser-matrix.mjs --engine webkit --only 3d-coverage,contained-scroll`,
+  and `cd web && node scripts/verify-contained-scroll.mjs`. Chromium, WebKit and
+  Firefox must pass the contained scroll probe and the 3D coverage check
+  `Managed leaf rotateY keeps scroll-stable document geometry`.
 
 ## CSS 3D transforms and 3D scenes
 
@@ -569,30 +608,43 @@ capabilities have 3D counterparts, and 3D adds `perspective`,
 Supported: HTML leaf boxes, leaf images, lucide icons, pseudo boxes, bounded
 groups with opacity/blur/color filters/blend/ancestor clips/local masks, 3D
 origins, negative signs, depth sorting inside preserve-3d contexts, and proven
-fixed/absolute containing blocks inside perspective roots and projected groups
-(fixed descendants may anchor to the 3D group root; inner fixed containing
-blocks and unanchored fixed 3D roots fall back). Projected plane plans and
-reusable isolated 3D captures are cached by stable input keys; reuse counters
-are reported by existing optional diagnostics (`?glassPerf=1`) without gates.
+fixed/absolute containing blocks inside perspective roots and projected groups.
+Fixed descendants may anchor to the 3D group root or to an inner perspective-only
+containing block; inner anchors that create other transforms, filters, containment
+or will-change fall back. Painted preserve-3d containers project their own box
+plane with solid or gradient backgrounds, borders, radius, supported border
+images and supported shadows alongside child planes; masks, filters, backdrop
+filters, clip paths, overflow clips, direct text, pseudo content, complex paint
+and opacity below 1 fall back.
+Fixed 3D roots project only on a proven viewport-aligned fixed host or anchored
+capture containing block; unanchored fixed 3D roots keep the explicit fallback
+issue. Intersecting visible preserve-3d planes are sliced into bounded convex
+fragments with shared textures and depth-ordered; budgets are 16 planes, 64
+fragments, 16 fragments per plane and 16 vertices per fragment. Coplanar overlaps
+stay in DOM order. Projected plane plans and reusable isolated 3D captures are
+cached by stable input keys; reuse counters are reported by existing optional
+diagnostics (`?glassPerf=1`) without gates.
 
 Remaining native fallback boundaries: near-plane crossing projections outside
 the bounded clip window or over budget, singular or non-finite matrices,
-over-budget projected AABBs, 3D transformed glass panes, live media, URL/complex
+over-budget projected AABBs, 3D transformed glass panes (Plan 13 proof gate rejected; keep native fallback), live media, URL/complex
 masks, rich inline text, active controls, closed shadow roots, transformed or
 scaled ancestors whose matrix cannot be composed within budget, fixed or
 absolute placement without a proven containing block inside the capture
-(including fixed descendants anchored to an inner containing block), escaping
-stacking, intersecting preserve-3d plane pairs (detected and rejected),
-preserve-3d containers with their own box paint, and coplanar slicing (not
-shipped). Nested preserve-3d intermediate transforms compose into child planes.
+(including inner fixed anchors that are not perspective-only and unanchored fixed
+3D roots without a proven viewport host), escaping stacking, intersecting
+preserve-3d pairs that exceed slice budgets, have cyclic or ambiguous depth
+order, cross the near plane or mix non-plane paint, preserve-3d containers with
+complex paint, and arbitrary polygon CSG. Coplanar overlaps keep DOM order.
+Nested preserve-3d intermediate transforms compose into child planes.
 
-Browser evidence: Chromium and Playwright WebKit pass 72 3D coverage checks,
-131/129 CSS coverage checks and 32 container checks. Managed scene passes 82
-assertions in Chromium; the WebKit managed scene probe stops at the unchanged
-legacy blur assertion (`Legacy blur changes rendered pixels: 0`). Firefox launch
-fails with `Could not find profile folder`; real iPhone Safari sharpness, glass
-quality, scroll, interaction and thermal behavior are unverified without
-hardware.
+Browser evidence: Chromium and Playwright WebKit pass 141 3D coverage checks,
+202/200 CSS coverage checks, 32 container checks, 82 managed scene assertions,
+12 contained scroll checks and 57 lazy runtime checks (58 on WebKit and Firefox).
+Firefox passes the same contained scroll probe and 3D (141), CSS coverage (202),
+container, managed scene and lazy checks. Real iPhone
+Safari sharpness, glass quality, scroll, interaction and thermal behavior remain
+unverified without hardware and are tracked in `docs/knowledge/device-checklist.md`.
 
 The 3D runtime is its own lazy ESM chunk (`scene-3d-runtime`). The 2D scene
 compiler, renderer and container snapshot import no 3D math, parser, projected
@@ -609,26 +661,38 @@ scenes and containers.
 Optional `?glassPerf=1` reports include bounded `runtime3d` counters
 (`requests`, `ready`, `failed`) alongside the existing cache counters.
 
-Lazy runtime probe evidence passes 47 checks in Chromium and Playwright WebKit
-with zero console errors. A 2D-only managed scene and a 2D-only container
-snapshot request no 3D chunk. A 3D scene or container requests one chunk; two
-scenes or two containers share one request; forced failure reports the explicit
-reason, writes no projected pixels and succeeds on retry. Root checks pass 192
-test files and 2,761 tests. 3D coverage passes 72 checks in both engines, CSS
-coverage 131 Chromium and 129 WebKit, container backdrop 32 both, and managed
-scene 82 assertions in Chromium. The WebKit managed scene probe still stops at
-the unchanged legacy blur assertion (`Legacy blur changes rendered pixels: 0`).
-Firefox launch still fails with `Could not find profile folder`; real iPhone
-Safari sharpness, glass quality, scroll, interaction and thermal behavior
-remain unverified without hardware.
+The `media-optics-sharing` probe verifies one shared standalone WebGL context across five marked image and container panes on WebKit and Firefox, zero WebGL contexts on the Chromium SVG path, pixel output and remount cleanup. Lazy runtime probe evidence passes 57 checks in Chromium and 58 in Playwright WebKit and Firefox with zero console errors, including standalone split resource checks. The standalone media optics runtime is a lazy ESM chunk loaded by one shared loader; Chromium SVG panes request it zero times while marked WebKit and Firefox panes share one request. A 2D-only managed scene and a 2D-only
+container snapshot request no 3D chunk. A 3D scene or container requests one
+chunk; two scenes or two containers share one request; forced failure reports
+the explicit reason, writes no projected pixels and succeeds on retry.
+`cd web && node scripts/verify-browser-matrix.mjs --engine chromium|webkit|firefox`
+runs the repo-owned Playwright matrix for all seven probes and writes structured
+JSON outside the repository. Root checks pass 194 test files and 2,900 tests.
+Chromium and WebKit pass 3D coverage 141, CSS coverage 202/200, container
+backdrop 32, managed scene 82, contained scroll 12 and lazy runtime 57 checks (58 on WebKit).
+Firefox passes 3D coverage 141, CSS coverage 202, container backdrop 32,
+managed scene 82, contained scroll 12 and lazy runtime 58. The
+`?case=3d-coverage` lab adds sliced crossing preserve-3d planes, a three-plane
+fan, coplanar overlap, painted preserve-3d container, inner fixed anchor,
+bounded near-plane clip and fixed containing-block positive and unproven
+fixtures; `?case=lazy-runtime` shows pending and ready status events
+for shared 3D scenes plus loaded script resources. The unused
+`web/components/showcase/animated-background.tsx` was removed and the old
+unwired `scene-3d-plan.ts` and `scene-3d-pass.ts` building blocks were retired in
+favor of the shared plane slicing core and projected polygon plans.
+Projected 3D items keep document-space scroll-stable geometry, so contained
+3D scenes use host-local canvases that follow compositor scroll. Contained
+canvases size to the host padding box inside borders so WebKit does not count
+the canvas as internal host scroll. CI workflows
+run local root and web checks and an optional scheduled Chromium/WebKit probe
+matrix; they were locally validated only. A physical iPhone Chrome iOS 27.2.1
+automatic run of `/device-checklist` on 2026-12-30 recorded all automatic
+checks passing; manual checklist items and Safari remain unverified on real
+hardware.
 
 Bundle measurements are report-only with no thresholds. Against 0.6.0, raw ESM
-gzip is 189,467 -> 229,637 bytes (+21.2%) and consumer gzip is 187,026 ->
-223,229 bytes (+19.36%). Splitting-aware 2D reachable gzip falls from 165,429 to
-156,392 bytes for a managed scene (-5.46%) and from 172,635 to 164,955 bytes for
-a container snapshot (-4.45%), with zero 3D modules in either reachable set.
-The separate dist 3D runtime chunk is 12,692 gzip bytes. No 3D module enters
-`LiquidGlass` eager reachability. The source-entry split measure stays at
-16,109 bytes; paired dist eager gzip moves from 49,812 to 50,408 bytes (+596
-bytes, +1.2%) through the shared 3D runtime loader entry inside the already
-eager loader module.
+gzip is 189,467 -> 238,813 bytes (+26.04%) and consumer gzip is 187,026 ->
+231,609 bytes (+23.84%). Splitting-aware 2D reachable gzip is 160,482 bytes for
+a managed scene and 169,044 bytes for a container snapshot, with zero 3D modules
+in either reachable set. The separate dist 3D runtime chunk is 21,846 gzip
+bytes. No 3D module enters `LiquidGlass` eager reachability.

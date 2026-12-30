@@ -3,7 +3,7 @@ title: 'Architecture'
 project: 'react-liquid-glass-component'
 type: 'architecture'
 status: '✅ Active'
-last_updated: '2026-12-29'
+last_updated: '2026-12-30'
 ai_context: 'Internal architecture of LiquidGlass. SVG filter pipeline, standalone media optics, scene compiler, fallback chain and SSR considerations.'
 related:
   - 'api'
@@ -102,7 +102,9 @@ On mount, `src/standalone-engine.ts` checks the SVG backdrop-filter syntax and e
   whose painted box contains the glass center and sits behind the glass wins. Legacy
   `="canvas"` and `="video"` values resolve too.
 - Images sample into a viewport region canvas and render through the shared WebGL refraction
-  path. Videos drive updates from `requestVideoFrameCallback` with an rAF fallback. Canvases
+  path. `src/standalone-optics-runtime.ts` is a lazy ESM chunk containing the WebGL refraction
+  renderer and CSS container background painter; the eager `LiquidGlass` entry keeps only a
+  small shared loader and detector state. Videos drive updates from `requestVideoFrameCallback` with an rAF fallback. Canvases
   update from rAF while live.
 - Generic marked containers without visible descendants sample their own CSS background: solid
   color, linear, radial, conic and repeating gradients, and `url()` images with background size,
@@ -117,8 +119,10 @@ On mount, `src/standalone-engine.ts` checks the SVG backdrop-filter syntax and e
   lengths, per-corner rounded inset, inset, circle, ellipse and polygon shapes, legacy
   rectangular `clip`, multi-layer gradient masks with size, position, repeat, mode and composite,
   simple border-image slices, dashed, dotted and double borders, unequal rounded border widths,
-  static disc, circle, square and decimal list markers, pseudo-element simple generated text and
-  single URL backgrounds, bounded text shadows with combined stroke, gradient fill and solid
+  static disc, circle, square, decimal, decimal-leading-zero, alphabetic (including lower/upper latin), Greek and Roman list markers,
+  pseudo-element generated text (adjacent quoted strings, bounded simple and hex escapes and
+  supported decorations) and single URL backgrounds with supported size, position and repeat
+  modes, bounded text shadows with combined stroke, gradient fill and solid
   decorations, leaf element color filters with a Canvas pixel-change capability probe, static
   leaf 2D transforms through bounded sprites, extended `backdrop-filter` chains in the WebGL
   shader, a proven open Shadow DOM subset and proven direct stacking order. A proven paint-union
@@ -228,21 +232,35 @@ isolated group compiler, then attaches `transform3d` metadata to the filtered
 group item. Blur and filter passes run before projection; blend plus 3D projects
 into a bounded transparent destination target and then uses the existing blend
 pass. `preserve-3d` contexts resolve perspective through flat intermediates and
-sort projected plane items far-to-near by transformed depth; intersecting
-finite 3D quads are rejected with an explicit fallback issue, while plane
-slicing is not shipped. Nested preserve-3d intermediate transforms compose via
-Geometry `preserve3dParent` and planner `parentMatrix`. Near-plane clipped
+sort projected plane items far-to-near by transformed depth. Visible finite
+intersecting quads enter `plane-slicing`, a pure 4D plane-covector core that
+clips each local rectangle by the other plane half-spaces, orders convex
+fragments by camera-side classification and topological sort with deterministic
+tie-breaks, and enforces 16 plane, 64 fragment, 16 fragment per plane and 16
+vertex budgets. Fragments reuse the source texture, local bounds, homography and
+matrix through `planProjectedPlaneFragment`; coplanar overlaps keep DOM order.
+Near-plane, cyclic, ambiguous-depth, over-budget, invalid or mixed non-plane
+slicing contexts keep the explicit fallback issue. The unwired Plan 07
+`scene-3d-plan.ts` and `scene-3d-pass.ts` builders were retired. Nested
+preserve-3d intermediate transforms compose via Geometry `preserve3dParent` and
+planner `parentMatrix`. Near-plane clipped
 polygons clip to a bounded scene window before AABB budget checks. 3D glass panes are
 rejected by the Phase 10 gate and remain native fallback.
 
 `containing-block-3d` proves fixed and absolute placement for perspective roots
 and projected groups: it detects fixed-containing-block creators (transform,
 individual transforms, perspective, filter, backdrop filter, paint/layout
-containment, non-visible content-visibility and relevant will-change), rejects
-fixed descendants anchored to an inner containing block, requires offset-parent
-chains to reach the 3D root, proves the 3D root's own fixed/absolute placement
-against the capture root, and falls back on unreadable styles, cycles, invalid
-input or the 512-node budget. Geometry tracks `fixedContaining` so fixed
+containment, non-visible content-visibility and relevant will-change), records
+proven inner perspective-only fixed anchors with their ancestor chain, requires
+offset-parent chains to reach the 3D root, classifies the 3D root's own
+fixed/absolute placement against the capture root, and falls back on unreadable
+styles, cycles, invalid input or the 512-node budget. A fixed 3D root on a
+proven viewport-aligned fixed host compiles in viewport space and stays stable
+across scroll; other fixed or absolute placements without an anchor inside the
+capture stay native fallback. Painted preserve-3d containers with simple box
+paint, including supported border images, project one box-only captured plane sorted with child planes; complex
+paint, malformed or unavailable border images, masks, filters, backdrop filters, clips,
+overflow clips and direct text stay fallback. Geometry tracks `fixedContaining` so fixed
 descendants anchored to a transform or perspective root keep the inherited scene
 space instead of viewport space; `proveGroupIsolation` accepts fixed descendants
 only through the caller-proven `allowFixedDescendants` flag used by the projected
@@ -267,3 +285,39 @@ runtime, optional failure reason and request callback. Missing host or missing
 runtime never produces partial projected items. The container snapshot entry
 owns an equivalent host backed by the same shared loader and reuses the shared
 snapshot renderer with a synchronous 3D provider getter.
+
+## Browser verification and cross-engine notes
+
+`web/scripts/browser-probe-runner.mjs` owns the shared Playwright launch and
+probe evaluation contract for Chromium, WebKit and Firefox. It launches
+browsers through the root dev-only `playwright` dependency with fixed viewport,
+device scale factor, color scheme and reduced-motion context options; captures
+console and page errors; records resource requests; and evaluates the existing
+probe verify functions through matching esbuild bundles. The
+`verify-browser-matrix.mjs` CLI filters by engine and probe name and writes
+structured JSON outside the repository. `verify-lazy-3d.mjs` uses the same
+launch helper and no longer depends on an external path.
+
+Two cross-engine engine adjustments sit behind the matrix. `createDisplacementMapSvg`
+uses an SVG `<feGaussianBlur>` filter primitive for positive blur because WebKit
+does not rasterize CSS `filter: blur(...)` inside a data URL SVG drawn to a 2D
+canvas. Chromium output stays within 2 of 255 per channel of the prior CSS
+filter map. `measurePseudoBox` returns none for replaced `HTMLImageElement`
+elements because Firefox reports an empty string computed `img::before` content
+instead of none; that prevented isolated image color filters from reaching the
+snapshot path in Firefox.
+
+The seven-probe matrix passes in Chromium, WebKit and Firefox for 3D coverage, CSS coverage,
+container backdrop, managed scene, contained scroll, media optics sharing and lazy runtime probes.
+Projected 3D items
+stay in document space with scroll-stable geometry, so contained 3D scenes use
+the same host-local absolute canvas as contained 2D scenes and follow compositor
+scroll without scene-frame events. Contained canvas dimensions and local frame
+origin use the host padding box inside borders so canvas overflow cannot trip
+the internal host scroll check. Firefox launches on macOS 27 through a per-process temporary `CFFIXED_USER_HOME`
+and passes all probes including CSS coverage after the marker geometry model
+clamps engine marker box width to the stable font-derived width and anchors the
+marker line center to computed line metrics. `.github/workflows/ci.yml` runs
+root and demo checks and is locally validated with no publish or deploy steps.
+Real iPhone checks remain unverified in
+`docs/knowledge/device-checklist.md`.

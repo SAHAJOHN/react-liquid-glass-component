@@ -384,8 +384,6 @@ describe('text decoration combinations', () => {
   })
 
   it.each([
-    ['text-decoration-style', 'dashed'],
-    ['text-decoration-style', 'wavy'],
     ['text-decoration-skip-ink', 'auto'],
     ['text-decoration-thickness', 'auto'],
     ['text-decoration-thickness', '0px'],
@@ -405,6 +403,23 @@ describe('text decoration combinations', () => {
       )
     ).toEqual({ kind: 'unsupported' })
   })
+
+  it.each(['dotted', 'dashed', 'wavy'] as const)(
+    'accepts text-decoration-style=%s beside a text effect',
+    (style) => {
+      vi.spyOn(window, 'getComputedStyle').mockReturnValue(none)
+      vi.stubGlobal('CSS', {
+        supports: (name: string, input: string) => name === 'color' && !!input,
+      })
+      const result = inspectTextEffect(
+        element(),
+        shadowAnd({ 'text-decoration-line': 'underline', 'text-decoration-style': style })
+      )
+      expect(result.kind).toBe('shadow')
+      if (result.kind === 'unsupported' || result.kind === 'none') throw new Error('unexpected')
+      expect(result.decoration?.style).toBe(style)
+    }
+  )
 
   it('rejects blink, mixed none, invalid decoration color and rich inline text', () => {
     vi.spyOn(window, 'getComputedStyle').mockReturnValue(none)

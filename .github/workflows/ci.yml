@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  root:
+    name: Root checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: node scripts/check-dist.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: root-dist
+          path: dist/
+          retention-days: 1
+
+  web:
+    name: Demo checks
+    needs: root
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install -g yarn@1.22.22
+      - uses: actions/download-artifact@v4
+        with:
+          name: root-dist
+          path: root-dist
+      - name: Install demo dependencies
+        working-directory: web
+        run: yarn install --frozen-lockfile
+      - name: Sync local library dist
+        run: rsync -a --delete root-dist/ web/node_modules/react-liquid-glass-component/dist/
+      - name: Lint demo
+        working-directory: web
+        run: yarn lint
+      - name: Build demo
+        working-directory: web
+        run: LIQUID_GLASS_DIST_DIR=.next-ci yarn build --webpack
