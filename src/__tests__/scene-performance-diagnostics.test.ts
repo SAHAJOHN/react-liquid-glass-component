@@ -286,4 +286,21 @@ describe('scene performance diagnostics', () => {
     })
     value.dispose()
   })
+  it('tracks bounded 3D runtime load counters across sessions', () => {
+    const value = fixture()
+    value.setTime(10)
+    value.setScroll(0, 1)
+    value.diagnostics.onScroll(window)
+    value.diagnostics.startFrame(10)
+    value.diagnostics.endFrame(10, false, false)
+    value.diagnostics.runtime3D('request')
+    value.diagnostics.runtime3D('failed')
+    value.diagnostics.runtime3D('request')
+    value.diagnostics.runtime3D('ready')
+    value.finish()
+    expect(value.reports[0]).toMatchObject({
+      runtime3d: { requests: 2, ready: 1, failed: 1 },
+    })
+    value.dispose()
+  })
 })

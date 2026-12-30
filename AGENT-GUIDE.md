@@ -594,9 +594,41 @@ fails with `Could not find profile folder`; real iPhone Safari sharpness, glass
 quality, scroll, interaction and thermal behavior are unverified without
 hardware.
 
-3D helpers remain inside the existing lazy scene/container runtime chunks; no
-3D module enters the eager `LiquidGlass` chunk. The standalone eager footprint
-grew by 158 bytes from diagnostics cache counters (49,495 -> 49,653 bytes,
-report-only). Bundle measurements against 0.6.0 are report-only with no
-thresholds: raw ESM gzip 189,467 -> 225,966 bytes (+19.26%) and consumer
-LiquidGlass+LiquidGlassScene+ScrollEdge gzip 187,026 -> 219,810 bytes (+17.53%).
+The 3D runtime is its own lazy ESM chunk (`scene-3d-runtime`). The 2D scene
+compiler, renderer and container snapshot import no 3D math, parser, projected
+pass or 3D containing-block proof statically. A pure lexical detector
+(`scene-3d-detector`) recognizes potential 3D transform candidates before any
+3D helper runs. When a candidate appears before the chunk resolves, compile
+returns the pending issue `3D runtime is loading`, requests one shared chunk
+load and writes no projected items. Scenes and container snapshots report
+pending without partial pixels, recompile when the chunk resolves, and report
+`3D runtime failed to load; native HTML rendering remains active` on failure.
+Retry uses a fresh load attempt and one 3D chunk load is shared by concurrent
+scenes and containers.
+
+Optional `?glassPerf=1` reports include bounded `runtime3d` counters
+(`requests`, `ready`, `failed`) alongside the existing cache counters.
+
+Lazy runtime probe evidence passes 47 checks in Chromium and Playwright WebKit
+with zero console errors. A 2D-only managed scene and a 2D-only container
+snapshot request no 3D chunk. A 3D scene or container requests one chunk; two
+scenes or two containers share one request; forced failure reports the explicit
+reason, writes no projected pixels and succeeds on retry. Root checks pass 192
+test files and 2,761 tests. 3D coverage passes 72 checks in both engines, CSS
+coverage 131 Chromium and 129 WebKit, container backdrop 32 both, and managed
+scene 82 assertions in Chromium. The WebKit managed scene probe still stops at
+the unchanged legacy blur assertion (`Legacy blur changes rendered pixels: 0`).
+Firefox launch still fails with `Could not find profile folder`; real iPhone
+Safari sharpness, glass quality, scroll, interaction and thermal behavior
+remain unverified without hardware.
+
+Bundle measurements are report-only with no thresholds. Against 0.6.0, raw ESM
+gzip is 189,467 -> 229,637 bytes (+21.2%) and consumer gzip is 187,026 ->
+223,229 bytes (+19.36%). Splitting-aware 2D reachable gzip falls from 165,429 to
+156,392 bytes for a managed scene (-5.46%) and from 172,635 to 164,955 bytes for
+a container snapshot (-4.45%), with zero 3D modules in either reachable set.
+The separate dist 3D runtime chunk is 12,692 gzip bytes. No 3D module enters
+`LiquidGlass` eager reachability. The source-entry split measure stays at
+16,109 bytes; paired dist eager gzip moves from 49,812 to 50,408 bytes (+596
+bytes, +1.2%) through the shared 3D runtime loader entry inside the already
+eager loader module.

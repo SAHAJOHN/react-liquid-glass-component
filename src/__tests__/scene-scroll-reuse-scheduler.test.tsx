@@ -254,12 +254,24 @@ describe('retained scroll capture scheduling', () => {
   it('requests native canvas crops again when a glass-only output is restored', async () => {
     const { host, nav } = await fixture(true)
     const output = required(nav.querySelector('[data-liquid-glass-scene-canvas]'))
-    expect(rendererModule.createSceneRenderer).toHaveBeenLastCalledWith(output, true)
+    expect(rendererModule.createSceneRenderer).toHaveBeenLastCalledWith(
+      output,
+      true,
+      undefined,
+      undefined,
+      expect.any(Function)
+    )
     act(() => output.dispatchEvent(new Event('webglcontextlost', { cancelable: true })))
     expect(host).not.toHaveAttribute('data-liquid-glass-scene-ready')
     act(() => output.dispatchEvent(new Event('webglcontextrestored')))
     tick()
-    expect(rendererModule.createSceneRenderer).toHaveBeenLastCalledWith(output, true)
+    expect(rendererModule.createSceneRenderer).toHaveBeenLastCalledWith(
+      output,
+      true,
+      undefined,
+      undefined,
+      expect.any(Function)
+    )
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
   })
 

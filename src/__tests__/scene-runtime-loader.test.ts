@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createSceneRuntimeLoader } from '../scene/scene-runtime-loader'
+import {
+  createSceneRuntimeLoader,
+  currentScene3DRuntime,
+  loadScene3DRuntime,
+} from '../scene/scene-runtime-loader'
+import type { Scene3DModuleSource } from '../scene/scene-runtime-loader'
+import type { Scene3DRuntime } from '../scene/scene-3d-runtime'
 
 type LoadModules = NonNullable<Parameters<typeof createSceneRuntimeLoader>[0]>
 
@@ -24,8 +30,7 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
-const asLoadModules = (load: () => Promise<unknown>): LoadModules =>
-  load as LoadModules
+const asLoadModules = (load: () => Promise<unknown>): LoadModules => load as LoadModules
 
 describe('scene runtime loader', () => {
   it('transitions idle -> loading -> ready and resolves shared factories', async () => {
@@ -132,10 +137,7 @@ describe('scene runtime loader', () => {
     const modules = fakeModules()
     const retrying = createSceneRuntimeLoader(
       asLoadModules(
-        vi
-          .fn()
-          .mockRejectedValueOnce(new Error('chunk failed'))
-          .mockResolvedValueOnce(modules)
+        vi.fn().mockRejectedValueOnce(new Error('chunk failed')).mockResolvedValueOnce(modules)
       )
     )
     await expect(retrying.load()).rejects.toThrow('chunk failed')
@@ -167,5 +169,123 @@ describe('scene runtime loader', () => {
     expect(runtime.createSceneCompiler).toBeTypeOf('function')
     expect(runtime.createSceneRenderer).toBeTypeOf('function')
     expect(() => runtime.dispose()).not.toThrow()
+  })
+})
+
+function fake3D(): Scene3DRuntime {
+  return {} as Scene3DRuntime
+}
+
+function fake3DSource() {
+  let current: Scene3DRuntime | null = null
+  const load = vi.fn(() => Promise.resolve(fake3D()))
+  const source: Scene3DModuleSource = {
+    load,
+    current: () => current,
+  }
+  return {
+    source,
+    load,
+    setCurrent(value: Scene3DRuntime | null) {
+      current = value
+    },
+  }
+}
+
+describe('scene 3D runtime loader', () => {
+  it('transitions idle -> loading -> ready and shares one pending load', async () => {
+    const gate = deferred<Scene3DRuntime>()
+    const source = fake3DSource()
+    source.load.mockImplementationOnce(() => gate.promise)
+    const loader = createSceneRuntimeLoader(undefined, source.source)
+    expect(loader.threeDStatus).toBe('idle')
+    expect(loader.current3D()).toBeNull()
+
+    const first = loader.load3D()
+    const second = loader.load3D()
+    expect(second).toBe(first)
+    expect(loader.threeDStatus).toBe('loading')
+    expect(source.load).toHaveBeenCalledOnce()
+
+    const runtime = fake3D()
+    gate.resolve(runtime)
+    await expect(first).resolves.toBe(runtime)
+    expect(loader.threeDStatus).toBe('ready')
+    expect(loader.current3D()).toBe(runtime)
+    await expect(loader.load3D()).resolves.toBe(runtime)
+    expect(source.load).toHaveBeenCalledOnce()
+  })
+
+  it('adopts an already loaded shared runtime synchronously', async () => {
+    const runtime = fake3D()
+    const source = fake3DSource()
+    source.setCurrent(runtime)
+    const loader = createSceneRuntimeLoader(undefined, source.source)
+    expect(loader.current3D()).toBe(runtime)
+    await expect(loader.load3D()).resolves.toBe(runtime)
+    expect(loader.threeDStatus).toBe('ready')
+    expect(source.load).not.toHaveBeenCalled()
+  })
+
+  it('resets 3D state on cancel and ignores the stale resolution', async () => {
+    const gate = deferred<Scene3DRuntime>()
+    const source = fake3DSource()
+    source.load.mockImplementationOnce(() => gate.promise)
+    const loader = createSceneRuntimeLoader(undefined, source.source)
+    const pending = loader.load3D()
+    expect(loader.threeDStatus).toBe('loading')
+
+    loader.cancel()
+    expect(loader.threeDStatus).toBe('idle')
+    expect(loader.current3D()).toBeNull()
+
+    const runtime = fake3D()
+    gate.resolve(runtime)
+    await expect(pending).resolves.toBe(runtime)
+    expect(loader.threeDStatus).toBe('idle')
+    expect(loader.current3D()).toBeNull()
+  })
+
+  it('records failed status and retries after a rejected 3D load', async () => {
+    const runtime = fake3D()
+    const source = fake3DSource()
+    source.load.mockRejectedValueOnce(new Error('3D chunk failed')).mockResolvedValueOnce(runtime)
+    const loader = createSceneRuntimeLoader(undefined, source.source)
+
+    await expect(loader.load3D()).rejects.toThrow('3D chunk failed')
+    expect(loader.threeDStatus).toBe('failed')
+    expect(loader.current3D()).toBeNull()
+
+    await expect(loader.load3D()).resolves.toBe(runtime)
+    expect(loader.threeDStatus).toBe('ready')
+    expect(loader.current3D()).toBe(runtime)
+    expect(source.load).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps 3D state isolated between loaders', async () => {
+    const firstSource = fake3DSource()
+    const secondSource = fake3DSource()
+    const first = createSceneRuntimeLoader(undefined, firstSource.source)
+    const second = createSceneRuntimeLoader(undefined, secondSource.source)
+    await first.load3D()
+    expect(first.threeDStatus).toBe('ready')
+    expect(second.threeDStatus).toBe('idle')
+    expect(second.current3D()).toBeNull()
+    first.cancel()
+    expect(first.threeDStatus).toBe('idle')
+    expect(second.threeDStatus).toBe('idle')
+  })
+
+  it('loads the real 3D runtime once through the default source', async () => {
+    const first = loadScene3DRuntime()
+    const second = loadScene3DRuntime()
+    expect(second).toBe(first)
+    const runtime = await first
+    expect(runtime.planTransform3D).toBeTypeOf('function')
+    expect(currentScene3DRuntime()).toBe(runtime)
+    const loader = createSceneRuntimeLoader()
+    expect(loader.current3D()).toBe(runtime)
+    await expect(loader.load3D()).resolves.toBe(runtime)
+    loader.cancel()
   })
 })

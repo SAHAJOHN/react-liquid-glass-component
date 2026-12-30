@@ -105,19 +105,13 @@ import {
   proveGroupIsolation,
 } from './group-compositing'
 import { planGroupTransform } from './group-transform'
-import {
-  applyMat3,
-  applyPoint4Raw,
-  isFiniteMat4,
-  multiplyMat4,
-  translationMat4,
-  type Mat4,
-} from './matrix4'
-import { planTransform3D } from './transform3d'
+import type { Mat4 } from './matrix4'
 import type { PerspectiveContext } from './projected-plane-plan'
-import { createProjectedPlaneCache } from './projected-plane-cache'
-import { createsFixedContainingBlock, proveContainingBlock3D } from './containing-block-3d'
-import { planeIntersection3D } from './plane-intersection'
+import type { ProjectedPlaneCache } from './projected-plane-cache'
+import { createsFixedContainingBlock } from './containing-block'
+import { detectScene3DCandidate } from './scene-3d-detector'
+import { PENDING_3D_RUNTIME_ISSUE, type Scene3DHost } from './scene-3d-host'
+import type { Scene3DRuntime } from './scene-3d-runtime'
 import { proveHiddenNativeControl } from './hidden-controls'
 import { planSpriteBlur } from './sprite-blur-pass'
 import { parseCssBlur } from './css-blur'
@@ -804,7 +798,8 @@ function resolveAncestorPerspective(
   root: HTMLElement,
   readStyle: StyleReader,
   space: Space,
-  frame: SceneFrame
+  frame: SceneFrame,
+  runtime: Scene3DRuntime
 ): { ok: true; value: PerspectiveContext | null } | { ok: false } {
   const noneValue = (value: string | undefined) =>
     !value || value.trim() === '' || value.trim() === 'none'
@@ -841,7 +836,7 @@ function resolveAncestorPerspective(
               }
             })()
       if (!currentRect || currentRect.width <= 0 || currentRect.height <= 0) return { ok: false }
-      const plan = planTransform3D({
+      const plan = runtime.planTransform3D({
         style: {
           perspective: perspectiveRaw,
           perspectiveOrigin: currentStyle.perspectiveOrigin,
@@ -880,7 +875,8 @@ function unprojectViewportRect(
   layoutRoot: DOMRect,
   inverseHomography: readonly number[],
   space: Space,
-  frame: SceneFrame
+  frame: SceneFrame,
+  applyMat3: Scene3DRuntime['applyMat3']
 ): DOMRect | null {
   const scene = viewportRectToScene(rect, space, frame)
   const corners = [
@@ -930,7 +926,10 @@ function projectedTransformStyle(style: CSSStyleDeclaration): {
   }
 }
 
-function projectedItemDepth(item: SceneItem): {
+function projectedItemDepth(
+  item: SceneItem,
+  applyPoint4Raw: Scene3DRuntime['applyPoint4Raw']
+): {
   depth: number
   visible: boolean
   polygons: readonly (readonly { x: number; y: number }[])[]
@@ -973,9 +972,10 @@ export function createSceneCompiler(
   isolatedBlurRoot = false,
   isolatedGeometry?: { space: Space; scaleX: number; scaleY: number; fixedContaining?: boolean },
   isolatedRootOptions?: IsolatedRootOptions,
-  onCacheCounters?: (counters: SceneCacheCounters) => void
+  onCacheCounters?: (counters: SceneCacheCounters) => void,
+  host?: Scene3DHost
 ): SceneCompiler {
-  const projectedPlans = createProjectedPlaneCache()
+  let projectedPlans: ProjectedPlaneCache | null = null
   const nestedCacheCounters: { current: SceneCacheCounters | null } = { current: null }
   const readNestedCounters = (): SceneCacheCounters | null => nestedCacheCounters.current
   const recordChildCounters = (counters: SceneCacheCounters) => {
@@ -1103,7 +1103,23 @@ export function createSceneCompiler(
       const usedBlurredGroupCompilers = new Set<HTMLElement>()
       const usedIsolatedGroupCompilers = new Set<HTMLElement>()
       const usedProjectedGroupCompilers = new Set<HTMLElement>()
-      const planStatsBefore = projectedPlans.stats()
+      const runtime3d = host?.current ?? null
+      const projectedCache = runtime3d
+        ? (projectedPlans ??= runtime3d.createProjectedPlaneCache())
+        : null
+      const requestPending3D = () => {
+        if (!host) {
+          issues.add('3D runtime is unavailable')
+          return
+        }
+        if (host.failureReason) {
+          issues.add(host.failureReason)
+          return
+        }
+        issues.add(PENDING_3D_RUNTIME_ISSUE)
+        host.request()
+      }
+      const planStatsBefore = projectedCache?.stats() ?? { hits: 0, misses: 0, entries: 0 }
       let captureReuses = 0
       let captureMisses = 0
       nestedCacheCounters.current = null
@@ -2631,30 +2647,39 @@ export function createSceneCompiler(
               ? { width: element.offsetWidth, height: element.offsetHeight }
               : null)
           if (localSize && localSize.width > 0 && localSize.height > 0) {
-            const plan = planTransform3D({
-              style: projectedTransformStyle(style),
-              localBounds: { x: 0, y: 0, width: localSize.width, height: localSize.height },
-            })
-            if (plan.status === 'ready') {
-              const layout = layoutViewportRectInRoot(element, root)
-              if (layout && layout.width > 0 && layout.height > 0) {
-                const layoutScene = viewportRectToScene(
-                  { x: layout.x, y: layout.y, width: layout.width, height: layout.height },
-                  geometry.space,
-                  frame
-                )
-                const placement = translationMat4(layoutScene.x, layoutScene.y, 0)
-                const unplace = translationMat4(-layoutScene.x, -layoutScene.y, 0)
-                const parentMatrix = geometry.preserve3dParent?.matrix
-                const world =
-                  parentMatrix && placement ? multiplyMat4(parentMatrix, placement) : placement
-                const transformedWorld = world ? multiplyMat4(world, plan.matrix) : null
-                const childMatrix =
-                  transformedWorld && unplace ? multiplyMat4(transformedWorld, unplace) : null
-                if (childMatrix && isFiniteMat4(childMatrix)) {
-                  preserve3dChildrenMatrix = childMatrix
-                  deferredTransformIssue = undefined
-                  if (!inherited.transformed) geometry.transformed = false
+            if (!runtime3d) {
+              requestPending3D()
+            } else {
+              const active3d = runtime3d
+              const plan = active3d.planTransform3D({
+                style: projectedTransformStyle(style),
+                localBounds: { x: 0, y: 0, width: localSize.width, height: localSize.height },
+              })
+              if (plan.status === 'ready') {
+                const layout = layoutViewportRectInRoot(element, root)
+                if (layout && layout.width > 0 && layout.height > 0) {
+                  const layoutScene = viewportRectToScene(
+                    { x: layout.x, y: layout.y, width: layout.width, height: layout.height },
+                    geometry.space,
+                    frame
+                  )
+                  const placement = active3d.translationMat4(layoutScene.x, layoutScene.y, 0)
+                  const unplace = active3d.translationMat4(-layoutScene.x, -layoutScene.y, 0)
+                  const parentMatrix = geometry.preserve3dParent?.matrix
+                  const world =
+                    parentMatrix && placement
+                      ? active3d.multiplyMat4(parentMatrix, placement)
+                      : placement
+                  const transformedWorld = world ? active3d.multiplyMat4(world, plan.matrix) : null
+                  const childMatrix =
+                    transformedWorld && unplace
+                      ? active3d.multiplyMat4(transformedWorld, unplace)
+                      : null
+                  if (childMatrix && active3d.isFiniteMat4(childMatrix)) {
+                    preserve3dChildrenMatrix = childMatrix
+                    deferredTransformIssue = undefined
+                    if (!inherited.transformed) geometry.transformed = false
+                  }
                 }
               }
             }
@@ -2946,7 +2971,8 @@ export function createSceneCompiler(
                     {
                       ignoreBlend: true,
                     },
-                    childCounterReporter
+                    childCounterReporter,
+                    host
                   ),
                   geometry: initial,
                   mode: 'blend',
@@ -3150,7 +3176,8 @@ export function createSceneCompiler(
                     true,
                     initial,
                     undefined,
-                    childCounterReporter
+                    childCounterReporter,
+                    host
                   ),
                   geometry: initial,
                 }
@@ -3497,7 +3524,8 @@ export function createSceneCompiler(
                               )
                             : range.getBoundingClientRect(),
                       },
-                      childCounterReporter
+                      childCounterReporter,
+                      host
                     )
                     isolatedGroupCompilers.set(element, entry)
                     capture = entry
@@ -3628,7 +3656,13 @@ export function createSceneCompiler(
               ? { width: element.offsetWidth, height: element.offsetHeight }
               : null)
           if (!localSize || !(localSize.width > 0 && localSize.height > 0)) return null
-          const plan3d = planTransform3D({
+          if (!runtime3d || !projectedCache) {
+            if (detectScene3DCandidate(projectedTransformStyle(style)).candidate) requestPending3D()
+            return null
+          }
+          const active3d = runtime3d
+          const planCache = projectedCache
+          const plan3d = active3d.planTransform3D({
             style: projectedTransformStyle(style),
             localBounds: { x: 0, y: 0, width: localSize.width, height: localSize.height },
           })
@@ -3638,7 +3672,8 @@ export function createSceneCompiler(
             root,
             readStyle,
             geometry.space,
-            frame
+            frame,
+            active3d
           )
           if (!perspective.ok) return null
           const layout = layoutViewportRectInRoot(element, root)
@@ -3650,7 +3685,7 @@ export function createSceneCompiler(
           )
           const boundsScene = toRect(bounds, geometry.space, frame)
           const clipRect = projectedClipRect(layoutScene, frame.pixelRatio)
-          const initial = projectedPlans.plan({
+          const initial = planCache.plan({
             elementBounds: layoutScene,
             localBounds: { x: 0, y: 0, width: localSize.width, height: localSize.height },
             sourceRect: layoutScene,
@@ -3685,7 +3720,9 @@ export function createSceneCompiler(
             clipRect,
           }
         })()
-        if (projectedStylePlan && element instanceof HTMLElement) {
+        if (projectedStylePlan && element instanceof HTMLElement && runtime3d && projectedCache) {
+          const active3d = runtime3d
+          const planCache = projectedCache
           if (element instanceof HTMLImageElement) {
             const source = element.currentSrc || element.src
             if (source) {
@@ -3708,7 +3745,7 @@ export function createSceneCompiler(
           const descendants = [element, ...Array.from(element.querySelectorAll('*'))]
           const containingBlock =
             descendants.length <= 256
-              ? proveContainingBlock3D({
+              ? active3d.proveContainingBlock3D({
                   root: element,
                   captureRoot: root,
                   readStyle: containingBlockStyle,
@@ -3943,7 +3980,8 @@ export function createSceneCompiler(
                           measure.layout,
                           measure.inverse,
                           measure.space,
-                          measure.frame
+                          measure.frame,
+                          active3d.applyMat3
                         ) ?? new DOMRect(0, 0, 0, 0)
                       )
                     },
@@ -3957,12 +3995,14 @@ export function createSceneCompiler(
                           measure.layout,
                           measure.inverse,
                           measure.space,
-                          measure.frame
+                          measure.frame,
+                          active3d.applyMat3
                         ) ?? raw
                       )
                     },
                   },
-                  childCounterReporter
+                  childCounterReporter,
+                  host
                 )
                 projectedGroupCompilers.set(element, entry)
                 capture = entry
@@ -4041,7 +4081,7 @@ export function createSceneCompiler(
                         height: blurPlan.height,
                       }
                     }
-                    const finalPlan = projectedPlans.plan({
+                    const finalPlan = planCache.plan({
                       elementBounds: layoutScene,
                       localBounds,
                       sourceRect: planSourceRect,
@@ -6444,7 +6484,14 @@ export function createSceneCompiler(
                     return undefined
                   const localWidth = neutral3d.localSize.width
                   const localHeight = neutral3d.localSize.height
-                  const plan3d = planTransform3D({
+                  if (!runtime3d || !projectedCache) {
+                    if (detectScene3DCandidate(projectedTransformStyle(realStyle)).candidate)
+                      requestPending3D()
+                    return undefined
+                  }
+                  const active3d = runtime3d
+                  const planCache = projectedCache
+                  const plan3d = active3d.planTransform3D({
                     style: {
                       transform: realStyle.transform,
                       translate: realStyle.translate,
@@ -6478,7 +6525,7 @@ export function createSceneCompiler(
                       return undefined
                     const hostRect = element.getBoundingClientRect()
                     if (hostRect.width <= 0 || hostRect.height <= 0) return undefined
-                    const hostPlan = planTransform3D({
+                    const hostPlan = active3d.planTransform3D({
                       style: {
                         perspective: hostPerspective,
                         perspectiveOrigin: style.perspectiveOrigin,
@@ -6519,7 +6566,7 @@ export function createSceneCompiler(
                     frame
                   )
                   const transformRatio = rasterRatio(localWidth, localHeight, frame.pixelRatio)
-                  const projected = projectedPlans.plan({
+                  const projected = planCache.plan({
                     elementBounds: pseudoScene,
                     localBounds: { x: 0, y: 0, width: localWidth, height: localHeight },
                     sourceRect: pseudoScene,
@@ -7180,12 +7227,17 @@ export function createSceneCompiler(
               } else if (child.node instanceof Text) text(child.node, element, childrenGeometry)
               else if (child.node instanceof Element) walk(child.node, childrenGeometry)
             }
-            if (style.transformStyle === 'preserve-3d' && items.length > preserveStart) {
+            if (
+              runtime3d &&
+              style.transformStyle === 'preserve-3d' &&
+              items.length > preserveStart
+            ) {
+              const active3d = runtime3d
               const slice = items.slice(preserveStart)
               const keyed = slice.map((item, index) => ({
                 item,
                 index,
-                info: projectedItemDepth(item),
+                info: projectedItemDepth(item, active3d.applyPoint4Raw),
               }))
               const planes = keyed
                 .map((entry) => {
@@ -7217,7 +7269,7 @@ export function createSceneCompiler(
                     b.y >= a.y + a.height
                   )
                     continue
-                  const result = planeIntersection3D(
+                  const result = active3d.planeIntersection3D(
                     { matrix: left.plan.matrix, localBounds: left.plan.localBounds },
                     { matrix: right.plan.matrix, localBounds: right.plan.localBounds }
                   )
@@ -7461,8 +7513,12 @@ export function createSceneCompiler(
           return false
         }
       }
+      if (issues.has(PENDING_3D_RUNTIME_ISSUE)) {
+        issues.delete(transformError)
+        issues.delete(individualTransformError)
+      }
       if (onCacheCounters) {
-        const planStatsAfter = projectedPlans.stats()
+        const planStatsAfter = projectedCache?.stats() ?? planStatsBefore
         const totals: SceneCacheCounters = {
           projectedPlanHits: planStatsAfter.hits - planStatsBefore.hits,
           projectedPlanMisses: planStatsAfter.misses - planStatsBefore.misses,
@@ -7514,7 +7570,8 @@ export function createSceneCompiler(
         capture.compiler.dispose()
       })
       projectedGroupCompilers.clear()
-      projectedPlans.clear()
+      projectedPlans?.clear()
+      projectedPlans = null
       nestedCacheCounters.current = null
       opacityGroups.dispose()
       mapBitmaps.clear()

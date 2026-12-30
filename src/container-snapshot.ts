@@ -1,5 +1,7 @@
 import { createSceneCompiler } from './scene/dom-scene'
 import { createSceneRenderer } from './scene/renderer'
+import { currentScene3DRuntime, loadScene3DRuntime } from './scene/scene-runtime-loader'
+import { FAILED_3D_RUNTIME_ISSUE, type Scene3DHost } from './scene/scene-3d-host'
 import type {
   CompiledScene,
   GlassOptions,
@@ -9,7 +11,11 @@ import type {
   SceneRenderer,
 } from './scene/types'
 import type { ContainerBackdropRegion, ContainerBackdropStatus } from './container-backdrop'
-import { CONTAINER_PAINT_BUDGET, measureContainerPaintBounds, planRegionSnapshot } from './container-bounds'
+import {
+  CONTAINER_PAINT_BUDGET,
+  measureContainerPaintBounds,
+  planRegionSnapshot,
+} from './container-bounds'
 import type { ContainerPaintBounds, ContainerPaintRect } from './container-bounds'
 
 export const CONTAINER_SNAPSHOT_BUDGET = CONTAINER_PAINT_BUDGET
@@ -65,10 +71,16 @@ let sharedRenderer: SharedSnapshotRenderer | null | undefined
 function getSharedRenderer(): SharedSnapshotRenderer | null {
   if (sharedRenderer !== undefined) return sharedRenderer
   const canvas = document.createElement('canvas')
-  const renderer = createSceneRenderer(canvas, false, 'viewport', {
-    alpha: true,
-    preserveDrawingBuffer: true,
-  })
+  const renderer = createSceneRenderer(
+    canvas,
+    false,
+    'viewport',
+    {
+      alpha: true,
+      preserveDrawingBuffer: true,
+    },
+    currentScene3DRuntime
+  )
   sharedRenderer = renderer ? { canvas, renderer, scene: null } : null
   return sharedRenderer
 }
@@ -346,6 +358,32 @@ function createEntry(element: HTMLElement): SnapshotEntry {
     observedTargets: new Set(),
     disposed: false,
   }
+  let requesting3D = false
+  const host3D: Scene3DHost = {
+    current: currentScene3DRuntime(),
+    failureReason: null,
+    request: () => {
+      if (entry.disposed || host3D.current || requesting3D) return
+      requesting3D = true
+      host3D.failureReason = null
+      void loadScene3DRuntime().then(
+        (runtime) => {
+          requesting3D = false
+          if (entry.disposed) return
+          host3D.current = runtime
+          entry.dirty = true
+          notify(entry)
+        },
+        () => {
+          requesting3D = false
+          if (entry.disposed) return
+          host3D.failureReason = FAILED_3D_RUNTIME_ISSUE
+          entry.dirty = true
+          notify(entry)
+        }
+      )
+    },
+  }
   entry.compiler = createSceneCompiler(
     () => {
       entry.dirty = true
@@ -353,7 +391,11 @@ function createEntry(element: HTMLElement): SnapshotEntry {
     },
     undefined,
     false,
-    false
+    false,
+    undefined,
+    undefined,
+    undefined,
+    host3D
   )
   if (typeof MutationObserver !== 'undefined') {
     entry.mutationObserver = new MutationObserver(() => {
@@ -460,8 +502,7 @@ export function acquireContainerSnapshot(
       context.clearRect(0, 0, region.width, region.height)
       const paintBounds = owner.paintBounds
       const compiledRoot = owner.boundsRootRect
-      const boundsRect =
-        paintBounds?.status === 'ready' && compiledRoot ? paintBounds.rect : null
+      const boundsRect = paintBounds?.status === 'ready' && compiledRoot ? paintBounds.rect : null
       // The snapshot canvas is bounds-local; follow the root border box so a
       // pure scroll moves the expanded origin with the container.
       const originX =

@@ -5,6 +5,11 @@ const compilerState = vi.hoisted(() => ({
   compile: vi.fn(),
   dispose: vi.fn(),
   invalidate: null as (() => void) | null,
+  host: null as {
+    current: unknown
+    failureReason?: string | null
+    request: () => void
+  } | null,
 }))
 const rendererState = vi.hoisted(() => ({
   setScene: vi.fn(),
@@ -12,15 +17,24 @@ const rendererState = vi.hoisted(() => ({
   dispose: vi.fn(),
   create: vi.fn(),
 }))
+const loaderState = vi.hoisted(() => ({
+  current3D: null as unknown,
+  load3D: vi.fn(),
+}))
 
 vi.mock('../scene/dom-scene', () => ({
-  createSceneCompiler: vi.fn((invalidate: () => void) => {
+  createSceneCompiler: vi.fn((invalidate: () => void, ...args: unknown[]) => {
     compilerState.invalidate = invalidate
+    compilerState.host = args[args.length - 1] as typeof compilerState.host
     return { compile: compilerState.compile, dispose: compilerState.dispose }
   }),
 }))
 vi.mock('../scene/renderer', () => ({
   createSceneRenderer: rendererState.create,
+}))
+vi.mock('../scene/scene-runtime-loader', () => ({
+  currentScene3DRuntime: () => loaderState.current3D,
+  loadScene3DRuntime: () => loaderState.load3D(),
 }))
 
 import {
@@ -28,6 +42,7 @@ import {
   CONTAINER_SNAPSHOT_BUDGET,
   resetContainerSnapshotForTests,
 } from '../container-snapshot'
+import { FAILED_3D_RUNTIME_ISSUE, PENDING_3D_RUNTIME_ISSUE } from '../scene/scene-3d-host'
 
 function compiled(overrides: Partial<CompiledScene> = {}): CompiledScene {
   return {
@@ -125,6 +140,9 @@ describe('container snapshot store', () => {
     compilerState.compile.mockReset()
     compilerState.dispose.mockReset()
     compilerState.invalidate = null
+    compilerState.host = null
+    loaderState.current3D = null
+    loaderState.load3D.mockReset()
     rendererState.setScene.mockReset()
     rendererState.render.mockReset()
     rendererState.render.mockReturnValue(true)
@@ -162,7 +180,8 @@ describe('container snapshot store', () => {
       expect.any(HTMLCanvasElement),
       false,
       'viewport',
-      { alpha: true, preserveDrawingBuffer: true }
+      { alpha: true, preserveDrawingBuffer: true },
+      expect.any(Function)
     )
     expect(compilerState.compile).toHaveBeenCalledOnce()
     const [root, glasses, frame, background] = compilerState.compile.mock.calls[0] as [
@@ -190,13 +209,7 @@ describe('container snapshot store', () => {
       height: 100,
     })
     expect(ctx.clearRect).toHaveBeenCalledWith(0, 0, 260, 160)
-    expect(ctx.drawImage).toHaveBeenCalledWith(
-      expect.any(HTMLCanvasElement),
-      20,
-      20,
-      200,
-      100
-    )
+    expect(ctx.drawImage).toHaveBeenCalledWith(expect.any(HTMLCanvasElement), 20, 20, 200, 100)
     lease.dispose()
     expect(compilerState.dispose).toHaveBeenCalledOnce()
   })
@@ -256,9 +269,7 @@ describe('container snapshot store', () => {
     const large = container(CONTAINER_SNAPSHOT_BUDGET.maxWidth + 1, 100)
     const largeLease = acquireContainerSnapshot(large, vi.fn())
     if (!largeLease) throw new Error('Expected snapshot lease')
-    expect(
-      largeLease.draw(ctx, { x: 0, y: 0, width: 240, height: 140 }).status
-    ).toBe('unsupported')
+    expect(largeLease.draw(ctx, { x: 0, y: 0, width: 240, height: 140 }).status).toBe('unsupported')
     expect(compilerState.compile).not.toHaveBeenCalled()
     largeLease.dispose()
 
@@ -270,9 +281,7 @@ describe('container snapshot store', () => {
     vi.spyOn(busy, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 100))
     const busyLease = acquireContainerSnapshot(busy, vi.fn())
     if (!busyLease) throw new Error('Expected snapshot lease')
-    expect(busyLease.draw(ctx, { x: 0, y: 0, width: 240, height: 140 }).status).toBe(
-      'unsupported'
-    )
+    expect(busyLease.draw(ctx, { x: 0, y: 0, width: 240, height: 140 }).status).toBe('unsupported')
     expect(compilerState.compile).not.toHaveBeenCalled()
     busyLease.dispose()
   })
@@ -438,10 +447,7 @@ describe('container snapshot store', () => {
     outlined.badgeRect.mockReturnValue(new DOMRect(35, 60, 20, 20))
     mockStyles(
       new Map([
-        [
-          outlined.badge,
-          { outlineStyle: 'solid', outlineWidth: '2px', outlineOffset: '3px' },
-        ],
+        [outlined.badge, { outlineStyle: 'solid', outlineWidth: '2px', outlineOffset: '3px' }],
       ])
     )
     const outlineLease = acquireContainerSnapshot(outlined.element, vi.fn())
@@ -486,13 +492,7 @@ describe('container snapshot store', () => {
     expect(compilerState.compile).toHaveBeenCalledTimes(2)
     expect(compileCall(1)[2]).toMatchObject({ width: 200, height: 100 })
     expect(compileCall(1)[4]).toBeUndefined()
-    expect(ctx.drawImage).toHaveBeenLastCalledWith(
-      expect.any(HTMLCanvasElement),
-      20,
-      20,
-      200,
-      100
-    )
+    expect(ctx.drawImage).toHaveBeenLastCalledWith(expect.any(HTMLCanvasElement), 20, 20, 200, 100)
     lease.dispose()
   })
 
@@ -505,13 +505,111 @@ describe('container snapshot store', () => {
     rootRect.mockReturnValue(new DOMRect(30, 140, 200, 100))
     lease.draw(ctx, { x: 10, y: 20, width: 300, height: 200 })
     expect(compilerState.compile).toHaveBeenCalledOnce()
-    expect(ctx.drawImage).toHaveBeenLastCalledWith(
-      expect.any(HTMLCanvasElement),
-      20,
-      120,
-      240,
-      120
-    )
+    expect(ctx.drawImage).toHaveBeenLastCalledWith(expect.any(HTMLCanvasElement), 20, 120, 240, 120)
     lease.dispose()
+  })
+  it('does not request the 3D runtime for a 2D container snapshot', () => {
+    const element = container()
+    const lease = acquireContainerSnapshot(element, vi.fn())
+    if (!lease) throw new Error('Expected snapshot lease')
+    expect(lease.draw(ctx, { x: 0, y: 0, width: 240, height: 140 }).status).toBe('ready')
+    expect(loaderState.load3D).not.toHaveBeenCalled()
+    expect(compilerState.host?.current).toBeNull()
+    lease.dispose()
+  })
+
+  it('reports loading while the 3D runtime resolves and notifies subscribers', async () => {
+    let resolve3D!: (runtime: unknown) => void
+    const promise = new Promise<unknown>((resolve) => {
+      resolve3D = resolve
+    })
+    const runtime = { planTransform3D: vi.fn() }
+    loaderState.load3D.mockReturnValue(promise)
+    let calls = 0
+    compilerState.compile.mockImplementation(() => {
+      calls += 1
+      if (calls === 1) {
+        compilerState.host?.request()
+        return compiled({ issues: [PENDING_3D_RUNTIME_ISSUE] })
+      }
+      return compiled()
+    })
+    const element = container()
+    const onUpdate = vi.fn()
+    const lease = acquireContainerSnapshot(element, onUpdate)
+    if (!lease) throw new Error('Expected snapshot lease')
+
+    expect(lease.draw(ctx, { x: 0, y: 0, width: 240, height: 140 })).toEqual({
+      status: 'loading',
+      issues: [PENDING_3D_RUNTIME_ISSUE],
+    })
+    expect(loaderState.load3D).toHaveBeenCalledOnce()
+    expect(rendererState.render).not.toHaveBeenCalled()
+
+    resolve3D(runtime)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(compilerState.host?.current).toBe(runtime)
+    expect(onUpdate).toHaveBeenCalled()
+
+    expect(lease.draw(ctx, { x: 0, y: 0, width: 240, height: 140 })).toEqual({
+      status: 'ready',
+      issues: [],
+    })
+    expect(compilerState.compile).toHaveBeenCalledTimes(2)
+    expect(rendererState.render).toHaveBeenCalledOnce()
+    lease.dispose()
+  })
+
+  it('reports an explicit 3D runtime failure without discarding the fallback path', async () => {
+    loaderState.load3D.mockRejectedValue(new Error('3D chunk failed'))
+    let calls = 0
+    compilerState.compile.mockImplementation(() => {
+      calls += 1
+      if (calls === 1) {
+        compilerState.host?.request()
+        return compiled({ issues: [PENDING_3D_RUNTIME_ISSUE] })
+      }
+      return compiled({ issues: [FAILED_3D_RUNTIME_ISSUE] })
+    })
+    const element = container()
+    const onUpdate = vi.fn()
+    const lease = acquireContainerSnapshot(element, onUpdate)
+    if (!lease) throw new Error('Expected snapshot lease')
+
+    expect(lease.draw(ctx, { x: 0, y: 0, width: 240, height: 140 }).status).toBe('loading')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(compilerState.host?.failureReason).toBe(FAILED_3D_RUNTIME_ISSUE)
+    expect(onUpdate).toHaveBeenCalled()
+
+    expect(lease.draw(ctx, { x: 0, y: 0, width: 240, height: 140 })).toEqual({
+      status: 'unsupported',
+      issues: [FAILED_3D_RUNTIME_ISSUE],
+    })
+    expect(rendererState.render).not.toHaveBeenCalled()
+    lease.dispose()
+  })
+  it('drops a 3D load callback after the snapshot lease is disposed', async () => {
+    let resolve3D!: (runtime: unknown) => void
+    const promise = new Promise<unknown>((resolve) => {
+      resolve3D = resolve
+    })
+    loaderState.load3D.mockReturnValue(promise)
+    compilerState.compile.mockImplementation(() => {
+      compilerState.host?.request()
+      return compiled({ issues: [PENDING_3D_RUNTIME_ISSUE] })
+    })
+    const element = container()
+    const onUpdate = vi.fn()
+    const lease = acquireContainerSnapshot(element, onUpdate)
+    if (!lease) throw new Error('Expected snapshot lease')
+    expect(lease.draw(ctx, { x: 0, y: 0, width: 240, height: 140 }).status).toBe('loading')
+    lease.dispose()
+    resolve3D({})
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(onUpdate).not.toHaveBeenCalled()
+    expect(compilerState.dispose).toHaveBeenCalledOnce()
   })
 })

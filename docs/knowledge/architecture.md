@@ -171,7 +171,16 @@ sixteen CSS modes, and the transform pass samples an untransformed group texture
 inverse effective matrix. 3D or perspective transforms, rich inline text in transformed groups
 and unproven isolation or stacking stay on native fallback. ESM builds split the scene runtime
 and container capture behind browser-only dynamic imports; the CSS background painter remains
-synchronous and the CJS build stays single-file.
+synchronous and the CJS build stays single-file. The 3D runtime is a further lazy ESM chunk
+(`scene-3d-runtime`) that owns `matrix4`, `transform3d`, projected-plane planning, caching and
+passes, plane intersection and the 3D containing-block proof. A pure lexical detector
+(`scene-3d-detector`) recognizes 3D transform candidates without importing matrix math. The
+compiler and renderer accept an injected 3D host and renderer provider. Before the chunk resolves,
+a candidate adds `3D runtime is loading`, requests one shared load through
+`scene-runtime-loader` and emits no projected items. Scene and container paths report pending,
+recompile on resolution and report `3D runtime failed to load; native HTML rendering remains
+active` on failure. `containing-block` keeps the shared fixed/absolute containing-block helpers
+in the 2D runtime while `containing-block-3d` stays in the 3D chunk.
 
 ### Tier 4: No `backdrop-filter` support (`@supports not`)
 
@@ -247,4 +256,14 @@ compiler. Nested isolated projected captures stay keyed by element and are
 reused across compiles; DOM mutation still repaints through existing style and
 bitmap keys. Compiler reuse counters flow through `onCacheCounters` into
 `performance-diagnostics`, which reports `cache` counters per scroll session
-without thresholds or gates.
+without thresholds or gates. Optional `runtime3d` counters report 3D runtime
+load requests, ready loads and failures with bounded integers.
+
+The 3D runtime boundary is loaded only through `scene-runtime-loader`. The
+loader caches one shared chunk promise, exposes a synchronous `current3D()`
+accessor, keeps failed loads retryable and lets `cancel()` invalidate only its
+own loader state. The compiler accepts an optional `Scene3DHost` with a current
+runtime, optional failure reason and request callback. Missing host or missing
+runtime never produces partial projected items. The container snapshot entry
+owns an equivalent host backed by the same shared loader and reuses the shared
+snapshot renderer with a synchronous 3D provider getter.

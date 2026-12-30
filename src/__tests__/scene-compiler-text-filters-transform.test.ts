@@ -4,6 +4,12 @@ import { paintBox } from '../scene/paint-box'
 import type * as PaintBoxModule from '../scene/paint-box'
 import type * as PaintShadowModule from '../scene/paint-shadow'
 import type { SceneItem } from '../scene/types'
+import {
+  FAILED_3D_RUNTIME_ISSUE,
+  PENDING_3D_RUNTIME_ISSUE,
+  type Scene3DHost,
+} from '../scene/scene-3d-host'
+import { scene3DRuntime } from '../scene/scene-3d-runtime'
 
 vi.mock('../scene/paint-box', async (importOriginal) => ({
   ...(await importOriginal<typeof PaintBoxModule>()),
@@ -40,15 +46,79 @@ vi.mock('../scene/paint-shadow', async (importOriginal) => ({
 }))
 
 class TestMatrix {
-  readonly is2D = true
+  readonly is2D: boolean
   readonly a: number
   readonly b: number
   readonly c: number
   readonly d: number
   readonly e: number
   readonly f: number
+  readonly m11: number
+  readonly m12: number
+  readonly m13: number
+  readonly m14: number
+  readonly m21: number
+  readonly m22: number
+  readonly m23: number
+  readonly m24: number
+  readonly m31: number
+  readonly m32: number
+  readonly m33: number
+  readonly m34: number
+  readonly m41: number
+  readonly m42: number
+  readonly m43: number
+  readonly m44: number
 
   constructor(value = 'matrix(1, 0, 0, 1, 0, 0)') {
+    if (value.startsWith('matrix3d(')) {
+      const match = /^matrix3d\(([^)]+)\)$/.exec(value)
+      const values = match?.[1]?.split(',').map(Number)
+      if (!values || values.length !== 16 || values.some((entry) => !Number.isFinite(entry)))
+        throw new Error('invalid matrix3d')
+      const [
+        m11 = 0,
+        m21 = 0,
+        m31 = 0,
+        m41 = 0,
+        m12 = 0,
+        m22 = 0,
+        m32 = 0,
+        m42 = 0,
+        m13 = 0,
+        m23 = 0,
+        m33 = 0,
+        m43 = 0,
+        m14 = 0,
+        m24 = 0,
+        m34 = 0,
+        m44 = 0,
+      ] = values
+      this.is2D = false
+      this.m11 = m11
+      this.m12 = m12
+      this.m13 = m13
+      this.m14 = m14
+      this.m21 = m21
+      this.m22 = m22
+      this.m23 = m23
+      this.m24 = m24
+      this.m31 = m31
+      this.m32 = m32
+      this.m33 = m33
+      this.m34 = m34
+      this.m41 = m41
+      this.m42 = m42
+      this.m43 = m43
+      this.m44 = m44
+      this.a = m11
+      this.b = m12
+      this.c = m21
+      this.d = m22
+      this.e = m41
+      this.f = m42
+      return
+    }
     const match = /^matrix\(([^)]+)\)$/.exec(value)
     const values = match?.[1]?.split(',').map(Number)
     if (!values || values.length !== 6 || values.some((entry) => !Number.isFinite(entry)))
@@ -61,6 +131,23 @@ class TestMatrix {
       number,
       number,
     ]
+    this.is2D = true
+    this.m11 = this.a
+    this.m12 = this.b
+    this.m13 = 0
+    this.m14 = 0
+    this.m21 = this.c
+    this.m22 = this.d
+    this.m23 = 0
+    this.m24 = 0
+    this.m31 = 0
+    this.m32 = 0
+    this.m33 = 1
+    this.m34 = 0
+    this.m41 = this.e
+    this.m42 = this.f
+    this.m43 = 0
+    this.m44 = 1
   }
 }
 
@@ -198,6 +285,7 @@ interface FixtureOptions {
   clientSize?: { width: number; height: number }
   canvasSize?: { width: number; height: number }
   staticCanvas?: boolean
+  host?: Scene3DHost
 }
 
 function fixture(options: FixtureOptions = {}) {
@@ -327,7 +415,16 @@ function fixture(options: FixtureOptions = {}) {
     canvas.dataset.source = style.backgroundColor
     return canvas
   })
-  const compiler = createSceneCompiler(() => {})
+  const compiler = createSceneCompiler(
+    () => {},
+    undefined,
+    false,
+    false,
+    undefined,
+    undefined,
+    undefined,
+    options.host
+  )
   return { root, target, childSpan, compiler, context, pseudoBefore, pseudoAfter }
 }
 
@@ -690,6 +787,132 @@ describe('compiler media fit integration', () => {
     })
     const result = compiler.compile(root, new Map(), frame, 'white')
     expect(result.issues).toContain('Unsupported media object-fit: none')
+    compiler.dispose()
+  })
+})
+
+describe('lazy 3D runtime host integration', () => {
+  const setBox = (
+    target: Element,
+    root: Element,
+    x: number,
+    y: number,
+    width: number,
+    height: number
+  ) => {
+    Object.defineProperties(target, {
+      offsetWidth: { configurable: true, value: width },
+      offsetHeight: { configurable: true, value: height },
+      offsetLeft: { configurable: true, value: x },
+      offsetTop: { configurable: true, value: y },
+      offsetParent: { configurable: true, get: () => root },
+    })
+  }
+  const transform3dOverrides = {
+    width: '80px',
+    height: '40px',
+    'box-sizing': 'border-box',
+    'background-color': 'rgb(0, 0, 255)',
+    transform: 'matrix3d(1,0,0,0,0,-1,0,0,0,0,-1,0,0,0,0,1)',
+    'transform-origin': '50% 50%',
+  }
+  const projectedItems = (items: readonly SceneItem[]) =>
+    items.filter(
+      (item) =>
+        (item.kind === 'sprite' && item.projected !== undefined) ||
+        (item.kind === 'filtered-group' && item.transform3d !== undefined)
+    )
+  const planOf = (item: SceneItem | undefined) =>
+    item?.kind === 'sprite'
+      ? item.projected
+      : item?.kind === 'filtered-group'
+        ? item.transform3d
+        : undefined
+
+  it('keeps a 2D subtree from requesting the 3D runtime', () => {
+    const request = vi.fn()
+    const { root, compiler } = fixture({
+      host: { current: null, failureReason: null, request },
+    })
+    const result = compiler.compile(root, new Map(), frame, 'white')
+    expect(result.issues).not.toContain(PENDING_3D_RUNTIME_ISSUE)
+    expect(request).not.toHaveBeenCalled()
+    expect(projectedItems(result.scene.items)).toEqual([])
+    compiler.dispose()
+  })
+
+  it('reports pending with no projected items, then compiles once the runtime arrives', () => {
+    const request = vi.fn()
+    const host: Scene3DHost = { current: null, failureReason: null, request }
+    const { root, target, compiler } = fixture({
+      targetOverrides: transform3dOverrides,
+      targetRect: new DOMRect(20, 20, 80, 40),
+      host,
+    })
+    setBox(target, root, 20, 20, 80, 40)
+    const pending = compiler.compile(root, new Map(), frame, 'white')
+    expect(pending.issues).toContain(PENDING_3D_RUNTIME_ISSUE)
+    expect(request).toHaveBeenCalledOnce()
+    expect(projectedItems(pending.scene.items)).toEqual([])
+
+    host.current = scene3DRuntime
+    const ready = compiler.compile(root, new Map(), frame, 'white')
+    expect(ready.issues).not.toContain(PENDING_3D_RUNTIME_ISSUE)
+    expect(request).toHaveBeenCalledOnce()
+    const projected = projectedItems(ready.scene.items)
+    expect(projected).toHaveLength(1)
+    const plan = planOf(projected[0])
+    expect(plan?.inverseHomography).toHaveLength(9)
+    expect(plan?.projectedBounds.width).toBeGreaterThan(0)
+    expect(plan?.projectedBounds.height).toBeGreaterThan(0)
+
+    const direct = fixture({
+      targetOverrides: transform3dOverrides,
+      targetRect: new DOMRect(20, 20, 80, 40),
+      host: { current: scene3DRuntime, failureReason: null, request: vi.fn() },
+    })
+    setBox(direct.target, direct.root, 20, 20, 80, 40)
+    const directResult = direct.compiler.compile(direct.root, new Map(), frame, 'white')
+    const directPlan = planOf(projectedItems(directResult.scene.items)[0])
+    expect(plan).toEqual(directPlan)
+    compiler.dispose()
+    direct.compiler.dispose()
+  })
+
+  it('reports an explicit failure reason without requesting again', () => {
+    const request = vi.fn()
+    const { root, target, compiler } = fixture({
+      targetOverrides: transform3dOverrides,
+      targetRect: new DOMRect(20, 20, 80, 40),
+      host: { current: null, failureReason: FAILED_3D_RUNTIME_ISSUE, request },
+    })
+    setBox(target, root, 20, 20, 80, 40)
+    const result = compiler.compile(root, new Map(), frame, 'white')
+    expect(result.issues).toContain(FAILED_3D_RUNTIME_ISSUE)
+    expect(result.issues).not.toContain(PENDING_3D_RUNTIME_ISSUE)
+    expect(request).not.toHaveBeenCalled()
+    expect(projectedItems(result.scene.items)).toEqual([])
+    compiler.dispose()
+  })
+
+  it('requests the runtime for a preserve-3d container before projecting children', () => {
+    const request = vi.fn()
+    const { root, compiler } = fixture({
+      targetOverrides: {
+        width: '80px',
+        height: '40px',
+        'box-sizing': 'border-box',
+        'background-color': 'transparent',
+        'transform-style': 'preserve-3d',
+        transform: 'matrix3d(1,0,0,0,0,-1,0,0,0,0,-1,0,0,0,0,1)',
+      },
+      targetRect: new DOMRect(20, 20, 80, 40),
+      host: { current: null, failureReason: null, request },
+    })
+    const result = compiler.compile(root, new Map(), frame, 'white')
+    expect(result.issues).toContain(PENDING_3D_RUNTIME_ISSUE)
+    expect(request).toHaveBeenCalledOnce()
+    expect(projectedItems(result.scene.items)).toEqual([])
     compiler.dispose()
   })
 })

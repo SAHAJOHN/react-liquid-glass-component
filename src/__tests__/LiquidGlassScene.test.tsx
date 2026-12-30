@@ -223,7 +223,13 @@ describe('LiquidGlassScene', () => {
     const output = container.querySelector('.liquid-glass-scene__canvas')
     expect(host).toHaveAttribute('data-liquid-glass-foreground-mode', 'attached')
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
-    expect(rendererModule.createSceneRenderer).toHaveBeenCalledWith(output, false, 'panes')
+    expect(rendererModule.createSceneRenderer).toHaveBeenCalledWith(
+      output,
+      false,
+      'panes',
+      undefined,
+      expect.any(Function)
+    )
     expect(registrations.size).toBe(2)
     for (const [node, options] of registrations) {
       expect(options.nativeLayer).toBeInstanceOf(HTMLCanvasElement)

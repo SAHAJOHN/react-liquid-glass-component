@@ -7,6 +7,7 @@ const MAX_DEFERRED_REPORTS = 4
 const SETTLE_MS = 400
 const FRAME_PROXIMITY_MS = 120
 const POSITION_EPSILON = 0.01
+const MAX_RUNTIME_COUNTER = 1_000_000
 
 type TimingName =
   | 'frameIntervalMs'
@@ -97,6 +98,9 @@ export function createPerformanceDiagnostics() {
     projectedCaptureReuses: 0,
     projectedCaptureMisses: 0,
   }
+  let runtime3DRequests = 0
+  let runtime3DReady = 0
+  let runtime3DFailed = 0
 
   function recordValue(name: TimingName, value: number) {
     if (!Number.isFinite(value)) return
@@ -184,6 +188,11 @@ export function createPerformanceDiagnostics() {
       setSceneMs: summary('setSceneMs'),
       renderSubmitMs: summary('renderSubmitMs'),
       cache: { ...cacheCounters },
+      runtime3d: {
+        requests: runtime3DRequests,
+        ready: runtime3DReady,
+        failed: runtime3DFailed,
+      },
     }
   }
 
@@ -321,6 +330,12 @@ export function createPerformanceDiagnostics() {
       add('projectedPlanMisses')
       add('projectedCaptureReuses')
       add('projectedCaptureMisses')
+    },
+    runtime3D(event: 'request' | 'ready' | 'failed') {
+      if (event === 'request')
+        runtime3DRequests = Math.min(MAX_RUNTIME_COUNTER, runtime3DRequests + 1)
+      else if (event === 'ready') runtime3DReady = Math.min(MAX_RUNTIME_COUNTER, runtime3DReady + 1)
+      else runtime3DFailed = Math.min(MAX_RUNTIME_COUNTER, runtime3DFailed + 1)
     },
     dispose() {
       if (timer !== undefined) clearTimeout(timer)

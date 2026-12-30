@@ -7,6 +7,12 @@ import * as compilerModule from '../scene/dom-scene'
 import * as loaderModule from '../scene/scene-runtime-loader'
 import * as rendererModule from '../scene/renderer'
 import type { CompiledScene, SceneItem } from '../scene/types'
+import {
+  FAILED_3D_RUNTIME_ISSUE,
+  PENDING_3D_RUNTIME_ISSUE,
+  type Scene3DHost,
+} from '../scene/scene-3d-host'
+import type { Scene3DModuleSource } from '../scene/scene-runtime-loader'
 
 function Probe({ onController }: { onController: (controller: SceneController | null) => void }) {
   const controller = useContext(LiquidGlassSceneContext)
@@ -91,6 +97,7 @@ describe('lazy scene runtime in useScene', () => {
     disposeRenderer.mockClear()
     disposeCompiler.mockClear()
     createCompiler.mockClear()
+    createCompiler.mockImplementation(() => ({ compile, dispose: disposeCompiler }))
     createRenderer.mockClear()
     compile.mockImplementation((root: HTMLElement) => compiledScene(root))
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
@@ -155,7 +162,10 @@ describe('lazy scene runtime in useScene', () => {
       </LiquidGlassScene>
     )
     await settle()
-    expect(first.container.firstElementChild).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
+    expect(first.container.firstElementChild).toHaveAttribute(
+      'data-liquid-glass-scene-ready',
+      'true'
+    )
     first.unmount()
     expect(disposeRenderer).toHaveBeenCalledOnce()
     expect(disposeCompiler).toHaveBeenCalledOnce()
@@ -166,7 +176,10 @@ describe('lazy scene runtime in useScene', () => {
       </LiquidGlassScene>
     )
     await settle()
-    expect(second.container.firstElementChild).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
+    expect(second.container.firstElementChild).toHaveAttribute(
+      'data-liquid-glass-scene-ready',
+      'true'
+    )
     expect(createRenderer.mock.calls.length).toBeGreaterThanOrEqual(2)
     second.unmount()
     expect(disposeRenderer).toHaveBeenCalledTimes(2)
@@ -229,5 +242,135 @@ describe('lazy scene runtime in useScene', () => {
     })
     expect(compile).not.toHaveBeenCalled()
     expect(draw).not.toHaveBeenCalled()
+  })
+  it('reports pending without painting until the lazy 3D runtime resolves, then renders', async () => {
+    let host: Scene3DHost | null = null
+    createCompiler.mockImplementation(((...args: unknown[]) => {
+      host = args[7] as Scene3DHost
+      return { compile, dispose: disposeCompiler }
+    }) as never)
+    compile.mockImplementation((root: HTMLElement) => {
+      if (!host?.current) {
+        host?.request()
+        return { ...compiledScene(root), issues: [PENDING_3D_RUNTIME_ISSUE] }
+      }
+      return compiledScene(root)
+    })
+    const currentHost = () => host as Scene3DHost | null
+    const onStatusChange = vi.fn()
+    const { container } = render(
+      <LiquidGlassScene onStatusChange={onStatusChange}>
+        <LiquidGlass>Pane</LiquidGlass>
+      </LiquidGlassScene>
+    )
+    const sceneHost = container.querySelector('[data-liquid-glass-scene]')
+
+    await settle()
+    expect(sceneHost).toHaveAttribute('data-liquid-glass-scene-pending', 'true')
+    expect(sceneHost).not.toHaveAttribute('data-liquid-glass-scene-ready')
+    expect(onStatusChange).toHaveBeenLastCalledWith({
+      status: 'pending',
+      reasons: [PENDING_3D_RUNTIME_ISSUE],
+    })
+    expect(draw).not.toHaveBeenCalled()
+    expect(currentHost()?.current).toBeNull()
+
+    for (let attempt = 0; attempt < 40 && !currentHost()?.current; attempt += 1) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+    }
+    await settle()
+    expect(currentHost()?.current).not.toBeNull()
+    expect(sceneHost).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
+    expect(sceneHost).not.toHaveAttribute('data-liquid-glass-scene-pending')
+    expect(compile).toHaveBeenCalledTimes(2)
+    expect(createRenderer).toHaveBeenCalledOnce()
+    expect(draw).toHaveBeenCalled()
+    expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
+    const get3D = (createRenderer.mock.calls[0] as unknown[] | undefined)?.[4] as
+      (() => unknown) | undefined
+    expect(get3D?.()).toBe(currentHost()?.current)
+  })
+
+  it('reports an explicit fallback when the lazy 3D runtime rejects', async () => {
+    const realCreateLoader = loaderModule.createSceneRuntimeLoader
+    const source: Scene3DModuleSource = {
+      load: () => Promise.reject(new Error('3D chunk failed')),
+      current: () => null,
+    }
+    vi.spyOn(loaderModule, 'createSceneRuntimeLoader').mockImplementation(() =>
+      realCreateLoader(undefined as never, source)
+    )
+    let host: Scene3DHost | null = null
+    createCompiler.mockImplementation(((...args: unknown[]) => {
+      host = args[7] as Scene3DHost
+      return { compile, dispose: disposeCompiler }
+    }) as never)
+    compile.mockImplementation((root: HTMLElement) => {
+      host?.request()
+      return { ...compiledScene(root), issues: [PENDING_3D_RUNTIME_ISSUE] }
+    })
+    const currentHost = () => host as Scene3DHost | null
+    const onStatusChange = vi.fn()
+    const { container } = render(
+      <LiquidGlassScene onStatusChange={onStatusChange}>
+        <LiquidGlass>Pane</LiquidGlass>
+      </LiquidGlassScene>
+    )
+    const sceneHost = container.querySelector('[data-liquid-glass-scene]')
+
+    await settle()
+    await settle()
+    expect(currentHost()?.failureReason).toBe(FAILED_3D_RUNTIME_ISSUE)
+    expect(onStatusChange).toHaveBeenLastCalledWith({
+      status: 'fallback',
+      reasons: [FAILED_3D_RUNTIME_ISSUE],
+    })
+    expect(sceneHost).not.toHaveAttribute('data-liquid-glass-scene-ready')
+    expect(draw).not.toHaveBeenCalled()
+  })
+  it('drops stale 3D load callbacks after unmount', async () => {
+    let resolve3D!: (runtime: unknown) => void
+    const promise = new Promise<unknown>((resolve) => {
+      resolve3D = resolve
+    })
+    const realCreateLoader = loaderModule.createSceneRuntimeLoader
+    const source: Scene3DModuleSource = {
+      load: () => promise as never,
+      current: () => null,
+    }
+    vi.spyOn(loaderModule, 'createSceneRuntimeLoader').mockImplementation(() =>
+      realCreateLoader(undefined as never, source)
+    )
+    let host: Scene3DHost | null = null
+    createCompiler.mockImplementation(((...args: unknown[]) => {
+      host = args[7] as Scene3DHost
+      return { compile, dispose: disposeCompiler }
+    }) as never)
+    compile.mockImplementation((root: HTMLElement) => {
+      host?.request()
+      return { ...compiledScene(root), issues: [PENDING_3D_RUNTIME_ISSUE] }
+    })
+    const currentHost = () => host as Scene3DHost | null
+    const { container, unmount } = render(
+      <LiquidGlassScene>
+        <LiquidGlass>Pane</LiquidGlass>
+      </LiquidGlassScene>
+    )
+    await settle()
+    expect(compile).toHaveBeenCalledOnce()
+    expect(container.firstElementChild).toHaveAttribute('data-liquid-glass-scene-pending', 'true')
+    unmount()
+    resolve3D({})
+    await act(async () => {
+      for (let index = 0; index < 20; index += 1) await Promise.resolve()
+    })
+    tick()
+    expect(currentHost()?.current).toBeNull()
+    expect(compile).toHaveBeenCalledOnce()
+    expect(draw).not.toHaveBeenCalled()
+    expect(disposeRenderer).toHaveBeenCalledOnce()
+    expect(disposeCompiler).toHaveBeenCalledOnce()
   })
 })

@@ -19,8 +19,8 @@ import { createSpriteBlurPass } from './sprite-blur-pass'
 import { createGroupFilterPass } from './group-filter-pass'
 import { createGroupBlendPass } from './group-blend-pass'
 import { createGroupTransformPass } from './group-transform-pass'
-import { createProjectedPlanePass, type ProjectedPlaneClip } from './projected-plane-pass'
-import { translateProjectedPlanePlan } from './projected-plane-plan'
+import type { ProjectedPlaneClip } from './projected-plane-pass'
+import type { Scene3DRuntime } from './scene-3d-runtime'
 import { isSupportedBackdropOps } from './backdrop-filter'
 import { mixBlendOperation } from './mix-blend-plan'
 import { invertTransform2D, isFiniteTransform2D } from './transform2d'
@@ -356,7 +356,8 @@ export function createSceneRenderer(
   canvas: HTMLCanvasElement,
   preferWebGL2 = false,
   output: 'viewport' | 'panes' = 'viewport',
-  contextOptions?: { alpha?: boolean; preserveDrawingBuffer?: boolean }
+  contextOptions?: { alpha?: boolean; preserveDrawingBuffer?: boolean },
+  get3D?: () => Scene3DRuntime | null
 ): SceneRenderer | null {
   const context = sceneContext(canvas, preferWebGL2, contextOptions)
   if (!context) return null
@@ -422,7 +423,7 @@ export function createSceneRenderer(
   let groupFilterPass: ReturnType<typeof createGroupFilterPass> | undefined
   let groupBlendPass: ReturnType<typeof createGroupBlendPass> | undefined
   let groupTransformPass: ReturnType<typeof createGroupTransformPass> | undefined
-  let projectedPlanePass: ReturnType<typeof createProjectedPlanePass> | undefined
+  let projectedPlanePass: ReturnType<Scene3DRuntime['createProjectedPlanePass']> | undefined
 
   const releaseNestedBackdrop = (target: (typeof nestedTargets)[number]) => {
     if (!target.backdrop) return
@@ -865,9 +866,11 @@ export function createSceneRenderer(
         frame.height <= 0
       )
         return false
+      const runtime3d = get3D?.() ?? null
+      if (!runtime3d) return false
       const shifted =
         paint.space === 'document'
-          ? translateProjectedPlanePlan(plan, -frame.scrollX, -frame.scrollY)
+          ? runtime3d.translateProjectedPlanePlan(plan, -frame.scrollX, -frame.scrollY)
           : plan
       if (!shifted) return false
       const clips: ProjectedPlaneClip[] = sceneClips({
@@ -888,7 +891,7 @@ export function createSceneRenderer(
         mask = { texture: entry.texture, rect: shifted.mask.rect, space: 'local' }
       }
       try {
-        projectedPlanePass ??= createProjectedPlanePass(context)
+        projectedPlanePass ??= runtime3d.createProjectedPlanePass(context)
         return projectedPlanePass.render({
           texture,
           sourceRect: shifted.localBounds,

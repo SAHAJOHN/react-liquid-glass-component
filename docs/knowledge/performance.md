@@ -619,3 +619,50 @@ Firefox launch remains unverified (`Could not find profile folder` with the
 cached headless build). Real iPhone Safari sharpness, glass quality, scroll,
 interaction and thermal behavior remain unverified without hardware. No commit,
 push, publish, deploy or version bump was performed.
+
+## Lazy 3D runtime pass on 2026-12-30
+
+Plan 09 split the 3D runtime into its own lazy ESM chunk. A 2D-only managed
+scene or container snapshot no longer reaches `matrix4`, `transform3d`,
+projected-plane planning/caching/passes, plane intersection or the 3D
+containing-block proof. A pure lexical detector recognizes 3D candidates. A
+missing runtime produces `3D runtime is loading` and one shared chunk request.
+When the chunk resolves, the scene or snapshot recompiles without partial
+projected pixels. Forced load failure reports `3D runtime failed to load;
+native HTML rendering remains active` and remains retryable. Optional
+`?glassPerf=1` reports include bounded `runtime3d` counts (`requests`, `ready`,
+`failed`).
+
+Root verification: 192 test files and 2,761 tests pass. Typecheck, lint, build
+and `node scripts/check-dist.mjs` pass. Web lint passes with the existing `<img>`
+warning in `web/app/lab/page.tsx`; the webpack build passes. The lazy runtime
+probe passes 47 checks in Chromium and 47 checks in Playwright WebKit with zero
+console errors. Scene and container 2D fixtures request zero 3D chunks. 3D scene
+and container fixtures request one 3D chunk; two concurrent scenes or two
+concurrent containers share one request. Forced failure reports the explicit
+reason, emits no projected item and succeeds on retry. 3D coverage passes 72
+checks in both engines, CSS coverage 131 Chromium and 129 WebKit, container
+backdrop 32 checks in both engines, and managed scene 82 assertions in Chromium.
+The WebKit managed scene probe still stops at `Legacy blur changes rendered
+pixels: 0`. Firefox launch still fails with `Could not find profile folder`.
+Real iPhone Safari sharpness, glass quality, scroll, interaction and thermal
+behavior remain unverified without hardware.
+
+Report-only bundle measurements against published 0.6.0: raw dist ESM gzip
+189,467 -> 229,637 bytes (+21.2%); perf-gate consumer metric 187,026 -> 223,229
+bytes (+19.36%). Splitting-aware reachable gzip before to after Plan 09:
+`scene-2d-eager` 165,429 -> 156,392 bytes (-9,037 bytes, -5.46%) with 7 -> 0
+3D modules; `container-2d-eager` 172,635 -> 164,955 bytes (-7,680 bytes,
+-4.45%) with 7 -> 0 3D modules. The dist 3D runtime chunk is 12,692 gzip bytes.
+Source-entry `liquid-glass-eager` stays at 16,109 bytes. Paired dist-based
+`LiquidGlass`-only eager gzip is 49,812 -> 50,408 bytes (+596 bytes, +1.2%)
+from the shared 3D runtime loader entry inside the already eager loader module;
+no 3D module enters eager reachability. No threshold or gate was added.
+
+Report-only browser workload from the lazy probe (local server, 1280x900):
+Chromium scene 2D ready in 191.2 ms and scene 3D in 172.8 ms; WebKit scene 2D
+ready in 210 ms and scene 3D in 178 ms. Frame intervals stayed at 16.7 ms p50
+and 16.8 ms p95 in Chromium and 10 ms p50 and 11 ms p95 in WebKit for both
+modes. Container snapshots reached ready in 9.8 ms (2D) and 24.9 ms (3D) in
+Chromium, and 12 ms (2D) and 28 ms (3D) in WebKit. These local numbers include
+chunk fetch time and are report-only.

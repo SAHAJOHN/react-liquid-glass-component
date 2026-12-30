@@ -1,4 +1,5 @@
 import type { SceneRect } from './types'
+import { PENDING_3D_RUNTIME_ISSUE } from './scene-3d-host'
 import type { GlassStudioProps } from '../studio-props'
 import { blurRadius as studioBlurRadius, studioBodyTravel, studioShift } from './studio-kernel'
 
@@ -10,6 +11,7 @@ const pendingReasons = new Set([
   'Background image is loading',
   'SVG is loading',
   'LiquidGlass displacement map is loading',
+  PENDING_3D_RUNTIME_ISSUE,
 ])
 
 export function isPendingAssets(issues: readonly string[]): boolean {
@@ -93,7 +95,8 @@ export function glassSamplingRegion(
     const shift = studioShift(studio)
     const radius = studioBlurRadius(blurRadius)
     // Round outward to cover backing-buffer quantization and overlapping lenses.
-    totalApron += shift + studioBodyTravel(magnification, rect.width, rect.height) + radius / ratio + aa + 4
+    totalApron +=
+      shift + studioBodyTravel(magnification, rect.width, rect.height) + radius / ratio + aa + 4
   }
   if (!Number.isFinite(totalApron)) return undefined
   return {

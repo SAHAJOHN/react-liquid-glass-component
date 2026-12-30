@@ -108,7 +108,13 @@ describe('native foreground presentation', () => {
     const accelerate = vi.spyOn(acceleration, 'accelerateScene')
     const { host, canvas } = await fixture()
     expect(accelerate).not.toHaveBeenCalled()
-    expect(rendererModule.createSceneRenderer).toHaveBeenLastCalledWith(canvas, false)
+    expect(rendererModule.createSceneRenderer).toHaveBeenLastCalledWith(
+      canvas,
+      false,
+      undefined,
+      undefined,
+      expect.any(Function)
+    )
     expect(host).not.toHaveAttribute('data-liquid-glass-foreground-mode', 'native')
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     expect(canvas.style.zIndex).toBe('2147483647')
@@ -121,7 +127,13 @@ describe('native foreground presentation', () => {
       setScene,
     }))
     const { host, nav, canvas } = await fixture('native')
-    expect(rendererModule.createSceneRenderer).toHaveBeenCalledWith(canvas, false)
+    expect(rendererModule.createSceneRenderer).toHaveBeenCalledWith(
+      canvas,
+      false,
+      undefined,
+      undefined,
+      expect.any(Function)
+    )
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     const source = document.createElement('canvas')
     source.width = 1920

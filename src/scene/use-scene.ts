@@ -21,6 +21,11 @@ import {
 } from './glass-only-clip'
 import { accelerateScene } from './accelerated-scene'
 import { createSceneRuntimeLoader, type SceneRuntime } from './scene-runtime-loader'
+import {
+  FAILED_3D_RUNTIME_ISSUE,
+  PENDING_3D_RUNTIME_ISSUE,
+  type Scene3DHost,
+} from './scene-3d-host'
 import { createFrameCadence } from './frame-cadence'
 import { patchFastClipScene, patchFastPaneScene } from './fast-pane'
 import { samplingBoundaryChanged, validSamplingRegion } from './sampling-boundary'
@@ -278,6 +283,33 @@ export function useScene(options: Options): void {
     let protectedDocumentContent = false
     let canvasContained = false
     const runtimeLoader = createSceneRuntimeLoader()
+    let requesting3D = false
+    const host3D: Scene3DHost = {
+      current: runtimeLoader.current3D(),
+      failureReason: null,
+      request: () => {
+        if (disposed || host3D.current || requesting3D) return
+        requesting3D = true
+        host3D.failureReason = null
+        diagnostics?.runtime3D('request')
+        runtimeLoader.load3D().then(
+          (loaded) => {
+            requesting3D = false
+            if (disposed) return
+            diagnostics?.runtime3D('ready')
+            host3D.current = loaded
+            markDirty()
+          },
+          () => {
+            requesting3D = false
+            if (disposed) return
+            diagnostics?.runtime3D('failed')
+            host3D.failureReason = FAILED_3D_RUNTIME_ISSUE
+            fallback([FAILED_3D_RUNTIME_ISSUE])
+          }
+        )
+      },
+    }
     let runtime: SceneRuntime | null = null
     let renderer: SceneRenderer | null = null
     let compiler: SceneCompiler | null = null
@@ -329,8 +361,10 @@ export function useScene(options: Options): void {
       !!source.querySelector('canvas:not([data-liquid-glass-scene-canvas])')
     const makeRenderer = () => {
       if (!runtime) return null
-      if (attached) return runtime.createSceneRenderer(output, preferWebGL2, 'panes')
-      const gl = runtime.createSceneRenderer(output, preferWebGL2)
+      const get3D = () => host3D.current
+      if (attached)
+        return runtime.createSceneRenderer(output, preferWebGL2, 'panes', undefined, get3D)
+      const gl = runtime.createSceneRenderer(output, preferWebGL2, undefined, undefined, get3D)
       // A page can mount its first live canvas after the WebGL context is fixed.
       if (!gl || !nativeForegroundRoot) return gl
       return accelerateScene(output, gl, () => {
@@ -1196,6 +1230,7 @@ export function useScene(options: Options): void {
             else appliedGlassClip = ''
           }
           if (compiled?.issues.length) {
+            const waitingFor3D = compiled.issues.includes(PENDING_3D_RUNTIME_ISSUE)
             const mayHold =
               presentation === 'glass-only' &&
               hasCompleteFrame &&
@@ -1215,6 +1250,8 @@ export function useScene(options: Options): void {
                   }, remaining)
                 report({ status: 'pending', reasons: compiled.issues })
               } else fallback(compiled.issues)
+            } else if (waitingFor3D && isPendingAssets(compiled.issues)) {
+              report({ status: 'pending', reasons: compiled.issues })
             } else fallback(compiled.issues)
           } else if (glassOnly?.status === 'fallback') {
             // Keep the last baseline only for transient bounds failures while
@@ -1576,7 +1613,8 @@ export function useScene(options: Options): void {
           false,
           undefined,
           undefined,
-          cacheReporter
+          cacheReporter,
+          host3D
         )
         viewportCompiler = canvasContainer
           ? loadedRuntime.createSceneCompiler(
@@ -1586,7 +1624,8 @@ export function useScene(options: Options): void {
               false,
               undefined,
               undefined,
-              cacheReporter
+              cacheReporter,
+              host3D
             )
           : null
         markDirty()
@@ -1631,6 +1670,8 @@ export function useScene(options: Options): void {
       output.removeEventListener('webglcontextrestored', onRestored)
       if (canvasContained) setContainedCanvas(false)
       runtimeLoader.cancel()
+      host3D.current = null
+      host3D.failureReason = null
       runtime?.dispose()
       renderer?.dispose()
       compiler?.dispose()

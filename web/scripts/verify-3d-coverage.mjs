@@ -9,7 +9,7 @@ const { buildSync } = require('esbuild')
 const bundle = buildSync({
   stdin: {
     contents:
-      "export { createContainerCapture } from './src/container-capture'; export { createSceneCompiler } from './src/scene/dom-scene'; export { createSceneRenderer } from './src/scene/renderer';",
+      "export { createContainerCapture } from './src/container-capture'; export { createSceneCompiler } from './src/scene/dom-scene'; export { createSceneRenderer } from './src/scene/renderer'; export { scene3DRuntime } from './src/scene/scene-3d-runtime';",
     resolveDir: fileURLToPath(new URL('../../', import.meta.url)),
     loader: 'ts',
   },
@@ -37,6 +37,7 @@ function browser(args, input) {
 
 async function verify(api) {
   const checks = []
+  const host3D = { current: api.scene3DRuntime, failureReason: null, request: () => {} }
   const check = (condition, message) => {
     if (!condition) throw new Error(message)
     checks.push(message)
@@ -337,7 +338,16 @@ async function verify(api) {
     root.style.cssText = `position:relative;width:360px;height:240px;background:#ff0000;${css}`
     root.innerHTML = children
     document.body.append(root)
-    const compiler = api.createSceneCompiler(() => {})
+    const compiler = api.createSceneCompiler(
+      () => {},
+      undefined,
+      false,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      host3D
+    )
     const frame = { scrollX: 0, scrollY: 0, width: 360, height: 240, pixelRatio: 1 }
     const compiled = compiler.compile(root, new Map(), frame, '#0f172a')
     return { root, compiler, frame, compiled }
@@ -377,7 +387,8 @@ async function verify(api) {
       undefined,
       (counters) => {
         lastCounters = counters
-      }
+      },
+      host3D
     )
     const frame = { scrollX: 0, scrollY: 0, width: 360, height: 240, pixelRatio: 1 }
     const first = compiler.compile(root, new Map(), frame, '#001021')
@@ -459,7 +470,16 @@ async function verify(api) {
       '<div style="position:absolute;left:40px;top:40px;width:120px;height:60px;border-radius:12px;transform:perspective(500px) rotateY(14deg)">3D glass</div>'
     document.body.append(root)
     const pane = root.firstElementChild
-    const compiler = api.createSceneCompiler(() => {})
+    const compiler = api.createSceneCompiler(
+      () => {},
+      undefined,
+      false,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      host3D
+    )
     const frame = { scrollX: 0, scrollY: 0, width: 360, height: 240, pixelRatio: 1 }
     const compiled = compiler.compile(
       root,

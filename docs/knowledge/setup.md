@@ -161,16 +161,17 @@ npm run lint
 
 | File                                               | Format                                                         | Size |
 | -------------------------------------------------- | -------------------------------------------------------------- | ---- |
-| `dist/index.js` / `dist/index.cjs`                 | Main ESM/CommonJS bundle; ESM splits lazy scene/container chunks | —    |
+| `dist/index.js` / `dist/index.cjs`                 | Main ESM/CommonJS bundle; lazy scene, container and 3D chunks | —    |
 | `dist/scroll-edge.js` / `dist/scroll-edge.cjs`     | `react-liquid-glass-component/scroll-edge` ESM/CommonJS bundle | —    |
 | `dist/index.d.ts` / `dist/index.d.cts`             | Main TypeScript declarations                                   | —    |
 | `dist/scroll-edge.d.ts` / `dist/scroll-edge.d.cts` | ScrollEdge declarations                                        | —    |
 
 Bundles are tree-shaken and minified. Source maps are disabled. `react` and `react-dom` are
 externalized by tsup and remain peer dependencies. The package has zero runtime dependencies.
-ESM entries use browser-only dynamic imports for the container snapshot and scene
-compiler/renderer; the root entry stays small while CJS remains single-file. The CSS background
-fast path stays synchronous. The build prepends `'use client';` to both ESM and CJS entry files; run
+ESM entries use browser-only dynamic imports for the container snapshot, scene
+compiler/renderer and the shared 3D runtime chunk; the root entry stays small while CJS remains
+single-file. Pure 2D managed scenes and containers request no 3D chunk. The CSS background fast
+path stays synchronous. The build prepends `'use client';` to both ESM and CJS entry files; run
 `node scripts/check-dist.mjs` to verify the directive prologue, public exports, empty runtime
 dependency list and absence of html2canvas references. The library's component CSS is bundled
 with the component output; `react-liquid-glass-component/styles.css` is also available when a
@@ -244,6 +245,18 @@ through the temporary runner used for engine parity. Root checks are
 `yarn build --webpack`. No commit, push, publish or deploy happens without
 explicit order.
 
+## Plan 09 lazy 3D runtime checks
+
+Run `cd web && node scripts/verify-lazy-3d.mjs` for Chromium and
+`node scripts/verify-lazy-3d.mjs --engine webkit` with `PLAYWRIGHT_CORE_PATH`
+set for WebKit. The probe bundles local source with code splitting and serves
+fixtures that prove 2D scenes and containers request no 3D chunk, 3D scenes and
+containers share one 3D chunk request, and forced failure reports an explicit
+reason with a working retry. Record report-only bundle splits with
+`node scripts/measure-lazy-split.mjs --out <tmp>/split.json` and
+`node scripts/perf-gate.mjs bundle --baseline 0.6.0 --out <tmp>/bundle.json`.
+No threshold or gate is attached.
+
 ## Plan 08 core engine checks
 
 Plan 08 uses `npx vitest run src/__tests__/plane-intersection.test.ts
@@ -257,4 +270,5 @@ fixed/absolute containing blocks (positive and negative), projected plan/capture
 reuse counters and DOM mutation invalidation of a reused projected capture.
 The optional `?glassPerf=1` report exposes `cache.projectedPlanHits`,
 `cache.projectedPlanMisses`, `cache.projectedCaptureReuses` and
-`cache.projectedCaptureMisses` per session without thresholds or gates.
+`cache.projectedCaptureMisses` per session plus bounded `runtime3d.requests`,
+`runtime3d.ready` and `runtime3d.failed` counters without thresholds or gates.
