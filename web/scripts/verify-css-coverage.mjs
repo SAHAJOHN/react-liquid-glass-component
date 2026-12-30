@@ -83,7 +83,7 @@ async function verify(api) {
     )
     check(
       near(pixel(sample, point[0], point[1]), [255, 0, 0]),
-      `${label} fallback keeps the CSS background`
+      `${label} fallback keeps the CSS background (${pixel(sample, point[0], point[1]).join(',')})`
     )
   }
 
@@ -542,6 +542,182 @@ async function verify(api) {
     async ({ capture, ctx, sample }) => {
       const result = capture.draw(ctx, region)
       checkFallback(result, sample, 'Out-of-bounds backdrop filter chain')
+    }
+  )
+
+  await withContainer(
+    'background:#ff0000',
+    `<div style="position:absolute;left:40px;top:40px;width:80px;height:80px;background:#0000ff;filter:grayscale(1) contrast(0.5)"><div style="position:absolute;left:12px;top:12px;width:40px;height:40px;background:#00ff00"></div></div>`,
+    async ({ capture, ctx, sample }) => {
+      const result = await drawReady(capture, ctx)
+      check(
+        result.status === 'ready' && result.route === 'snapshot',
+        `Group color filter uses snapshot route (${JSON.stringify(result)})`
+      )
+      const child = pixel(sample, 92, 92)
+      check(near(child, [155, 155, 155], 20), `Group color filter paints gray contrast child (${child.join(',')})`)
+      const parent = pixel(sample, 128, 120)
+      check(near(parent, [73, 73, 73], 20), `Group color filter paints gray contrast background (${parent.join(',')})`)
+      check(near(pixel(sample, 30, 30), [255, 0, 0]), 'Group color filter leaves outside pixels')
+    }
+  )
+
+  await withContainer(
+    'background:#ff0000',
+    `<div style="position:absolute;left:40px;top:40px;width:80px;height:80px;background:#0000ff;filter:blur(2px) grayscale(1)"><div style="position:absolute;left:12px;top:12px;width:40px;height:40px;background:#00ff00"></div></div>`,
+    async ({ capture, ctx, sample }) => {
+      const result = await drawReady(capture, ctx)
+      check(
+        result.status === 'ready' && result.route === 'snapshot',
+        `Group blur plus color filter uses snapshot route (${JSON.stringify(result)})`
+      )
+      const child = pixel(sample, 92, 92)
+      check(near(child, [182, 182, 182], 20), `Blur plus color keeps the child center (${child.join(',')})`)
+      const parent = pixel(sample, 128, 120)
+      check(near(parent, [18, 18, 18], 12), `Blur plus color keeps the parent center (${parent.join(',')})`)
+      check(near(pixel(sample, 30, 30), [255, 0, 0]), 'Blur plus color leaves outside pixels')
+    }
+  )
+
+  await withContainer(
+    'background:#ff0000',
+    `<div style="position:absolute;left:40px;top:40px;width:80px;height:80px;background:#0000ff;filter:grayscale(1) blur(2px)"><div style="position:absolute;left:12px;top:12px;width:40px;height:40px;background:#00ff00"></div></div>`,
+    async ({ capture, ctx, sample }) => {
+      const result = capture.draw(ctx, region)
+      checkFallback(result, sample, 'Group filter with blur after color')
+    }
+  )
+
+  await withContainer(
+    'background:#ff0000',
+    `<div style="position:absolute;left:40px;top:40px;width:80px;height:80px;background:#0000ff;filter:grayscale(1)"><div style="position:absolute;left:12px;top:12px;width:40px;height:40px;background:#00ff00;backdrop-filter:blur(4px)"></div></div>`,
+    async ({ capture, ctx, sample }) => {
+      const result = capture.draw(ctx, region)
+      checkFallback(result, sample, 'Group filter containing a backdrop root')
+    }
+  )
+
+  await withContainer(
+    'background:linear-gradient(90deg, #38bdf8 0 50%, #facc15 50% 100%);isolation:isolate',
+    `<div style="position:absolute;left:40px;top:40px;width:80px;height:80px;background:#e11d48;mix-blend-mode:multiply"></div>`,
+    async ({ capture, ctx, sample }) => {
+      const result = await drawReady(capture, ctx)
+      check(
+        result.status === 'ready' && result.route === 'snapshot',
+        `Isolated mix blend mode uses snapshot route (${JSON.stringify(result)})`
+      )
+      const left = pixel(sample, 75, 100)
+      check(near(left, [49, 22, 70], 18), `Multiply blends over sky (${left.join(',')})`)
+      const right = pixel(sample, 125, 100)
+      check(near(right, [221, 23, 6], 18), `Multiply blends over yellow (${right.join(',')})`)
+      const sky = pixel(sample, 30, 100)
+      check(near(sky, [56, 189, 248], 18), `Multiply leaves the backdrop outside the group (${sky.join(',')})`)
+    }
+  )
+
+  await withContainer(
+    'background:#ff0000',
+    `<div style="position:absolute;left:40px;top:40px;width:80px;height:80px;background:#e11d48;mix-blend-mode:multiply"></div>`,
+    async ({ capture, ctx, sample }) => {
+      const result = capture.draw(ctx, region)
+      checkFallback(result, sample, 'Unisolated mix blend mode')
+    }
+  )
+
+  await withContainer(
+    'background:#ff0000',
+    `<div style="position:absolute;left:24px;top:24px;width:112px;height:112px;background:#0000ff;isolation:isolate"><div style="position:absolute;left:16px;top:16px;width:80px;height:80px;background:#00ff00;mix-blend-mode:screen"></div></div>`,
+    async ({ capture, ctx, sample }) => {
+      const result = await drawReady(capture, ctx)
+      check(
+        result.status === 'ready' && result.route === 'snapshot',
+        `Blended child card uses snapshot route (${JSON.stringify(result)})`
+      )
+      const child = pixel(sample, 100, 100)
+      check(near(child, [0, 255, 255], 18), `Screen child blends over the card (${child.join(',')})`)
+      const card = pixel(sample, 50, 50)
+      check(near(card, [0, 0, 255], 18), `Card keeps its own pixels outside the child (${card.join(',')})`)
+      const root = pixel(sample, 30, 30)
+      check(near(root, [255, 0, 0], 18), `Root keeps its own pixels outside the card (${root.join(',')})`)
+    }
+  )
+
+  await withContainer(
+    'background:#ff0000;isolation:isolate',
+    `<div style="position:absolute;left:40px;top:40px;width:80px;height:80px;background:#0000ff;mix-blend-mode:plus-lighter"></div>`,
+    async ({ capture, ctx, sample }) => {
+      const result = capture.draw(ctx, region)
+      checkFallback(result, sample, 'Unsupported mix blend mode')
+    }
+  )
+
+  await withContainer(
+    'background:#ff0000',
+    `<div style="position:absolute;left:40px;top:40px;width:80px;height:80px;background:#0000ff;transform:rotate(-8deg)"><div style="position:absolute;left:12px;top:12px;width:40px;height:40px;background:#00ff00"></div></div>`,
+    async ({ capture, ctx, sample }) => {
+      const result = await drawReady(capture, ctx)
+      check(
+        result.status === 'ready' && result.route === 'snapshot',
+        `Group transform uses snapshot route (${JSON.stringify(result)})`
+      )
+      const child = pixel(sample, 91, 93)
+      check(near(child, [0, 255, 0], 20), `Rotated group keeps the child center (${child.join(',')})`)
+      const parent = pixel(sample, 123, 89)
+      check(near(parent, [0, 0, 255], 20), `Rotated group keeps the parent area (${parent.join(',')})`)
+      const outside = pixel(sample, 35, 35)
+      check(near(outside, [255, 0, 0], 20), `Rotated group leaves outside pixels (${outside.join(',')})`)
+    }
+  )
+
+  await withContainer(
+    'background:#ff0000',
+    `<div style="position:absolute;left:40px;top:40px;width:80px;height:80px;background:#0000ff;transform:scale(1.5)"><div style="position:absolute;left:12px;top:12px;width:40px;height:40px;background:#00ff00"></div></div>`,
+    async ({ capture, ctx, sample }) => {
+      const result = await drawReady(capture, ctx)
+      check(
+        result.status === 'ready' && result.route === 'snapshot',
+        `Scaled group transform uses snapshot route (${JSON.stringify(result)})`
+      )
+      const child = pixel(sample, 85, 85)
+      check(near(child, [0, 255, 0], 20), `Scaled group keeps the child area (${child.join(',')})`)
+      const parent = pixel(sample, 135, 85)
+      check(near(parent, [0, 0, 255], 20), `Scaled group paints the enlarged parent area (${parent.join(',')})`)
+      const outside = pixel(sample, 30, 30)
+      check(near(outside, [255, 0, 0], 20), `Scaled group leaves outside pixels (${outside.join(',')})`)
+    }
+  )
+
+  await withContainer(
+    'background:#ff0000',
+    `<div style="position:absolute;left:20px;top:20px;width:100px;height:100px;overflow:hidden"><div style="position:absolute;left:20px;top:20px;width:80px;height:80px;background:#0000ff;transform:translate(30px, 0px)"><div style="position:absolute;left:12px;top:12px;width:40px;height:40px;background:#00ff00"></div></div></div>`,
+    async ({ capture, ctx, sample }) => {
+      const result = await drawReady(capture, ctx)
+      check(
+        result.status === 'ready' && result.route === 'snapshot',
+        `Clipped group transform uses snapshot route (${JSON.stringify(result)})`
+      )
+      const child = pixel(sample, 115, 90)
+      check(near(child, [0, 255, 0], 20), `Clipped transform keeps the child area (${child.join(',')})`)
+      const parent = pixel(sample, 95, 90)
+      check(near(parent, [0, 0, 255], 20), `Clipped transform keeps the parent area (${parent.join(',')})`)
+      const clipped = pixel(sample, 150, 120)
+      check(near(clipped, [255, 0, 0], 20), `Clipped transform respects the ancestor clip (${clipped.join(',')})`)
+    }
+  )
+
+  await withContainer(
+    'background:#ff0000',
+    `<div style="position:absolute;left:40px;top:40px;width:80px;height:80px;background:#0000ff;perspective:400px;transform:rotateY(14deg)"><div style="position:absolute;left:12px;top:12px;width:40px;height:40px;background:#00ff00"></div></div>`,
+    async ({ capture, ctx, sample }) => {
+      const result = await drawReady(capture, ctx)
+      check(
+        result.status === 'ready' && result.route === 'snapshot',
+        `Perspective group transform uses the projected snapshot (${JSON.stringify(result)})`
+      )
+      const child = pixel(sample, 92, 92)
+      check(near(child, [0, 255, 0], 28), `Perspective group transform keeps the child (${child.join(',')})`)
+      const parent = pixel(sample, 128, 92)
+      check(near(parent, [0, 0, 255], 28), `Perspective group transform keeps the parent (${parent.join(',')})`)
     }
   )
 

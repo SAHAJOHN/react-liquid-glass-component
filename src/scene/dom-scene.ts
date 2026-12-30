@@ -28,9 +28,12 @@ import type {
   CompiledScene,
   SceneCompiler,
   SceneFrame,
+  SceneFilteredGroup,
   SceneItem,
+  SceneProjectedPlane,
   SceneRect,
   SceneTarget,
+  SceneCacheCounters,
   SamplingWatch,
 } from './types'
 import {
@@ -54,10 +57,14 @@ import {
 } from './paint-pseudo'
 import { inspectElementFilter, paintElementFilter, type ElementFilterPlan } from './element-filter'
 import {
+  invertTransform2D,
+  multiplyTransform2D,
   parseTransformOrigin,
   planLeafTransform,
   transformBounds,
+  translationTransform2D,
   type LeafTransformPlan,
+  type SceneTransform2D,
 } from './transform2d'
 import { paintLeafTransformPlan } from './paint-transform'
 import { paintBackdropMask } from './backdrop-mask'
@@ -92,6 +99,25 @@ import { proveNativeControlPaintBounds } from './native-control-bounds'
 import { inspectBlurredText, paintBlurredText } from './blurred-text-plan'
 import { clearBlurredGroupCache, composeBlurredGroup } from './blurred-group'
 import { planFilteredGroup } from './filtered-group-plan'
+import {
+  parseGroupFilterChain,
+  planGroupCompositing,
+  proveGroupIsolation,
+} from './group-compositing'
+import { planGroupTransform } from './group-transform'
+import {
+  applyMat3,
+  applyPoint4Raw,
+  isFiniteMat4,
+  multiplyMat4,
+  translationMat4,
+  type Mat4,
+} from './matrix4'
+import { planTransform3D } from './transform3d'
+import type { PerspectiveContext } from './projected-plane-plan'
+import { createProjectedPlaneCache } from './projected-plane-cache'
+import { createsFixedContainingBlock, proveContainingBlock3D } from './containing-block-3d'
+import { planeIntersection3D } from './plane-intersection'
 import { proveHiddenNativeControl } from './hidden-controls'
 import { planSpriteBlur } from './sprite-blur-pass'
 import { parseCssBlur } from './css-blur'
@@ -124,6 +150,8 @@ interface Geometry {
   transformed: boolean
   masked?: boolean
   clips?: readonly Clip[]
+  preserve3dParent?: { matrix: Mat4 }
+  fixedContaining?: boolean
 }
 interface CachedPaint {
   key: string
@@ -144,12 +172,14 @@ const excludedSvgDescendants =
 const editableInputTypes = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number'])
 const deferrableActiveInputTypes = new Set(['text', 'search', 'email', 'url', 'tel'])
 const filterError = 'CSS filters outside LiquidGlass require native HTML rendering'
+const blendError = 'CSS blend modes require native HTML rendering'
 const maskError = 'CSS masks and clip paths require native HTML rendering'
 const borderImageError = 'CSS border images require native HTML rendering'
 const listMarkerError = 'Native list markers require HTML rendering'
 const textShadowError = 'CSS text shadows require native HTML rendering'
 const clippedBackgroundError =
   'Text-clipped and fixed CSS backgrounds require native HTML rendering'
+const containingBlockError = 'Unproven 3D containing block placement requires native HTML rendering'
 const textStrokeError = 'CSS text strokes require native HTML rendering'
 const activeEditingError = 'Active text editing requires native HTML rendering'
 const transformError =
@@ -649,14 +679,321 @@ function hasBackdropRootBetween(
   return true
 }
 
+function groupLayoutViewportRect(
+  element: Element,
+  owner: HTMLElement,
+  ownerRect: DOMRect
+): DOMRect | null {
+  if (element === owner)
+    return new DOMRect(ownerRect.left, ownerRect.top, ownerRect.width, ownerRect.height)
+  if (!(element instanceof HTMLElement)) return null
+  let x = 0
+  let y = 0
+  let node: Element | null = element
+  let guard = 0
+  while (node && node !== owner && guard < 128) {
+    guard += 1
+    if (!(node instanceof HTMLElement)) return null
+    x += node.offsetLeft
+    y += node.offsetTop
+    const parent: Element | null = node.offsetParent
+    if (!parent) return null
+    if (parent === owner) {
+      node = owner
+      break
+    }
+    if (!owner.contains(parent)) return null
+    node = parent
+  }
+  if (node !== owner) return null
+  const width = element.offsetWidth
+  const height = element.offsetHeight
+  if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) return null
+  return new DOMRect(ownerRect.left + x, ownerRect.top + y, width, height)
+}
+
+function approximateGroupRangeRect(
+  range: Range,
+  ownerRect: DOMRect,
+  inverse: SceneTransform2D
+): DOMRect {
+  const bounds = range.getBoundingClientRect()
+  const points: [number, number][] = [
+    [bounds.left, bounds.top],
+    [bounds.right, bounds.top],
+    [bounds.right, bounds.bottom],
+    [bounds.left, bounds.bottom],
+  ]
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const [x, y] of points) {
+    const dx = x - ownerRect.left
+    const dy = y - ownerRect.top
+    const qx = inverse.a * dx + inverse.c * dy + inverse.e
+    const qy = inverse.b * dx + inverse.d * dy + inverse.f
+    minX = Math.min(minX, qx)
+    minY = Math.min(minY, qy)
+    maxX = Math.max(maxX, qx)
+    maxY = Math.max(maxY, qy)
+  }
+  if (![minX, minY, maxX, maxY].every(Number.isFinite) || maxX <= minX || maxY <= minY)
+    return new DOMRect(ownerRect.left, ownerRect.top, 0, 0)
+  return new DOMRect(ownerRect.left + minX, ownerRect.top + minY, maxX - minX, maxY - minY)
+}
+
+function offsetChainViewportRect(element: HTMLElement): DOMRect | null {
+  if (!element.isConnected) return null
+  const width = element.offsetWidth
+  const height = element.offsetHeight
+  if (!(width > 0 && height > 0)) return null
+  let x = 0
+  let y = 0
+  let node: HTMLElement | null = element
+  let guard = 0
+  while (node && guard < 128) {
+    guard += 1
+    x += node.offsetLeft
+    y += node.offsetTop
+    const parent: Element | null = node.offsetParent
+    if (!(parent instanceof HTMLElement)) break
+    node = parent
+  }
+  const view = element.ownerDocument.defaultView
+  const scrollX = view?.scrollX ?? 0
+  const scrollY = view?.scrollY ?? 0
+  return new DOMRect(x - scrollX, y - scrollY, width, height)
+}
+
+function layoutViewportRectInRoot(element: HTMLElement, root: HTMLElement): DOMRect | null {
+  if (element === root) return offsetChainViewportRect(element)
+  try {
+    const rootRect = root.getBoundingClientRect()
+    const measured = groupLayoutViewportRect(element, root, rootRect)
+    if (measured) return measured
+  } catch {
+    // Fall through to the offset chain.
+  }
+  return offsetChainViewportRect(element)
+}
+
+function projectedClipRect(layout: SceneRect, rasterScale: number): SceneRect {
+  const side = Math.max(1, Math.floor(Math.sqrt(2_000_000) / rasterScale) - 4)
+  const centerX = layout.x + layout.width / 2
+  const centerY = layout.y + layout.height / 2
+  return {
+    x: centerX - side / 2,
+    y: centerY - side / 2,
+    width: side,
+    height: side,
+  }
+}
+
+function viewportRectToScene(rect: SceneRect, space: Space, frame: SceneFrame): SceneRect {
+  return {
+    x: rect.x + (space === 'document' ? frame.scrollX : 0),
+    y: rect.y + (space === 'document' ? frame.scrollY : 0),
+    width: rect.width,
+    height: rect.height,
+  }
+}
+
+function resolveAncestorPerspective(
+  element: HTMLElement,
+  root: HTMLElement,
+  readStyle: StyleReader,
+  space: Space,
+  frame: SceneFrame
+): { ok: true; value: PerspectiveContext | null } | { ok: false } {
+  const noneValue = (value: string | undefined) =>
+    !value || value.trim() === '' || value.trim() === 'none'
+  let current = element.parentElement
+  if (!current || !(current instanceof HTMLElement)) return { ok: true, value: null }
+  let guard = 0
+  while (current && guard < 64) {
+    guard += 1
+    let currentStyle: CSSStyleDeclaration
+    try {
+      currentStyle = readStyle(current)
+    } catch {
+      return { ok: false }
+    }
+    const perspectiveRaw = currentStyle.perspective?.trim() ?? ''
+    if (perspectiveRaw && perspectiveRaw !== 'none') {
+      if (
+        !noneValue(currentStyle.transform) ||
+        !noneValue(currentStyle.translate) ||
+        !noneValue(currentStyle.rotate) ||
+        !noneValue(currentStyle.scale) ||
+        currentStyle.filter !== 'none' ||
+        Number.parseFloat(currentStyle.opacity) < 1
+      )
+        return { ok: false }
+      const currentRect =
+        current === root
+          ? offsetChainViewportRect(current)
+          : (() => {
+              try {
+                return current.getBoundingClientRect()
+              } catch {
+                return null
+              }
+            })()
+      if (!currentRect || currentRect.width <= 0 || currentRect.height <= 0) return { ok: false }
+      const plan = planTransform3D({
+        style: {
+          perspective: perspectiveRaw,
+          perspectiveOrigin: currentStyle.perspectiveOrigin,
+        },
+        localBounds: { x: 0, y: 0, width: currentRect.width, height: currentRect.height },
+      })
+      if (plan.status !== 'ready' || plan.perspective === null) return { ok: false }
+      return {
+        ok: true,
+        value: {
+          distance: plan.perspective,
+          originX:
+            currentRect.left +
+            plan.perspectiveOrigin.x +
+            (space === 'document' ? frame.scrollX : 0),
+          originY:
+            currentRect.top + plan.perspectiveOrigin.y + (space === 'document' ? frame.scrollY : 0),
+        },
+      }
+    }
+    if (currentStyle.transformStyle !== 'preserve-3d') return { ok: true, value: null }
+    if (currentStyle.filter !== 'none' || Number.parseFloat(currentStyle.opacity) < 1)
+      return { ok: false }
+    const next: Element | null = current.parentElement
+    if (!next || !(next instanceof HTMLElement)) return { ok: true, value: null }
+    current = next
+    if (current === root && element !== root) {
+      // The capture root boundary still participates when it owns the perspective.
+    }
+  }
+  return { ok: false }
+}
+
+function unprojectViewportRect(
+  rect: SceneRect,
+  layoutRoot: DOMRect,
+  inverseHomography: readonly number[],
+  space: Space,
+  frame: SceneFrame
+): DOMRect | null {
+  const scene = viewportRectToScene(rect, space, frame)
+  const corners = [
+    [scene.x, scene.y],
+    [scene.x + scene.width, scene.y],
+    [scene.x + scene.width, scene.y + scene.height],
+    [scene.x, scene.y + scene.height],
+  ]
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const [x = 0, y = 0] of corners) {
+    const local = applyMat3(inverseHomography, x, y)
+    if (!local) return null
+    minX = Math.min(minX, local.x)
+    minY = Math.min(minY, local.y)
+    maxX = Math.max(maxX, local.x)
+    maxY = Math.max(maxY, local.y)
+  }
+  if (![minX, minY, maxX, maxY].every(Number.isFinite) || maxX - minX <= 0 || maxY - minY <= 0)
+    return null
+  return new DOMRect(layoutRoot.left + minX, layoutRoot.top + minY, maxX - minX, maxY - minY)
+}
+
+function projectedTransformStyle(style: CSSStyleDeclaration): {
+  transform?: string
+  translate?: string
+  rotate?: string
+  scale?: string
+  transformOrigin?: string
+  perspective?: string
+  perspectiveOrigin?: string
+  transformStyle?: string
+  backfaceVisibility?: string
+} {
+  return {
+    transform: style.transform,
+    translate: style.translate,
+    rotate: style.rotate,
+    scale: style.scale,
+    transformOrigin: style.transformOrigin,
+    perspective: style.perspective,
+    perspectiveOrigin: style.perspectiveOrigin,
+    transformStyle: style.transformStyle,
+    backfaceVisibility: style.backfaceVisibility,
+  }
+}
+
+function projectedItemDepth(item: SceneItem): {
+  depth: number
+  visible: boolean
+  polygons: readonly (readonly { x: number; y: number }[])[]
+} | null {
+  let plan: SceneProjectedPlane | undefined
+  if (item.kind === 'filtered-group') plan = item.transform3d
+  else if (item.kind === 'sprite') plan = item.projected
+  if (!plan) return null
+  const cx = plan.localBounds.x + plan.localBounds.width / 2
+  const cy = plan.localBounds.y + plan.localBounds.height / 2
+  const point = applyPoint4Raw(plan.matrix, cx, cy, 0)
+  if (!point || !Number.isFinite(point.w) || Math.abs(point.w) < 1e-9) return null
+  const depth = point.z / point.w
+  if (!Number.isFinite(depth)) return null
+  return {
+    depth,
+    visible: plan.visibleForBackface,
+    polygons: plan.clippedPolygons.map((polygon) => polygon.vertices),
+  }
+}
+
+export interface IsolatedRootOptions {
+  /** Ignore the isolated root's own mix-blend-mode so the caller composites the group. */
+  ignoreBlend?: boolean
+  /** Ignore the isolated root's own 2D transform so the caller transforms the group. */
+  ignoreTransform?: boolean
+  /** Ignore the isolated root's own mask so the caller composites the group mask. */
+  ignoreMask?: boolean
+  /** Measure subtree rects in the untransformed group space. */
+  readRect?: (element: Element) => DOMRect
+  /** Measure text range rects in the untransformed group space. */
+  readRangeRect?: (range: Range) => DOMRect
+}
+
 /** Reads ordinary DOM; callers never annotate text, media, or paint primitives. */
 export function createSceneCompiler(
   invalidate: () => void,
   nativeForegroundRoot?: HTMLElement | null,
   allowSensitiveIgnore = false,
   isolatedBlurRoot = false,
-  isolatedGeometry?: { space: Space; scaleX: number; scaleY: number }
+  isolatedGeometry?: { space: Space; scaleX: number; scaleY: number; fixedContaining?: boolean },
+  isolatedRootOptions?: IsolatedRootOptions,
+  onCacheCounters?: (counters: SceneCacheCounters) => void
 ): SceneCompiler {
+  const projectedPlans = createProjectedPlaneCache()
+  const nestedCacheCounters: { current: SceneCacheCounters | null } = { current: null }
+  const readNestedCounters = (): SceneCacheCounters | null => nestedCacheCounters.current
+  const recordChildCounters = (counters: SceneCacheCounters) => {
+    if (!onCacheCounters) return
+    const totals =
+      nestedCacheCounters.current ??
+      (nestedCacheCounters.current = {
+        projectedPlanHits: 0,
+        projectedPlanMisses: 0,
+        projectedCaptureReuses: 0,
+        projectedCaptureMisses: 0,
+      })
+    totals.projectedPlanHits += counters.projectedPlanHits
+    totals.projectedPlanMisses += counters.projectedPlanMisses
+    totals.projectedCaptureReuses += counters.projectedCaptureReuses
+    totals.projectedCaptureMisses += counters.projectedCaptureMisses
+  }
+  const childCounterReporter = onCacheCounters ? recordChildCounters : undefined
   const readColor = createColorReader()
   const assets = createAssetCache(invalidate)
   const boxCache = new WeakMap<Element, CachedPaint>()
@@ -680,6 +1017,26 @@ export function createSceneCompiler(
     HTMLElement,
     { compiler: SceneCompiler; geometry: { space: Space; scaleX: number; scaleY: number } }
   >()
+  const isolatedGroupCompilers = new Map<
+    HTMLElement,
+    {
+      compiler: SceneCompiler
+      geometry: { space: Space; scaleX: number; scaleY: number }
+      mode: 'blend' | 'transform'
+      measure?: { rootRect: DOMRect; inverse: SceneTransform2D }
+    }
+  >()
+  interface ProjectedGroupCompilerEntry {
+    compiler: SceneCompiler
+    geometry: { space: Space; scaleX: number; scaleY: number; fixedContaining?: boolean }
+    measure?: {
+      layout: DOMRect
+      inverse: readonly number[]
+      space: Space
+      frame: SceneFrame
+    }
+  }
+  const projectedGroupCompilers = new Map<HTMLElement, ProjectedGroupCompilerEntry>()
   let opaqueMask: HTMLCanvasElement | undefined
   let textCache = new WeakMap<Text, CachedPaint>()
   let imageCache = new WeakMap<Element, CachedPaint>()
@@ -744,6 +1101,12 @@ export function createSceneCompiler(
       const targets: SceneTarget[] = []
       const issues = new Set<string>()
       const usedBlurredGroupCompilers = new Set<HTMLElement>()
+      const usedIsolatedGroupCompilers = new Set<HTMLElement>()
+      const usedProjectedGroupCompilers = new Set<HTMLElement>()
+      const planStatsBefore = projectedPlans.stats()
+      let captureReuses = 0
+      let captureMisses = 0
+      nestedCacheCounters.current = null
       // A protected subtree is excluded from *every* capture pass even if the
       // exclusion cannot be proven safe. In that case the scene falls back to
       // native HTML; protected values must never be read to decide whether to
@@ -875,6 +1238,32 @@ export function createSceneCompiler(
                   if (property === 'zIndex' && zIndex !== undefined) return zIndex
                   if (isolatedRoot && property === 'filter') return 'none'
                   if (isolatedRoot && property === 'opacity') return '1'
+                  if (
+                    isolatedRoot &&
+                    isolatedRootOptions?.ignoreMask &&
+                    (property === 'maskImage' || String(property) === '-webkit-mask-image')
+                  )
+                    return 'none'
+                  if (
+                    isolatedRoot &&
+                    isolatedRootOptions?.ignoreBlend &&
+                    property === 'mixBlendMode'
+                  )
+                    return 'normal'
+                  if (
+                    isolatedRoot &&
+                    isolatedRootOptions?.ignoreTransform &&
+                    ['transform', 'translate', 'rotate', 'scale', 'perspective'].includes(
+                      String(property)
+                    )
+                  )
+                    return 'none'
+                  if (
+                    isolatedRoot &&
+                    isolatedRootOptions?.ignoreTransform &&
+                    property === 'transformStyle'
+                  )
+                    return 'flat'
                   if (property === 'getPropertyValue') {
                     return (name: string) =>
                       name === 'z-index' && zIndex !== undefined
@@ -883,7 +1272,29 @@ export function createSceneCompiler(
                           ? 'none'
                           : isolatedRoot && name === 'opacity'
                             ? '1'
-                            : target.getPropertyValue(name)
+                            : isolatedRoot &&
+                                isolatedRootOptions?.ignoreMask &&
+                                (name === 'mask-image' || name === '-webkit-mask-image')
+                              ? 'none'
+                              : isolatedRoot &&
+                                  isolatedRootOptions?.ignoreBlend &&
+                                  name === 'mix-blend-mode'
+                                ? 'normal'
+                                : isolatedRoot &&
+                                    isolatedRootOptions?.ignoreTransform &&
+                                    [
+                                      'transform',
+                                      'translate',
+                                      'rotate',
+                                      'scale',
+                                      'perspective',
+                                    ].includes(name)
+                                  ? 'none'
+                                  : isolatedRoot &&
+                                      isolatedRootOptions?.ignoreTransform &&
+                                      name === 'transform-style'
+                                    ? 'flat'
+                                    : target.getPropertyValue(name)
                   }
                   const value = Reflect.get(target, property, target)
                   return typeof value === 'function' ? value.bind(target) : value
@@ -891,6 +1302,16 @@ export function createSceneCompiler(
               })
         cache.set(element, style)
         return style
+      }
+      const containingBlockStyle = (candidate: Element): CSSStyleDeclaration => {
+        if (isolatedBlurRoot && candidate === root) {
+          try {
+            return getComputedStyle(candidate)
+          } catch {
+            // Fall through to the cached reader.
+          }
+        }
+        return readStyle(candidate)
       }
       const layeredHost = root.closest('[data-liquid-glass-foreground-mode="layered"]')
       // Before the first successful frame, the scene's own content wrapper has
@@ -1001,9 +1422,25 @@ export function createSceneCompiler(
       const readRect = (element: Element): DOMRect => {
         const cached = rectCache.get(element)
         if (cached) return cached
-        const rect = element.getBoundingClientRect()
+        const rect =
+          isolatedBlurRoot && isolatedRootOptions?.readRect && root.contains(element)
+            ? isolatedRootOptions.readRect(element)
+            : element.getBoundingClientRect()
         rectCache.set(element, rect)
         return rect
+      }
+      const readRange = (range: Range): DOMRect => {
+        const override =
+          isolatedBlurRoot && isolatedRootOptions?.readRangeRect
+            ? isolatedRootOptions.readRangeRect
+            : undefined
+        if (!override) return range.getBoundingClientRect()
+        try {
+          if (root.contains(range.commonAncestorContainer)) return override(range)
+        } catch {
+          // Fall back to the browser-measured range bounds.
+        }
+        return range.getBoundingClientRect()
       }
       const shadowEntryByElement = new Map<Element, ShadowComposedNode>()
       const shadowHosts = new Set<Element>()
@@ -1782,7 +2219,7 @@ export function createSceneCompiler(
         if (!node.data.trim()) return
         const range = document.createRange()
         range.selectNodeContents(node)
-        const bounds = range.getBoundingClientRect()
+        const bounds = readRange(range)
         if (!bounds.width || !bounds.height) return
         const style = readStyle(parent)
         if (style.visibility !== 'visible') return
@@ -1954,7 +2391,7 @@ export function createSceneCompiler(
           lineRect = range.getClientRects()[0] ?? null
           if (!lineRect) {
             range.selectNodeContents(textNode)
-            lineRect = range.getBoundingClientRect()
+            lineRect = readRange(range)
           }
         } catch {
           return null
@@ -2108,8 +2545,11 @@ export function createSceneCompiler(
           brightness: inherited.brightness * (filter.kind === 'brightness' ? filter.factor : 1),
           filtered: inherited.filtered || filter.kind === 'brightness',
         }
-        if (style.position === 'fixed' && !inherited.transformed) geometry.space = 'viewport'
+        const inheritedFixedContaining = inherited.fixedContaining === true
+        if (style.position === 'fixed' && !inherited.transformed && !inheritedFixedContaining)
+          geometry.space = 'viewport'
         if (style.position === 'sticky') liveGeometry = true
+        geometry.fixedContaining = inheritedFixedContaining || createsFixedContainingBlock(style)
         // A CSS filter creates a containing block for fixed descendants, even at brightness(1).
         if (filter.kind === 'brightness' || filter.kind === 'identity') geometry.transformed = true
         if (style.translate && style.translate !== 'none') geometry.transformed = true
@@ -2144,13 +2584,80 @@ export function createSceneCompiler(
           }
           if (!mIs2d || Math.abs(mB) > 0.00001 || Math.abs(mC) > 0.00001 || mA <= 0 || mD <= 0) {
             if (!quarterTurn) {
-              const finite2d = mIs2d && [mA, mB, mC, mD, mE, mF].every(Number.isFinite)
-              if (finite2d) deferredTransformIssue = transformError
+              const finiteMatrix = (() => {
+                if (transformText.startsWith('matrix('))
+                  return [mA, mB, mC, mD, mE, mF].every(Number.isFinite)
+                try {
+                  const parsed = new DOMMatrixReadOnly(transformText)
+                  return [
+                    parsed.m11,
+                    parsed.m12,
+                    parsed.m13,
+                    parsed.m14,
+                    parsed.m21,
+                    parsed.m22,
+                    parsed.m23,
+                    parsed.m24,
+                    parsed.m31,
+                    parsed.m32,
+                    parsed.m33,
+                    parsed.m34,
+                    parsed.m41,
+                    parsed.m42,
+                    parsed.m43,
+                    parsed.m44,
+                  ].every(Number.isFinite)
+                } catch {
+                  return false
+                }
+              })()
+              if (finiteMatrix) deferredTransformIssue = transformError
               else issues.add(transformError)
             }
           } else {
             geometry.scaleX *= mA
             geometry.scaleY *= mD
+          }
+        }
+        let preserve3dChildrenMatrix: Mat4 | undefined
+        if (
+          style.transformStyle === 'preserve-3d' &&
+          element instanceof HTMLElement &&
+          !hasBoxPaint(style, readColor)
+        ) {
+          const localSize =
+            leafBoxLocalSize(style) ??
+            (element.offsetWidth > 0 && element.offsetHeight > 0
+              ? { width: element.offsetWidth, height: element.offsetHeight }
+              : null)
+          if (localSize && localSize.width > 0 && localSize.height > 0) {
+            const plan = planTransform3D({
+              style: projectedTransformStyle(style),
+              localBounds: { x: 0, y: 0, width: localSize.width, height: localSize.height },
+            })
+            if (plan.status === 'ready') {
+              const layout = layoutViewportRectInRoot(element, root)
+              if (layout && layout.width > 0 && layout.height > 0) {
+                const layoutScene = viewportRectToScene(
+                  { x: layout.x, y: layout.y, width: layout.width, height: layout.height },
+                  geometry.space,
+                  frame
+                )
+                const placement = translationMat4(layoutScene.x, layoutScene.y, 0)
+                const unplace = translationMat4(-layoutScene.x, -layoutScene.y, 0)
+                const parentMatrix = geometry.preserve3dParent?.matrix
+                const world =
+                  parentMatrix && placement ? multiplyMat4(parentMatrix, placement) : placement
+                const transformedWorld = world ? multiplyMat4(world, plan.matrix) : null
+                const childMatrix =
+                  transformedWorld && unplace ? multiplyMat4(transformedWorld, unplace) : null
+                if (childMatrix && isFiniteMat4(childMatrix)) {
+                  preserve3dChildrenMatrix = childMatrix
+                  deferredTransformIssue = undefined
+                  if (!inherited.transformed) geometry.transformed = false
+                }
+              }
+            }
           }
         }
         const borderImagePlan = element instanceof HTMLElement ? parseBorderImage(style) : null
@@ -2295,12 +2802,21 @@ export function createSceneCompiler(
           element instanceof HTMLElement
             ? blurImagePlan(element, style, bounds, geometry)
             : undefined
+        const blendValue = style.mixBlendMode?.trim() ?? 'normal'
+        const untransformedGroupRoot =
+          (!style.transform || style.transform === 'none') &&
+          (!style.translate || style.translate === 'none') &&
+          (!style.rotate || style.rotate === 'none') &&
+          (!style.scale || style.scale === 'none') &&
+          (!style.perspective || style.perspective === 'none') &&
+          (!style.transformStyle || style.transformStyle === 'flat')
         if (
-          (!isolatedBlurRoot || element !== root) &&
-          !imageBlurPlan &&
           element instanceof HTMLElement &&
-          element.hasChildNodes() &&
           !glasses.has(element) &&
+          blendValue !== '' &&
+          blendValue !== 'normal' &&
+          untransformedGroupRoot &&
+          (!isolatedBlurRoot || element !== root) &&
           inherited.opacity === 1 &&
           Number.isFinite(inherited.scaleX) &&
           Number.isFinite(inherited.scaleY) &&
@@ -2308,25 +2824,53 @@ export function createSceneCompiler(
           Math.abs(inherited.scaleX - inherited.scaleY) < 0.00001 &&
           inherited.brightness === 1 &&
           !inherited.filtered &&
-          // The isolated root resolves its own fixed position. It cannot
-          // reconstruct a containing block or a clip outside that capture.
           (style.position !== 'fixed' || (!inherited.transformed && !inherited.clips?.length)) &&
           geometry.scaleX > 0 &&
           Math.abs(geometry.scaleX - geometry.scaleY) < 0.00001 &&
           !deferredTransformIssue
         ) {
-          const radius = blurRadius(style.filter)
-          if (radius !== null && radius > 0) {
+          const blendPlan = planGroupCompositing({
+            element,
+            root,
+            space: geometry.space,
+            bounds: toRect(bounds, geometry.space, frame),
+            rasterScale: frame.pixelRatio,
+            maxTextureSize: 2048,
+            localSize:
+              leafBoxLocalSize(style) ??
+              ({
+                width: bounds.width / geometry.scaleX,
+                height: bounds.height / geometry.scaleY,
+              } as { width: number; height: number }),
+            readStyle,
+            createsContext: (candidate, candidateStyle) =>
+              createsStackingContext(candidate, candidateStyle, readStyle),
+            hasBackdropRootBetween: (candidate, owner) =>
+              hasBackdropRootBetween(candidate, owner, readStyle),
+            containsGlass: (candidate) =>
+              [...glasses.keys()].some((pane) => candidate === pane || candidate.contains(pane)),
+            shouldSkip: shouldSkipCapture,
+          })
+          const planBlend =
+            blendPlan.status === 'ready'
+              ? blendPlan.effects.find((effect) => effect.kind === 'blend')
+              : undefined
+          const planFilter =
+            blendPlan.status === 'ready'
+              ? blendPlan.effects.find((effect) => effect.kind === 'filter')
+              : undefined
+          if (planBlend?.kind === 'blend') {
             const ownerIssues = new Set<string>()
             inspectUnsupported(element, style, ownerIssues, filter)
             const descendants = [element, ...Array.from(element.querySelectorAll('*'))]
             const clips = new Set<Element>()
             const hiddenControls: Element[] = []
+            const allowedIssue = (issue: string) => issue === filterError || issue === blendError
             const safe =
               descendants.length <= 256 &&
               ![...glasses.keys()].some((pane) => element.contains(pane)) &&
               !(document.activeElement && element.contains(document.activeElement)) &&
-              Array.from(ownerIssues).every((issue) => issue === filterError) &&
+              Array.from(ownerIssues).every(allowedIssue) &&
               descendants.every((descendant) => {
                 if (hiddenControls.some((control) => control.contains(descendant))) return true
                 if (
@@ -2359,18 +2903,230 @@ export function createSceneCompiler(
                 if (
                   (descendant !== element &&
                     (descendantStyle.position === 'fixed' ||
-                      (!['none', 'identity'].includes(readFilter(descendantStyle.filter).kind) &&
-                        blurRadius(descendantStyle.filter) === null))) ||
+                      (descendantStyle.mixBlendMode &&
+                        descendantStyle.mixBlendMode !== 'normal'))) ||
+                  (descendant !== element &&
+                    !['none', 'identity'].includes(readFilter(descendantStyle.filter).kind) &&
+                    blurRadius(descendantStyle.filter) === null) ||
                   (hasBackdropFilter(descendantStyle) &&
                     (descendant === element ||
                       !parseBackdropFilterChain(backdropFilterValue(descendantStyle)))) ||
                   hasMaskImage(descendantStyle) ||
                   (descendantStyle.clipPath && descendantStyle.clipPath !== 'none') ||
-                  (descendantStyle.mixBlendMode && descendantStyle.mixBlendMode !== 'normal') ||
                   (descendantStyle.contentVisibility &&
                     descendantStyle.contentVisibility !== 'visible')
                 )
                   return false
+                if (
+                  ['hidden', 'clip', 'auto', 'scroll'].includes(descendantStyle.overflowX) ||
+                  ['hidden', 'clip', 'auto', 'scroll'].includes(descendantStyle.overflowY)
+                )
+                  clips.add(descendant)
+                return true
+              })
+            if (safe) {
+              let capture = isolatedGroupCompilers.get(element)
+              if (!capture || capture.mode !== 'blend') {
+                if (capture) {
+                  clearBlurredGroupCache(element, capture.compiler)
+                  capture.compiler.dispose()
+                }
+                const initial = {
+                  space: inherited.space,
+                  scaleX: inherited.scaleX,
+                  scaleY: inherited.scaleY,
+                }
+                capture = {
+                  compiler: createSceneCompiler(
+                    invalidate,
+                    null,
+                    false,
+                    true,
+                    initial,
+                    {
+                      ignoreBlend: true,
+                    },
+                    childCounterReporter
+                  ),
+                  geometry: initial,
+                  mode: 'blend',
+                }
+                isolatedGroupCompilers.set(element, capture)
+              }
+              capture.geometry.space = inherited.space
+              capture.geometry.scaleX = inherited.scaleX
+              capture.geometry.scaleY = inherited.scaleY
+              const compiler = capture.compiler
+              usedIsolatedGroupCompilers.add(element)
+              try {
+                const captured = compiler.compile(element, new Map(), frame, 'transparent')
+                const safeTargets = captured.targets.every(
+                  (target) => target.element instanceof HTMLAnchorElement
+                )
+                if (!captured.issues.length && !captured.media.length && safeTargets) {
+                  const nested = planFilteredGroup({
+                    owner: element,
+                    validatedInnerClipOwners: clips,
+                    items: captured.scene.items,
+                    sigma: (planFilter?.sigma ?? 0) * geometry.scaleX,
+                    ...(planFilter && planFilter.ops.length ? { filterOps: planFilter.ops } : {}),
+                    blendMode: planBlend.mode,
+                    rasterScale: frame.pixelRatio,
+                    opacity: geometry.opacity,
+                    space: geometry.space,
+                    maxTextureSize: 2048,
+                  })
+                  if (nested.status === 'ready') {
+                    items.push(nested.item)
+                    targets.push(...captured.targets)
+                    incompleteCapture = true
+                    liveGeometry = true
+                    return
+                  }
+                }
+              } catch {
+                // Native fallback remains authoritative if an isolated capture fails.
+              }
+              clearBlurredGroupCache(element, compiler)
+              capture.compiler.dispose()
+              isolatedGroupCompilers.delete(element)
+              usedIsolatedGroupCompilers.delete(element)
+            }
+          }
+        }
+        if (
+          (!isolatedBlurRoot || element !== root) &&
+          !imageBlurPlan &&
+          element instanceof HTMLElement &&
+          element.hasChildNodes() &&
+          !glasses.has(element) &&
+          inherited.opacity === 1 &&
+          Number.isFinite(inherited.scaleX) &&
+          Number.isFinite(inherited.scaleY) &&
+          inherited.scaleX > 0 &&
+          Math.abs(inherited.scaleX - inherited.scaleY) < 0.00001 &&
+          inherited.brightness === 1 &&
+          !inherited.filtered &&
+          // The isolated root resolves its own fixed position. It cannot
+          // reconstruct a containing block or a clip outside that capture.
+          (style.position !== 'fixed' || (!inherited.transformed && !inherited.clips?.length)) &&
+          geometry.scaleX > 0 &&
+          Math.abs(geometry.scaleX - geometry.scaleY) < 0.00001 &&
+          !deferredTransformIssue
+        ) {
+          const radius = blurRadius(style.filter)
+          const groupFilter = parseGroupFilterChain(style.filter)
+          const colorGroupFilter = groupFilter !== null && groupFilter.ops.length > 0
+          const singleTextLeaf =
+            colorGroupFilter &&
+            (() => {
+              const nodes = Array.from(element.childNodes)
+              return (
+                nodes.length === 1 &&
+                nodes[0] instanceof Text &&
+                Boolean(nodes[0].data.trim()) &&
+                !hasBoxPaint(style, readColor) &&
+                (!style.boxShadow || style.boxShadow === 'none') &&
+                (!style.outlineStyle || style.outlineStyle === 'none') &&
+                (!style.textShadow || style.textShadow === 'none') &&
+                !hasBackdropFilter(style) &&
+                (!style.clipPath || style.clipPath === 'none') &&
+                !hasMaskImage(style) &&
+                (!style.mixBlendMode || style.mixBlendMode === 'normal') &&
+                style.writingMode === 'horizontal-tb'
+              )
+            })()
+          if (
+            (radius !== null && radius > 0) ||
+            (colorGroupFilter && !singleTextLeaf && untransformedGroupRoot)
+          ) {
+            const ownerIssues = new Set<string>()
+            inspectUnsupported(element, style, ownerIssues, filter)
+            const groupPlan =
+              colorGroupFilter && element instanceof HTMLElement
+                ? planGroupCompositing({
+                    element,
+                    root,
+                    space: geometry.space,
+                    bounds: toRect(bounds, geometry.space, frame),
+                    rasterScale: frame.pixelRatio,
+                    maxTextureSize: 2048,
+                    localSize:
+                      leafBoxLocalSize(style) ??
+                      ({
+                        width: bounds.width / geometry.scaleX,
+                        height: bounds.height / geometry.scaleY,
+                      } as { width: number; height: number }),
+                    readStyle,
+                    createsContext: (candidate, candidateStyle) =>
+                      createsStackingContext(candidate, candidateStyle, readStyle),
+                    hasBackdropRootBetween: (candidate, owner) =>
+                      hasBackdropRootBetween(candidate, owner, readStyle),
+                    containsGlass: (candidate) =>
+                      [...glasses.keys()].some(
+                        (pane) => candidate === pane || candidate.contains(pane)
+                      ),
+                    shouldSkip: shouldSkipCapture,
+                  })
+                : null
+            const descendantStyleAllowed = (descendant: Element) => {
+              const descendantStyle = readStyle(descendant)
+              if (descendantStyle.display === 'none') return true
+              if (
+                descendant !== element &&
+                (isEmptyLegacyClip(descendantStyle) ||
+                  /^inset\(50%\)$/.test(descendantStyle.clipPath))
+              )
+                return true
+              if (
+                (descendant !== element &&
+                  (descendantStyle.position === 'fixed' ||
+                    (!['none', 'identity'].includes(readFilter(descendantStyle.filter).kind) &&
+                      blurRadius(descendantStyle.filter) === null))) ||
+                (hasBackdropFilter(descendantStyle) &&
+                  (descendant === element ||
+                    !parseBackdropFilterChain(backdropFilterValue(descendantStyle)))) ||
+                (descendant !== element && hasMaskImage(descendantStyle)) ||
+                (descendantStyle.clipPath && descendantStyle.clipPath !== 'none') ||
+                (descendantStyle.mixBlendMode && descendantStyle.mixBlendMode !== 'normal') ||
+                (descendantStyle.contentVisibility &&
+                  descendantStyle.contentVisibility !== 'visible')
+              )
+                return false
+              return true
+            }
+            const descendants = [element, ...Array.from(element.querySelectorAll('*'))]
+            const clips = new Set<Element>()
+            const hiddenControls: Element[] = []
+            const safe =
+              (!colorGroupFilter || groupPlan?.status === 'ready') &&
+              descendants.length <= 256 &&
+              ![...glasses.keys()].some((pane) => element.contains(pane)) &&
+              !(document.activeElement && element.contains(document.activeElement)) &&
+              Array.from(ownerIssues).every((issue) => issue === filterError) &&
+              descendants.every((descendant) => {
+                if (hiddenControls.some((control) => control.contains(descendant))) return true
+                if (
+                  shouldSkipCapture(descendant) ||
+                  descendant.shadowRoot ||
+                  descendant.localName.includes('-') ||
+                  descendant.matches(
+                    'canvas,video,audio,iframe,object,embed,[contenteditable],[role="textbox"],[role="combobox"],[role="searchbox"],[data-liquid-glass-ignore],[data-liquid-glass-foreground],[data-liquid-glass-scene],[data-liquid-glass-scene-canvas]'
+                  )
+                )
+                  return false
+                if (descendant.matches('input,textarea,select,option,button')) {
+                  const hidden = proveHiddenNativeControl({
+                    element: descendant,
+                    root: element,
+                    readStyle,
+                  })
+                  if (!hidden) return false
+                  hiddenControls.push(hidden.root)
+                  return true
+                }
+                if (!descendantStyleAllowed(descendant)) return false
+                const descendantStyle = readStyle(descendant)
                 if (
                   ['hidden', 'clip', 'auto', 'scroll'].includes(descendantStyle.overflowX) ||
                   ['hidden', 'clip', 'auto', 'scroll'].includes(descendantStyle.overflowY)
@@ -2387,7 +3143,15 @@ export function createSceneCompiler(
                   scaleY: inherited.scaleY,
                 }
                 capture = {
-                  compiler: createSceneCompiler(invalidate, null, false, true, initial),
+                  compiler: createSceneCompiler(
+                    invalidate,
+                    null,
+                    false,
+                    true,
+                    initial,
+                    undefined,
+                    childCounterReporter
+                  ),
                   geometry: initial,
                 }
                 blurredGroupCompilers.set(element, capture)
@@ -2410,12 +3174,32 @@ export function createSceneCompiler(
                       item.kind === 'backdrop' ||
                       (item.kind === 'sprite' && Boolean(item.blur))
                   )
-                  if (hasNestedFilter) {
+                  if (colorGroupFilter) {
                     const nested = planFilteredGroup({
                       owner: element,
                       validatedInnerClipOwners: clips,
                       items: capturedItems,
-                      sigma: radius * geometry.scaleX,
+                      sigma: (groupFilter?.sigma ?? 0) * geometry.scaleX,
+                      filterOps: groupFilter?.ops,
+                      rasterScale: frame.pixelRatio,
+                      opacity: geometry.opacity,
+                      space: geometry.space,
+                      ...(inherited.clips ? { clips: inherited.clips } : {}),
+                      maxTextureSize: 2048,
+                    })
+                    if (nested.status === 'ready') {
+                      items.push(nested.item)
+                      targets.push(...captured.targets)
+                      incompleteCapture = true
+                      liveGeometry = true
+                      return
+                    }
+                  } else if (hasNestedFilter) {
+                    const nested = planFilteredGroup({
+                      owner: element,
+                      validatedInnerClipOwners: clips,
+                      items: capturedItems,
+                      sigma: (radius ?? groupFilter?.sigma ?? 0) * geometry.scaleX,
                       rasterScale: frame.pixelRatio,
                       opacity: geometry.opacity,
                       space: geometry.space,
@@ -2441,7 +3225,7 @@ export function createSceneCompiler(
                             })),
                       inheritedOpacity: inherited.opacity,
                       groupOpacity: ownOpacity,
-                      sigma: radius * geometry.scaleX,
+                      sigma: (radius ?? 0) * geometry.scaleX,
                       rasterScale: frame.pixelRatio,
                       maxTextureSize: 2048,
                       validatedInnerClipOwners: clips,
@@ -2463,6 +3247,896 @@ export function createSceneCompiler(
                 // Native fallback remains authoritative if an isolated capture fails.
               }
               clearBlurredGroupCache(element, compiler)
+            }
+          }
+        }
+        const transformPropertyPresent =
+          Boolean(style.transform && style.transform !== 'none') ||
+          Boolean(style.translate && style.translate !== 'none') ||
+          Boolean(style.rotate && style.rotate !== 'none') ||
+          Boolean(style.scale && style.scale !== 'none')
+        if (
+          element instanceof HTMLElement &&
+          !glasses.has(element) &&
+          transformPropertyPresent &&
+          !translationOnlyTransform(style) &&
+          element.children.length > 0 &&
+          !Array.from(element.childNodes).some(
+            (node) => node instanceof Text && Boolean(node.data.trim())
+          ) &&
+          (!isolatedBlurRoot || element !== root) &&
+          inherited.opacity === 1 &&
+          !inherited.transformed &&
+          Number.isFinite(inherited.scaleX) &&
+          Number.isFinite(inherited.scaleY) &&
+          inherited.scaleX > 0 &&
+          Math.abs(inherited.scaleX - inherited.scaleY) < 0.00001 &&
+          Math.abs(inherited.scaleX - 1) < 0.00001 &&
+          inherited.brightness === 1 &&
+          !inherited.filtered &&
+          (style.position !== 'fixed' || !inherited.clips?.length) &&
+          (!style.perspective || style.perspective === 'none') &&
+          style.transformStyle !== 'preserve-3d'
+        ) {
+          const localSize =
+            leafBoxLocalSize(style) ??
+            (element.offsetWidth > 0 && element.offsetHeight > 0
+              ? { width: element.offsetWidth, height: element.offsetHeight }
+              : null)
+          const leafPlan = localSize
+            ? planLeafTransform({
+                style: {
+                  transform: style.transform,
+                  translate: style.translate,
+                  rotate: style.rotate,
+                  scale: style.scale,
+                  transformOrigin: style.transformOrigin,
+                  perspective: style.perspective,
+                  transformStyle: style.transformStyle,
+                },
+                localBounds: { x: 0, y: 0, width: localSize.width, height: localSize.height },
+              })
+            : null
+          const painted =
+            leafPlan?.status === 'ready'
+              ? transformBounds(leafPlan.effectiveMatrix, {
+                  x: 0,
+                  y: 0,
+                  width: localSize?.width ?? 0,
+                  height: localSize?.height ?? 0,
+                })
+              : null
+          const rootLeft = painted ? bounds.left - painted.x : Number.NaN
+          const rootTop = painted ? bounds.top - painted.y : Number.NaN
+          const inverseMatrix =
+            leafPlan?.status === 'ready' ? invertTransform2D(leafPlan.effectiveMatrix) : null
+          if (
+            localSize &&
+            leafPlan?.status === 'ready' &&
+            painted &&
+            inverseMatrix &&
+            Math.abs(bounds.width - painted.width) <= 0.75 &&
+            Math.abs(bounds.height - painted.height) <= 0.75 &&
+            [rootLeft, rootTop, localSize.width, localSize.height].every(Number.isFinite) &&
+            localSize.width > 0 &&
+            localSize.height > 0
+          ) {
+            const layoutRootRect = new DOMRect(rootLeft, rootTop, localSize.width, localSize.height)
+            const sourceScene = toRect(layoutRootRect, geometry.space, frame)
+            const transformPlan = planGroupTransform({
+              style: {
+                transform: style.transform,
+                translate: style.translate,
+                rotate: style.rotate,
+                scale: style.scale,
+                transformOrigin: style.transformOrigin,
+                perspective: style.perspective,
+                transformStyle: style.transformStyle,
+              },
+              localBounds: { x: 0, y: 0, width: localSize.width, height: localSize.height },
+              sourceRect: sourceScene,
+              rasterScale: frame.pixelRatio,
+              maxTextureSize: 2048,
+              maxPixels: 2_000_000,
+            })
+            const groupTransformPlan = planGroupCompositing({
+              element,
+              root,
+              space: geometry.space,
+              bounds: sourceScene,
+              rasterScale: frame.pixelRatio,
+              maxTextureSize: 2048,
+              localSize,
+              readStyle,
+              createsContext: (candidate, candidateStyle) =>
+                createsStackingContext(candidate, candidateStyle, readStyle),
+              hasBackdropRootBetween: (candidate, owner) =>
+                hasBackdropRootBetween(candidate, owner, readStyle),
+              containsGlass: (candidate) =>
+                [...glasses.keys()].some((pane) => candidate === pane || candidate.contains(pane)),
+              shouldSkip: shouldSkipCapture,
+            })
+            const planTransform =
+              groupTransformPlan.status === 'ready'
+                ? groupTransformPlan.effects.find((effect) => effect.kind === 'transform')
+                : undefined
+            const planFilter =
+              groupTransformPlan.status === 'ready'
+                ? groupTransformPlan.effects.find((effect) => effect.kind === 'filter')
+                : undefined
+            const effectsSupported =
+              groupTransformPlan.status === 'ready' &&
+              Boolean(planTransform) &&
+              groupTransformPlan.effects.every(
+                (effect) =>
+                  effect.kind === 'transform' || (effect.kind === 'filter' && effect.sigma === 0)
+              )
+            if (planTransform && transformPlan.status === 'ready' && effectsSupported) {
+              const descendants = [element, ...Array.from(element.querySelectorAll('*'))]
+              const descendantLayoutRects = new Map<Element, DOMRect>()
+              let layoutReady = descendants.length <= 256
+              if (layoutReady) {
+                for (const descendant of descendants) {
+                  if (descendant !== element) {
+                    const descendantStyle = readStyle(descendant)
+                    if (descendantStyle.display === 'none' || descendant.hasAttribute('hidden'))
+                      continue
+                  }
+                  const measured = groupLayoutViewportRect(descendant, element, layoutRootRect)
+                  if (!measured) {
+                    layoutReady = false
+                    break
+                  }
+                  descendantLayoutRects.set(descendant, measured)
+                }
+              }
+              if (layoutReady) {
+                const ownerIssues = new Set<string>()
+                inspectUnsupported(element, style, ownerIssues, filter)
+                const clips = new Set<Element>()
+                const hiddenControls: Element[] = []
+                const allowedOwnerIssue = (issue: string) =>
+                  issue === filterError ||
+                  issue === transformError ||
+                  issue === individualTransformError
+                const safe =
+                  descendants.length <= 256 &&
+                  ![...glasses.keys()].some((pane) => element.contains(pane)) &&
+                  !(document.activeElement && element.contains(document.activeElement)) &&
+                  Array.from(ownerIssues).every(allowedOwnerIssue) &&
+                  descendants.every((descendant) => {
+                    if (hiddenControls.some((control) => control.contains(descendant))) return true
+                    if (
+                      shouldSkipCapture(descendant) ||
+                      descendant.shadowRoot ||
+                      descendant.localName.includes('-') ||
+                      descendant.matches(
+                        'canvas,video,audio,iframe,object,embed,[contenteditable],[role="textbox"],[role="combobox"],[role="searchbox"],[data-liquid-glass-ignore],[data-liquid-glass-foreground],[data-liquid-glass-scene],[data-liquid-glass-scene-canvas]'
+                      )
+                    )
+                      return false
+                    if (descendant.matches('input,textarea,select,option,button')) {
+                      const hidden = proveHiddenNativeControl({
+                        element: descendant,
+                        root: element,
+                        readStyle,
+                      })
+                      if (!hidden) return false
+                      hiddenControls.push(hidden.root)
+                      return true
+                    }
+                    const descendantStyle = readStyle(descendant)
+                    if (descendantStyle.display === 'none') return true
+                    if (
+                      descendant !== element &&
+                      (isEmptyLegacyClip(descendantStyle) ||
+                        /^inset\(50%\)$/.test(descendantStyle.clipPath))
+                    )
+                      return true
+                    if (
+                      (descendant !== element &&
+                        (descendantStyle.position === 'fixed' ||
+                          (descendantStyle.mixBlendMode &&
+                            descendantStyle.mixBlendMode !== 'normal'))) ||
+                      (descendant !== element &&
+                        !['none', 'identity'].includes(readFilter(descendantStyle.filter).kind) &&
+                        blurRadius(descendantStyle.filter) === null) ||
+                      (hasBackdropFilter(descendantStyle) &&
+                        (descendant === element ||
+                          !parseBackdropFilterChain(backdropFilterValue(descendantStyle)))) ||
+                      hasMaskImage(descendantStyle) ||
+                      (descendantStyle.clipPath && descendantStyle.clipPath !== 'none') ||
+                      (descendantStyle.contentVisibility &&
+                        descendantStyle.contentVisibility !== 'visible')
+                    )
+                      return false
+                    if (
+                      ['hidden', 'clip', 'auto', 'scroll'].includes(descendantStyle.overflowX) ||
+                      ['hidden', 'clip', 'auto', 'scroll'].includes(descendantStyle.overflowY)
+                    )
+                      clips.add(descendant)
+                    return true
+                  })
+                if (safe) {
+                  let capture = isolatedGroupCompilers.get(element)
+                  const measure = { rootRect: layoutRootRect, inverse: inverseMatrix }
+                  if (!capture || capture.mode !== 'transform') {
+                    if (capture) {
+                      clearBlurredGroupCache(element, capture.compiler)
+                      capture.compiler.dispose()
+                    }
+                    const initial = { space: geometry.space, scaleX: 1, scaleY: 1 }
+                    const entry: NonNullable<ReturnType<typeof isolatedGroupCompilers.get>> = {
+                      compiler: undefined as unknown as SceneCompiler,
+                      geometry: initial,
+                      mode: 'transform',
+                      measure,
+                    }
+                    entry.compiler = createSceneCompiler(
+                      invalidate,
+                      null,
+                      false,
+                      true,
+                      initial,
+                      {
+                        ignoreTransform: true,
+                        readRect: (candidate) => {
+                          const rootRect = entry.measure?.rootRect
+                          if (!rootRect) return new DOMRect(0, 0, 0, 0)
+                          return (
+                            groupLayoutViewportRect(candidate, element, rootRect) ??
+                            new DOMRect(0, 0, 0, 0)
+                          )
+                        },
+                        readRangeRect: (range) =>
+                          entry.measure
+                            ? approximateGroupRangeRect(
+                                range,
+                                entry.measure.rootRect,
+                                entry.measure.inverse
+                              )
+                            : range.getBoundingClientRect(),
+                      },
+                      childCounterReporter
+                    )
+                    isolatedGroupCompilers.set(element, entry)
+                    capture = entry
+                  } else {
+                    capture.measure = measure
+                  }
+                  capture.geometry.space = geometry.space
+                  capture.geometry.scaleX = 1
+                  capture.geometry.scaleY = 1
+                  const compiler = capture.compiler
+                  usedIsolatedGroupCompilers.add(element)
+                  try {
+                    const captured = compiler.compile(element, new Map(), frame, 'transparent')
+                    const safeTargets = captured.targets.every(
+                      (target) => target.element instanceof HTMLAnchorElement
+                    )
+                    if (!captured.issues.length && !captured.media.length && safeTargets) {
+                      const nested = planFilteredGroup({
+                        owner: element,
+                        validatedInnerClipOwners: clips,
+                        items: captured.scene.items,
+                        sigma: 0,
+                        allowZeroSigma: true,
+                        ...(planFilter && planFilter.ops.length
+                          ? { filterOps: planFilter.ops }
+                          : {}),
+                        rasterScale: frame.pixelRatio,
+                        opacity: geometry.opacity,
+                        space: geometry.space,
+                        ...(inherited.clips ? { clips: inherited.clips } : {}),
+                        maxTextureSize: 2048,
+                      })
+                      if (nested.status === 'ready') {
+                        const texRect = nested.item.sourceRect
+                        const d = {
+                          x: sourceScene.x - texRect.x,
+                          y: sourceScene.y - texRect.y,
+                        }
+                        const matrix = leafPlan.effectiveMatrix
+                        const shifted = multiplyTransform2D(
+                          matrix,
+                          translationTransform2D(-d.x, -d.y)
+                        )
+                        const matrixTex = shifted
+                          ? multiplyTransform2D(translationTransform2D(d.x, d.y), shifted)
+                          : null
+                        const transformed = matrixTex
+                          ? transformBounds(matrixTex, {
+                              x: 0,
+                              y: 0,
+                              width: texRect.width,
+                              height: texRect.height,
+                            })
+                          : null
+                        const pixelWidth = transformed
+                          ? Math.ceil(transformed.width * frame.pixelRatio)
+                          : 0
+                        const pixelHeight = transformed
+                          ? Math.ceil(transformed.height * frame.pixelRatio)
+                          : 0
+                        if (
+                          matrixTex &&
+                          transformed &&
+                          transformed.width > 0 &&
+                          transformed.height > 0 &&
+                          pixelWidth > 0 &&
+                          pixelHeight > 0 &&
+                          pixelWidth <= 2048 &&
+                          pixelHeight <= 2048 &&
+                          pixelWidth * pixelHeight <= 2_000_000
+                        ) {
+                          items.push({
+                            ...nested.item,
+                            rect: {
+                              x: texRect.x + transformed.x,
+                              y: texRect.y + transformed.y,
+                              width: transformed.width,
+                              height: transformed.height,
+                            },
+                            transform: { matrix: matrixTex, origin: leafPlan.origin },
+                          })
+                          targets.push(...captured.targets)
+                          incompleteCapture = true
+                          liveGeometry = true
+                          return
+                        }
+                      }
+                    }
+                  } catch {
+                    // Native fallback remains authoritative if an isolated capture fails.
+                  }
+                  clearBlurredGroupCache(element, compiler)
+                  capture.compiler.dispose()
+                  isolatedGroupCompilers.delete(element)
+                  usedIsolatedGroupCompilers.delete(element)
+                }
+              }
+            }
+          }
+        }
+        const projectedStylePlan = (() => {
+          if (!(element instanceof HTMLElement)) return null
+          if (glasses.has(element)) return null
+          if (style.transformStyle === 'preserve-3d') return null
+          if (inherited.opacity !== 1 || inherited.transformed) return null
+          if (
+            !Number.isFinite(inherited.scaleX) ||
+            !Number.isFinite(inherited.scaleY) ||
+            inherited.scaleX <= 0 ||
+            inherited.scaleY <= 0 ||
+            Math.abs(inherited.scaleX - inherited.scaleY) > 0.00001 ||
+            Math.abs(inherited.scaleX - 1) > 0.00001
+          )
+            return null
+          if (inherited.brightness !== 1 || inherited.filtered) return null
+          if (isolatedBlurRoot && element === root) return null
+          if (style.position === 'fixed' && inherited.clips?.length) return null
+          if (element.shadowRoot || element.localName.includes('-')) return null
+          if (
+            Array.from(element.childNodes).some(
+              (node) => node instanceof Text && Boolean(node.data.trim())
+            )
+          )
+            return null
+          const localSize =
+            leafBoxLocalSize(style) ??
+            (element.offsetWidth > 0 && element.offsetHeight > 0
+              ? { width: element.offsetWidth, height: element.offsetHeight }
+              : null)
+          if (!localSize || !(localSize.width > 0 && localSize.height > 0)) return null
+          const plan3d = planTransform3D({
+            style: projectedTransformStyle(style),
+            localBounds: { x: 0, y: 0, width: localSize.width, height: localSize.height },
+          })
+          if (plan3d.status !== 'ready' || !plan3d.uses3d) return null
+          const perspective = resolveAncestorPerspective(
+            element,
+            root,
+            readStyle,
+            geometry.space,
+            frame
+          )
+          if (!perspective.ok) return null
+          const layout = layoutViewportRectInRoot(element, root)
+          if (!layout || layout.width <= 0 || layout.height <= 0) return null
+          const layoutScene = viewportRectToScene(
+            { x: layout.x, y: layout.y, width: layout.width, height: layout.height },
+            geometry.space,
+            frame
+          )
+          const boundsScene = toRect(bounds, geometry.space, frame)
+          const clipRect = projectedClipRect(layoutScene, frame.pixelRatio)
+          const initial = projectedPlans.plan({
+            elementBounds: layoutScene,
+            localBounds: { x: 0, y: 0, width: localSize.width, height: localSize.height },
+            sourceRect: layoutScene,
+            transform: plan3d,
+            ...(geometry.preserve3dParent
+              ? { parentMatrix: geometry.preserve3dParent.matrix }
+              : {}),
+            ...(perspective.value ? { perspectiveContext: perspective.value } : {}),
+            clipRect,
+            rasterScale: frame.pixelRatio,
+            backfaceVisibility: plan3d.backfaceVisibility,
+            maxTextureSize: 2048,
+            maxPixels: 2_000_000,
+          })
+          if (initial.status !== 'ready') return null
+          const tolerance = 1.5
+          if (
+            !initial.nearClipped &&
+            (Math.abs(initial.projectedBounds.x - boundsScene.x) > tolerance ||
+              Math.abs(initial.projectedBounds.y - boundsScene.y) > tolerance ||
+              Math.abs(initial.projectedBounds.width - boundsScene.width) > tolerance ||
+              Math.abs(initial.projectedBounds.height - boundsScene.height) > tolerance)
+          )
+            return null
+          return {
+            localSize,
+            plan3d,
+            perspective: perspective.value,
+            layout,
+            layoutScene,
+            initial,
+            clipRect,
+          }
+        })()
+        if (projectedStylePlan && element instanceof HTMLElement) {
+          if (element instanceof HTMLImageElement) {
+            const source = element.currentSrc || element.src
+            if (source) {
+              const asset = assets.get(source)
+              if (asset.status === 'loading') {
+                issues.add('Image is loading')
+                return
+              }
+            }
+            if (
+              (!element.complete || element.naturalWidth === 0) &&
+              rejectedDomImages.get(element) !== (element.currentSrc || element.src)
+            ) {
+              issues.add('Image is loading')
+              return
+            }
+          }
+          const { localSize, plan3d, perspective, layout, layoutScene, initial, clipRect } =
+            projectedStylePlan
+          const descendants = [element, ...Array.from(element.querySelectorAll('*'))]
+          const containingBlock =
+            descendants.length <= 256
+              ? proveContainingBlock3D({
+                  root: element,
+                  captureRoot: root,
+                  readStyle: containingBlockStyle,
+                  readOffsetParent: (candidate) =>
+                    candidate instanceof HTMLElement ? candidate.offsetParent : null,
+                })
+              : {
+                  fixed: false,
+                  absolute: false,
+                  perspectiveRoot: false,
+                  reason: 'Containing block proof skipped for a large subtree',
+                }
+          if (
+            !containingBlock.perspectiveRoot ||
+            !containingBlock.fixed ||
+            !containingBlock.absolute
+          )
+            issues.add(containingBlockError)
+          const ownerIssues = new Set<string>()
+          inspectUnsupported(element, style, ownerIssues, filter)
+          const clips = new Set<Element>()
+          const hiddenControls: Element[] = []
+          const allowedOwnerIssue = (issue: string) =>
+            issue === filterError ||
+            issue === transformError ||
+            issue === individualTransformError ||
+            issue === blendError ||
+            issue === maskError ||
+            issue === 'CSS perspective requires native HTML rendering'
+          const safe =
+            containingBlock.perspectiveRoot &&
+            containingBlock.fixed &&
+            containingBlock.absolute &&
+            descendants.length <= 256 &&
+            ![...glasses.keys()].some((pane) => element.contains(pane)) &&
+            !(document.activeElement && element.contains(document.activeElement)) &&
+            Array.from(ownerIssues).every(allowedOwnerIssue) &&
+            descendants.every((descendant) => {
+              if (hiddenControls.some((control) => control.contains(descendant))) return true
+              if (
+                shouldSkipCapture(descendant) ||
+                descendant.shadowRoot ||
+                descendant.localName.includes('-') ||
+                descendant.matches(
+                  'canvas,video,audio,iframe,object,embed,[contenteditable],[role="textbox"],[role="combobox"],[role="searchbox"],[data-liquid-glass-ignore],[data-liquid-glass-foreground],[data-liquid-glass-scene],[data-liquid-glass-scene-canvas]'
+                )
+              )
+                return false
+              if (descendant.matches('input,textarea,select,option,button')) {
+                const hidden = proveHiddenNativeControl({
+                  element: descendant,
+                  root: element,
+                  readStyle,
+                })
+                if (!hidden) return false
+                hiddenControls.push(hidden.root)
+                return true
+              }
+              const descendantStyle = readStyle(descendant)
+              if (descendantStyle.display === 'none') return true
+              if (
+                descendant !== element &&
+                (isEmptyLegacyClip(descendantStyle) ||
+                  /^inset\(50%\)$/.test(descendantStyle.clipPath))
+              )
+                return true
+              if (
+                (descendant !== element &&
+                  descendantStyle.mixBlendMode &&
+                  descendantStyle.mixBlendMode !== 'normal') ||
+                (descendant !== element &&
+                  !['none', 'identity'].includes(readFilter(descendantStyle.filter).kind) &&
+                  blurRadius(descendantStyle.filter) === null) ||
+                (hasBackdropFilter(descendantStyle) &&
+                  (descendant === element ||
+                    !parseBackdropFilterChain(backdropFilterValue(descendantStyle)))) ||
+                (descendant !== element && hasMaskImage(descendantStyle)) ||
+                (descendantStyle.clipPath && descendantStyle.clipPath !== 'none') ||
+                (descendantStyle.contentVisibility &&
+                  descendantStyle.contentVisibility !== 'visible')
+              )
+                return false
+              if (
+                ['hidden', 'clip', 'auto', 'scroll'].includes(descendantStyle.overflowX) ||
+                ['hidden', 'clip', 'auto', 'scroll'].includes(descendantStyle.overflowY)
+              )
+                clips.add(descendant)
+              return true
+            })
+          if (safe) {
+            const neutralRead: StyleReader = (candidate, pseudo) => {
+              const base = readStyle(candidate, pseudo)
+              if (candidate !== element || pseudo) return base
+              return new Proxy(base, {
+                get(target, property) {
+                  if (
+                    ['transform', 'translate', 'rotate', 'scale', 'perspective'].includes(
+                      String(property)
+                    )
+                  )
+                    return 'none'
+                  if (property === 'transformStyle') return 'flat'
+                  if (property === 'getPropertyValue') {
+                    return (name: string) =>
+                      ['transform', 'translate', 'rotate', 'scale', 'perspective'].includes(name)
+                        ? 'none'
+                        : name === 'transform-style'
+                          ? 'flat'
+                          : target.getPropertyValue(name)
+                  }
+                  const value = Reflect.get(target, property, target)
+                  return typeof value === 'function' ? value.bind(target) : value
+                },
+              })
+            }
+            const hasFilter = Boolean(style.filter && style.filter.trim() !== 'none')
+            const blendNorm = (style.mixBlendMode ?? '').trim().toLowerCase()
+            const hasBlend = blendNorm !== '' && blendNorm !== 'normal'
+            let filterSigma = 0
+            let filterOps: readonly BackdropOperation[] | undefined
+            let blendMode: SceneFilteredGroup['blendMode']
+            let effectsValid = true
+            if (hasFilter || hasBlend) {
+              if (element === root) {
+                if (hasBlend) effectsValid = false
+                else if (hasFilter) {
+                  const parsedFilter = parseGroupFilterChain(style.filter ?? '')
+                  if (!parsedFilter) effectsValid = false
+                  else {
+                    filterSigma = parsedFilter.sigma
+                    if (parsedFilter.ops.length) filterOps = parsedFilter.ops
+                  }
+                }
+              } else {
+                const groupPlan = planGroupCompositing({
+                  element,
+                  root,
+                  space: geometry.space,
+                  bounds: layoutScene,
+                  rasterScale: frame.pixelRatio,
+                  maxTextureSize: 2048,
+                  localSize,
+                  readStyle: neutralRead,
+                  allowFixedDescendants:
+                    containingBlock.fixed &&
+                    containingBlock.absolute &&
+                    containingBlock.perspectiveRoot,
+                  createsContext: (candidate, candidateStyle) =>
+                    createsStackingContext(candidate, candidateStyle, readStyle),
+                  hasBackdropRootBetween: (candidate, owner) =>
+                    candidate === root
+                      ? false
+                      : hasBackdropRootBetween(candidate, owner, readStyle),
+                  containsGlass: (candidate) =>
+                    [...glasses.keys()].some(
+                      (pane) => candidate === pane || candidate.contains(pane)
+                    ),
+                  shouldSkip: shouldSkipCapture,
+                })
+                if (groupPlan.status !== 'ready') effectsValid = false
+                else {
+                  const planFilter = groupPlan.effects.find((effect) => effect.kind === 'filter')
+                  const planBlend = groupPlan.effects.find((effect) => effect.kind === 'blend')
+                  if (planFilter?.kind === 'filter') {
+                    filterSigma = planFilter.sigma
+                    if (planFilter.ops.length) filterOps = planFilter.ops
+                  }
+                  if (planBlend?.kind === 'blend') blendMode = planBlend.mode
+                }
+              }
+            } else {
+              const proof = proveGroupIsolation({
+                element,
+                root,
+                space: geometry.space,
+                bounds: layoutScene,
+                rasterScale: frame.pixelRatio,
+                maxTextureSize: 2048,
+                localSize,
+                readStyle: neutralRead,
+                allowFixedDescendants:
+                  containingBlock.fixed &&
+                  containingBlock.absolute &&
+                  containingBlock.perspectiveRoot,
+                createsContext: (candidate, candidateStyle) =>
+                  createsStackingContext(candidate, candidateStyle, readStyle),
+                hasBackdropRootBetween: (candidate, owner) =>
+                  candidate === root ? false : hasBackdropRootBetween(candidate, owner, readStyle),
+                containsGlass: (candidate) =>
+                  [...glasses.keys()].some(
+                    (pane) => candidate === pane || candidate.contains(pane)
+                  ),
+                shouldSkip: shouldSkipCapture,
+              })
+              if (!proof.backdropRootFree || !proof.shadowFree || !proof.escaping || !proof.bounds)
+                effectsValid = false
+            }
+            if (effectsValid) {
+              let capture = projectedGroupCompilers.get(element)
+              if (!capture) {
+                captureMisses += 1
+                const entry: ProjectedGroupCompilerEntry = {
+                  compiler: undefined as unknown as SceneCompiler,
+                  geometry: { space: geometry.space, scaleX: 1, scaleY: 1, fixedContaining: true },
+                }
+                entry.compiler = createSceneCompiler(
+                  invalidate,
+                  null,
+                  false,
+                  true,
+                  entry.geometry,
+                  {
+                    ignoreTransform: true,
+                    ignoreBlend: true,
+                    ignoreMask: true,
+                    readRect: (candidate) => {
+                      const measure = entry.measure
+                      if (!measure) return new DOMRect(0, 0, 0, 0)
+                      if (candidate === element) return measure.layout
+                      if (candidate instanceof HTMLElement) {
+                        const measured = groupLayoutViewportRect(candidate, element, measure.layout)
+                        if (measured) return measured
+                      }
+                      const raw =
+                        candidate instanceof HTMLElement || candidate instanceof SVGElement
+                          ? candidate.getBoundingClientRect()
+                          : null
+                      if (!raw) return new DOMRect(0, 0, 0, 0)
+                      return (
+                        unprojectViewportRect(
+                          { x: raw.left, y: raw.top, width: raw.width, height: raw.height },
+                          measure.layout,
+                          measure.inverse,
+                          measure.space,
+                          measure.frame
+                        ) ?? new DOMRect(0, 0, 0, 0)
+                      )
+                    },
+                    readRangeRect: (range) => {
+                      const measure = entry.measure
+                      if (!measure) return range.getBoundingClientRect()
+                      const raw = range.getBoundingClientRect()
+                      return (
+                        unprojectViewportRect(
+                          { x: raw.left, y: raw.top, width: raw.width, height: raw.height },
+                          measure.layout,
+                          measure.inverse,
+                          measure.space,
+                          measure.frame
+                        ) ?? raw
+                      )
+                    },
+                  },
+                  childCounterReporter
+                )
+                projectedGroupCompilers.set(element, entry)
+                capture = entry
+              } else {
+                captureReuses += 1
+              }
+              capture.measure = {
+                layout,
+                inverse: initial.inverseHomography,
+                space: geometry.space,
+                frame,
+              }
+              capture.geometry.space = geometry.space
+              capture.geometry.scaleX = 1
+              capture.geometry.scaleY = 1
+              const compiler = capture.compiler
+              usedProjectedGroupCompilers.add(element)
+              try {
+                const captured = compiler.compile(element, new Map(), frame, 'transparent')
+                const safeTargets = captured.targets.every(
+                  (target) => target.element instanceof HTMLAnchorElement
+                )
+                if (
+                  !captured.issues.length &&
+                  !captured.media.length &&
+                  safeTargets &&
+                  captured.scene.items.length
+                ) {
+                  const nested = planFilteredGroup({
+                    owner: element,
+                    validatedInnerClipOwners: clips,
+                    items: captured.scene.items,
+                    sigma: filterSigma,
+                    allowZeroSigma: true,
+                    ...(filterOps?.length ? { filterOps } : {}),
+                    ...(blendMode !== undefined ? { blendMode } : {}),
+                    rasterScale: frame.pixelRatio,
+                    opacity: geometry.opacity,
+                    space: geometry.space,
+                    ...(inherited.clips ? { clips: inherited.clips } : {}),
+                    maxTextureSize: 2048,
+                  })
+                  if (nested.status === 'ready') {
+                    const sourceRect = nested.item.sourceRect
+                    let localBounds = {
+                      x: sourceRect.x - layoutScene.x,
+                      y: sourceRect.y - layoutScene.y,
+                      width: sourceRect.width,
+                      height: sourceRect.height,
+                    }
+                    let planSourceRect = sourceRect
+                    if (filterSigma > 0) {
+                      const sourceWidth = Math.ceil(sourceRect.width * frame.pixelRatio)
+                      const sourceHeight = Math.ceil(sourceRect.height * frame.pixelRatio)
+                      const blurPlan = planSpriteBlur({
+                        width: sourceRect.width,
+                        height: sourceRect.height,
+                        textureWidth: sourceWidth,
+                        textureHeight: sourceHeight,
+                        sigma: filterSigma,
+                        rasterScale: frame.pixelRatio,
+                        maxTextureSize: 2048,
+                      })
+                      if (blurPlan.status !== 'ready' || blurPlan.kind !== 'blur')
+                        throw new Error('Projected blur plan failed')
+                      localBounds = {
+                        x: localBounds.x - blurPlan.insetX,
+                        y: localBounds.y - blurPlan.insetY,
+                        width: blurPlan.width,
+                        height: blurPlan.height,
+                      }
+                      planSourceRect = {
+                        x: sourceRect.x - blurPlan.insetX,
+                        y: sourceRect.y - blurPlan.insetY,
+                        width: blurPlan.width,
+                        height: blurPlan.height,
+                      }
+                    }
+                    const finalPlan = projectedPlans.plan({
+                      elementBounds: layoutScene,
+                      localBounds,
+                      sourceRect: planSourceRect,
+                      transform: plan3d,
+                      ...(geometry.preserve3dParent
+                        ? { parentMatrix: geometry.preserve3dParent.matrix }
+                        : {}),
+                      ...(perspective ? { perspectiveContext: perspective } : {}),
+                      clipRect,
+                      rasterScale: frame.pixelRatio,
+                      backfaceVisibility: plan3d.backfaceVisibility,
+                      maxTextureSize: 2048,
+                      maxPixels: 2_000_000,
+                    })
+                    if (finalPlan.status === 'ready') {
+                      let projectedMask: { bitmap: HTMLCanvasElement; rect: SceneRect } | undefined
+                      if (hasMaskImage(style)) {
+                        const maskRatio = rasterRatio(
+                          localSize.width,
+                          localSize.height,
+                          frame.pixelRatio
+                        )
+                        if (
+                          !canPaintSubtreeMask(style, localSize.width, localSize.height, maskRatio)
+                        )
+                          throw new Error('Projected group mask is unsupported')
+                        const maskProperties = [
+                          'mask-image',
+                          '-webkit-mask-image',
+                          'mask-mode',
+                          'mask-position',
+                          '-webkit-mask-position',
+                          'mask-size',
+                          '-webkit-mask-size',
+                          'mask-repeat',
+                          '-webkit-mask-repeat',
+                          'mask-origin',
+                          '-webkit-mask-origin',
+                          'mask-clip',
+                          '-webkit-mask-clip',
+                          'mask-composite',
+                          '-webkit-mask-composite',
+                          'mask-border-source',
+                          '-webkit-mask-box-image-source',
+                        ]
+                        const maskKey = [
+                          localSize.width,
+                          localSize.height,
+                          maskRatio,
+                          ...maskProperties.map((name) => style.getPropertyValue(name)),
+                        ].join('|')
+                        const previous = subtreeMaskCache.get(element)
+                        const maskBitmap =
+                          previous?.key === maskKey
+                            ? previous.bitmap
+                            : paintSubtreeMask(style, localSize.width, localSize.height, maskRatio)
+                        if (!maskBitmap) throw new Error('Projected group mask paint failed')
+                        if (previous?.key !== maskKey)
+                          subtreeMaskCache.set(element, { key: maskKey, bitmap: maskBitmap })
+                        projectedMask = {
+                          bitmap: maskBitmap,
+                          rect: { x: 0, y: 0, width: localSize.width, height: localSize.height },
+                        }
+                      }
+                      items.push({
+                        ...nested.item,
+                        ...(inherited.clips ? { clips: inherited.clips } : {}),
+                        rect: finalPlan.projectedBounds,
+                        transform3d: {
+                          sourceRect: finalPlan.sourceRect,
+                          localBounds: finalPlan.localBounds,
+                          matrix: finalPlan.matrix,
+                          homography: finalPlan.homography,
+                          inverseHomography: finalPlan.inverseHomography,
+                          clippedPolygons: finalPlan.clippedPolygons,
+                          projectedBounds: finalPlan.projectedBounds,
+                          facing: finalPlan.facing,
+                          visibleForBackface: finalPlan.visibleForBackface,
+                          ...(projectedMask ? { mask: projectedMask } : {}),
+                        },
+                      })
+                      targets.push(...captured.targets)
+                      incompleteCapture = true
+                      liveGeometry = true
+                      return
+                    }
+                  }
+                }
+              } catch {
+                // Native fallback remains authoritative if an isolated capture fails.
+              }
+              clearBlurredGroupCache(element, compiler)
+              capture.compiler.dispose()
+              projectedGroupCompilers.delete(element)
+              usedProjectedGroupCompilers.delete(element)
             }
           }
         }
@@ -2553,7 +4227,7 @@ export function createSceneCompiler(
               try {
                 const range = document.createRange()
                 range.selectNodeContents(node)
-                const textBounds = range.getBoundingClientRect()
+                const textBounds = readRange(range)
                 const effectRatio = textEffectRasterRatio(
                   textBounds,
                   geometry.scaleX,
@@ -2632,7 +4306,7 @@ export function createSceneCompiler(
               try {
                 const range = document.createRange()
                 range.selectNodeContents(node)
-                const textBounds = range.getBoundingClientRect()
+                const textBounds = readRange(range)
                 const fontSize = Number.parseFloat(style.fontSize)
                 if (
                   textBounds.width > 0 &&
@@ -3042,6 +4716,10 @@ export function createSceneCompiler(
               elementIssues.delete(maskError)
             if (clipPathMask && !hasMaskImage(style)) elementIssues.delete(maskError)
             if (deferredTransformIssue) elementIssues.add(deferredTransformIssue)
+            if (preserve3dChildrenMatrix) {
+              elementIssues.delete(transformError)
+              elementIssues.delete(individualTransformError)
+            }
             if (affinePlan) {
               elementIssues.delete(transformError)
               elementIssues.delete(individualTransformError)
@@ -3320,9 +4998,7 @@ export function createSceneCompiler(
                     (ops[0]?.kind === 'saturate' || ops[0]?.kind === 'brightness')) ||
                   (ops.length === 2 && ops[0]?.kind === 'saturate' && ops[1]?.kind === 'brightness')
                 const legacySaturation = ops.find((operation) => operation.kind === 'saturate')
-                const legacyBrightness = ops.find(
-                  (operation) => operation.kind === 'brightness'
-                )
+                const legacyBrightness = ops.find((operation) => operation.kind === 'brightness')
                 backdrop = {
                   bitmap,
                   sigma: backdropFilter.sigma * geometry.scaleX,
@@ -3480,12 +5156,12 @@ export function createSceneCompiler(
               const lightParent = element.parentElement
               const lightParentStyle = lightParent ? readStyle(lightParent) : undefined
               const flexOrGridItem = Boolean(
-                composedParentStyle &&
+                (composedParentStyle &&
                   (composedParentStyle.display.includes('flex') ||
-                    composedParentStyle.display.includes('grid')) ||
-                  (lightParentStyle &&
-                    (lightParentStyle.display.includes('flex') ||
-                      lightParentStyle.display.includes('grid')))
+                    composedParentStyle.display.includes('grid'))) ||
+                (lightParentStyle &&
+                  (lightParentStyle.display.includes('flex') ||
+                    lightParentStyle.display.includes('grid')))
               )
               if (
                 (style.position !== 'static' || flexOrGridItem) &&
@@ -4058,7 +5734,12 @@ export function createSceneCompiler(
               boxIssues.forEach((issue) => issues.add(issue))
             }
           }
-          if (shadows.status === 'ready' && !leafTransformPainted && !leafTransformShadowsAppended)
+          if (
+            shadows.status === 'ready' &&
+            !leafTransformPainted &&
+            !leafTransformShadowsAppended &&
+            !glass
+          )
             appendShadow(shadows.inset)
           if (borderBitmap)
             items.push({
@@ -4111,6 +5792,16 @@ export function createSceneCompiler(
 
           if (subtreeMask) geometry.masked = true
           let childrenGeometry = geometry
+          if (preserve3dChildrenMatrix) {
+            childrenGeometry = {
+              ...geometry,
+              preserve3dParent: { matrix: preserve3dChildrenMatrix },
+            }
+          } else if (childrenGeometry.preserve3dParent) {
+            const withoutParent = { ...childrenGeometry }
+            delete withoutParent.preserve3dParent
+            childrenGeometry = withoutParent
+          }
           const clipsX = style.overflowX !== 'visible' && style.overflowX !== 'unset'
           const clipsY = style.overflowY !== 'visible' && style.overflowY !== 'unset'
           if (clipsX || clipsY) {
@@ -4706,11 +6397,212 @@ export function createSceneCompiler(
                   rect: SceneRect
                   opacity: number
                   z: number
+                  projected?: SceneProjectedPlane
                 }
             const pseudo = (name: PseudoName): ChildPaint | undefined => {
               const measured = measurePseudoBox(element, name, readStyle)
               if (measured.status === 'none') return undefined
               if (measured.status === 'unsupported') {
+                const projectedPseudo = (() => {
+                  const realStyle = readStyle(element, name)
+                  const noneValue = (value: string | undefined) =>
+                    !value || value.trim() === '' || value.trim() === 'none'
+                  const neutralRead3d: StyleReader = (target, pseudoName) => {
+                    const candidate = readStyle(target, pseudoName)
+                    const pseudoTarget = target === element && pseudoName === name
+                    return new Proxy(candidate, {
+                      get(styleTarget, property) {
+                        if (
+                          pseudoTarget &&
+                          (property === 'transform' ||
+                            property === 'translate' ||
+                            property === 'rotate' ||
+                            property === 'scale')
+                        )
+                          return 'none'
+                        if (!pseudoTarget && property === 'perspective') return 'none'
+                        if (property === 'getPropertyValue') {
+                          return (propertyName: string) =>
+                            pseudoTarget &&
+                            ['transform', 'translate', 'rotate', 'scale'].includes(propertyName)
+                              ? 'none'
+                              : !pseudoTarget && propertyName === 'perspective'
+                                ? 'none'
+                                : styleTarget.getPropertyValue(propertyName)
+                        }
+                        const value = Reflect.get(styleTarget, property, styleTarget)
+                        return typeof value === 'function' ? value.bind(styleTarget) : value
+                      },
+                    })
+                  }
+                  const neutral3d = measurePseudoBox(element, name, neutralRead3d)
+                  if (neutral3d.status !== 'ready') return undefined
+                  if (
+                    Math.abs(neutral3d.scale.x - 1) > 0.0001 ||
+                    Math.abs(neutral3d.scale.y - 1) > 0.0001
+                  )
+                    return undefined
+                  const localWidth = neutral3d.localSize.width
+                  const localHeight = neutral3d.localSize.height
+                  const plan3d = planTransform3D({
+                    style: {
+                      transform: realStyle.transform,
+                      translate: realStyle.translate,
+                      rotate: realStyle.rotate,
+                      scale: realStyle.scale,
+                      transformOrigin: realStyle.transformOrigin,
+                      perspective: realStyle.perspective,
+                      perspectiveOrigin: realStyle.perspectiveOrigin,
+                      transformStyle: realStyle.transformStyle,
+                      backfaceVisibility: realStyle.backfaceVisibility,
+                    },
+                    localBounds: { x: 0, y: 0, width: localWidth, height: localHeight },
+                  })
+                  if (plan3d.status !== 'ready' || !plan3d.uses3d) return undefined
+                  if (
+                    realStyle.transformStyle === 'preserve-3d' ||
+                    !noneValue(realStyle.maskImage) ||
+                    !noneValue(realStyle.getPropertyValue('-webkit-mask-image')) ||
+                    !noneValue(realStyle.clipPath)
+                  )
+                    return undefined
+                  let perspectiveContext: PerspectiveContext | undefined
+                  const hostPerspective = style.perspective?.trim() ?? ''
+                  if (hostPerspective && hostPerspective !== 'none') {
+                    if (
+                      !noneValue(style.transform) ||
+                      !noneValue(style.translate) ||
+                      !noneValue(style.rotate) ||
+                      !noneValue(style.scale)
+                    )
+                      return undefined
+                    const hostRect = element.getBoundingClientRect()
+                    if (hostRect.width <= 0 || hostRect.height <= 0) return undefined
+                    const hostPlan = planTransform3D({
+                      style: {
+                        perspective: hostPerspective,
+                        perspectiveOrigin: style.perspectiveOrigin,
+                      },
+                      localBounds: { x: 0, y: 0, width: hostRect.width, height: hostRect.height },
+                    })
+                    if (hostPlan.status !== 'ready' || hostPlan.perspective === null)
+                      return undefined
+                    perspectiveContext = {
+                      distance: hostPlan.perspective,
+                      originX:
+                        hostRect.left +
+                        hostPlan.perspectiveOrigin.x +
+                        (geometry.space === 'document' ? frame.scrollX : 0),
+                      originY:
+                        hostRect.top +
+                        hostPlan.perspectiveOrigin.y +
+                        (geometry.space === 'document' ? frame.scrollY : 0),
+                    }
+                  }
+                  if (
+                    neutral3d.zIndex !== 0 &&
+                    !createsStackingContext(element, style, readStyle)
+                  ) {
+                    issues.add(
+                      'Escaping pseudo-element stacking order requires native HTML rendering'
+                    )
+                    return undefined
+                  }
+                  const pseudoScene = viewportRectToScene(
+                    {
+                      x: neutral3d.rect.x,
+                      y: neutral3d.rect.y,
+                      width: neutral3d.rect.width,
+                      height: neutral3d.rect.height,
+                    },
+                    geometry.space,
+                    frame
+                  )
+                  const transformRatio = rasterRatio(localWidth, localHeight, frame.pixelRatio)
+                  const projected = projectedPlans.plan({
+                    elementBounds: pseudoScene,
+                    localBounds: { x: 0, y: 0, width: localWidth, height: localHeight },
+                    sourceRect: pseudoScene,
+                    transform: plan3d,
+                    ...(perspectiveContext ? { perspectiveContext } : {}),
+                    rasterScale: transformRatio,
+                    backfaceVisibility: plan3d.backfaceVisibility,
+                    maxTextureSize: 2048,
+                    maxPixels: 2_000_000,
+                  })
+                  if (projected.status !== 'ready') return undefined
+                  if (realStyle.backgroundImage && realStyle.backgroundImage.includes('url('))
+                    return undefined
+                  const transformKey = [
+                    'pseudo-3d',
+                    plan3d.matrix.join(','),
+                    perspectiveContext?.distance ?? 0,
+                    perspectiveContext?.originX ?? 0,
+                    perspectiveContext?.originY ?? 0,
+                    localWidth,
+                    localHeight,
+                    transformRatio,
+                    realStyle.content,
+                    realStyle.transform,
+                    realStyle.translate,
+                    realStyle.rotate,
+                    realStyle.scale,
+                    realStyle.transformOrigin,
+                    realStyle.backfaceVisibility,
+                    realStyle.backgroundColor,
+                    realStyle.backgroundImage,
+                    realStyle.backgroundSize,
+                    realStyle.backgroundPosition,
+                    realStyle.backgroundRepeat,
+                    realStyle.paddingTop,
+                    realStyle.paddingRight,
+                    realStyle.paddingBottom,
+                    realStyle.paddingLeft,
+                    realStyle.borderWidth,
+                    realStyle.borderStyle,
+                    realStyle.borderColor,
+                    realStyle.borderRadius,
+                    realStyle.borderTopLeftRadius,
+                    realStyle.borderTopRightRadius,
+                    realStyle.borderBottomRightRadius,
+                    realStyle.borderBottomLeftRadius,
+                  ].join('|')
+                  const transformEntry = pseudoCache.get(element) ?? {}
+                  let transformCached = transformEntry[name]
+                  if (transformCached?.key !== transformKey) {
+                    const paintIssues = new Set<string>()
+                    const sourceBitmap = paintBox(
+                      neutral3d.style,
+                      localWidth,
+                      localHeight,
+                      transformRatio,
+                      paintIssues
+                    )
+                    if (paintIssues.size) return undefined
+                    transformCached = { key: transformKey, bitmap: sourceBitmap, issues: [] }
+                    transformEntry[name] = transformCached
+                    pseudoCache.set(element, transformEntry)
+                  }
+                  return {
+                    kind: 'pseudo' as const,
+                    bitmap: transformCached.bitmap,
+                    rect: projected.projectedBounds,
+                    opacity: neutral3d.opacity,
+                    z: neutral3d.zIndex,
+                    projected: {
+                      sourceRect: projected.sourceRect,
+                      localBounds: projected.localBounds,
+                      matrix: projected.matrix,
+                      homography: projected.homography,
+                      inverseHomography: projected.inverseHomography,
+                      clippedPolygons: projected.clippedPolygons,
+                      projectedBounds: projected.projectedBounds,
+                      facing: projected.facing,
+                      visibleForBackface: projected.visibleForBackface,
+                    },
+                  }
+                })()
+                if (projectedPseudo) return projectedPseudo
                 if (
                   measured.detail === 'PSEUDO_BLEND' &&
                   sourceRegions?.length &&
@@ -5273,6 +7165,7 @@ export function createSceneCompiler(
               }
             }
             if (!orderedByStackingPlan) children.sort((a, b) => a.z - b.z)
+            const preserveStart = items.length
             for (const child of children) {
               if (child.kind === 'pseudo') {
                 items.push({
@@ -5282,9 +7175,61 @@ export function createSceneCompiler(
                     opacity: geometry.opacity * child.opacity,
                   }),
                   bitmap: child.bitmap,
+                  ...(child.projected ? { projected: child.projected } : {}),
                 })
               } else if (child.node instanceof Text) text(child.node, element, childrenGeometry)
               else if (child.node instanceof Element) walk(child.node, childrenGeometry)
+            }
+            if (style.transformStyle === 'preserve-3d' && items.length > preserveStart) {
+              const slice = items.slice(preserveStart)
+              const keyed = slice.map((item, index) => ({
+                item,
+                index,
+                info: projectedItemDepth(item),
+              }))
+              const planes = keyed
+                .map((entry) => {
+                  const item = entry.item
+                  const plan =
+                    item.kind === 'filtered-group'
+                      ? item.transform3d
+                      : item.kind === 'sprite'
+                        ? item.projected
+                        : undefined
+                  return plan && entry.info?.visible
+                    ? { key: entry.index, plan, bounds: plan.projectedBounds }
+                    : null
+                })
+                .filter((value): value is NonNullable<typeof value> => value !== null)
+              let intersecting = false
+              for (let i = 0; i < planes.length && !intersecting; i += 1) {
+                const left = planes[i]
+                if (!left) continue
+                for (let j = i + 1; j < planes.length; j += 1) {
+                  const right = planes[j]
+                  if (!right) continue
+                  const a = left.bounds
+                  const b = right.bounds
+                  if (
+                    a.x >= b.x + b.width ||
+                    b.x >= a.x + a.width ||
+                    a.y >= b.y + b.height ||
+                    b.y >= a.y + a.height
+                  )
+                    continue
+                  const result = planeIntersection3D(
+                    { matrix: left.plan.matrix, localBounds: left.plan.localBounds },
+                    { matrix: right.plan.matrix, localBounds: right.plan.localBounds }
+                  )
+                  if (result === 'intersect' || result === 'invalid') {
+                    intersecting = true
+                    break
+                  }
+                }
+              }
+              if (intersecting) issues.add('Intersecting 3D planes require native HTML rendering')
+              keyed.sort((a, b) => (a.info?.depth ?? 0) - (b.info?.depth ?? 0) || a.index - b.index)
+              items.splice(preserveStart, slice.length, ...keyed.map((entry) => entry.item))
             }
           }
           stacking.flush(element)
@@ -5388,6 +7333,7 @@ export function createSceneCompiler(
         brightness: 1,
         filtered: false,
         transformed: false,
+        fixedContaining: isolatedGeometry?.fixedContaining === true,
       })
       const focused = targets.find(focusVisibleAffectsGlass)
       if (focused) {
@@ -5416,6 +7362,20 @@ export function createSceneCompiler(
           clearBlurredGroupCache(owner, capture.compiler)
           capture.compiler.dispose()
           blurredGroupCompilers.delete(owner)
+        }
+      }
+      for (const [owner, capture] of isolatedGroupCompilers) {
+        if (!usedIsolatedGroupCompilers.has(owner)) {
+          clearBlurredGroupCache(owner, capture.compiler)
+          capture.compiler.dispose()
+          isolatedGroupCompilers.delete(owner)
+        }
+      }
+      for (const [owner, capture] of projectedGroupCompilers) {
+        if (!usedProjectedGroupCompilers.has(owner)) {
+          clearBlurredGroupCache(owner, capture.compiler)
+          capture.compiler.dispose()
+          projectedGroupCompilers.delete(owner)
         }
       }
       for (const key of mapBitmaps.keys()) {
@@ -5501,6 +7461,23 @@ export function createSceneCompiler(
           return false
         }
       }
+      if (onCacheCounters) {
+        const planStatsAfter = projectedPlans.stats()
+        const totals: SceneCacheCounters = {
+          projectedPlanHits: planStatsAfter.hits - planStatsBefore.hits,
+          projectedPlanMisses: planStatsAfter.misses - planStatsBefore.misses,
+          projectedCaptureReuses: captureReuses,
+          projectedCaptureMisses: captureMisses,
+        }
+        const nested = readNestedCounters()
+        if (nested) {
+          totals.projectedPlanHits += nested.projectedPlanHits
+          totals.projectedPlanMisses += nested.projectedPlanMisses
+          totals.projectedCaptureReuses += nested.projectedCaptureReuses
+          totals.projectedCaptureMisses += nested.projectedCaptureMisses
+        }
+        onCacheCounters(totals)
+      }
       return {
         scene: {
           background: readColor(background),
@@ -5527,6 +7504,18 @@ export function createSceneCompiler(
         capture.compiler.dispose()
       })
       blurredGroupCompilers.clear()
+      isolatedGroupCompilers.forEach((capture, owner) => {
+        clearBlurredGroupCache(owner, capture.compiler)
+        capture.compiler.dispose()
+      })
+      isolatedGroupCompilers.clear()
+      projectedGroupCompilers.forEach((capture, owner) => {
+        clearBlurredGroupCache(owner, capture.compiler)
+        capture.compiler.dispose()
+      })
+      projectedGroupCompilers.clear()
+      projectedPlans.clear()
+      nestedCacheCounters.current = null
       opacityGroups.dispose()
       mapBitmaps.clear()
     },
@@ -5581,7 +7570,6 @@ function inspectUnsupported(
       .some((value) => backgroundBlendOperation(value) === null)
   )
     issues.add('Background blending requires native HTML rendering')
-  if (style.perspective !== 'none') issues.add('CSS perspective requires native HTML rendering')
   if (style.display === 'list-item' && style.listStyleType !== 'none') issues.add(listMarkerError)
   if (
     ((style.clipPath && style.clipPath !== 'none') || hasMaskImage(style)) &&
@@ -5595,7 +7583,7 @@ function inspectUnsupported(
     !isBasicClipCandidate(style)
   )
     issues.add('CSS clip requires native HTML rendering')
-  if (style.mixBlendMode !== 'normal') issues.add('CSS blend modes require native HTML rendering')
+  if (style.mixBlendMode !== 'normal') issues.add(blendError)
   if (style.backgroundClip === 'text' || style.backgroundAttachment === 'fixed')
     issues.add(clippedBackgroundError)
   if (

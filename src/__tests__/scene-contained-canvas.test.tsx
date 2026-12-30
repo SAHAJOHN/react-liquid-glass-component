@@ -31,12 +31,17 @@ describe('contained scene canvas', () => {
   const renderFrame = vi.fn<(frame: SceneFrame) => boolean>(() => true)
   const setScene = vi.fn()
   const dispose = vi.fn()
-  const tick = () =>
+  const tick = async () => {
+    // The scene runtime loads lazily; let the import promise settle first.
+    await act(async () => {
+      for (let index = 0; index < 50; index += 1) await Promise.resolve()
+    })
     act(() => {
       const pending = [...callbacks.values()]
       callbacks.clear()
       pending.forEach((callback) => callback(100))
     })
+  }
 
   beforeEach(() => {
     callbacks = new Map()
@@ -72,7 +77,7 @@ describe('contained scene canvas', () => {
     vi.clearAllMocks()
   })
 
-  function mountAndMeasure(
+  async function mountAndMeasure(
     rect: DOMRect,
     overflow: { scrollWidth: number; clientWidth: number; scrollHeight: number; clientHeight: number } = {
       scrollWidth: rect.width,
@@ -96,12 +101,12 @@ describe('contained scene canvas', () => {
     for (const [key, value] of Object.entries(overflow)) {
       Object.defineProperty(host, key, { configurable: true, value })
     }
-    tick()
+    await tick()
     return { ...rendered, host, canvas }
   }
 
-  it('renders a contained document scene in host-local coordinates and scrolls with the host', () => {
-    const { canvas } = mountAndMeasure(new DOMRect(25, 40, 300, 180))
+  it('renders a contained document scene in host-local coordinates and scrolls with the host', async () => {
+    const { canvas } = await mountAndMeasure(new DOMRect(25, 40, 300, 180))
     expect(renderFrame).toHaveBeenLastCalledWith(
       expect.objectContaining({
         width: 300,
@@ -122,7 +127,7 @@ describe('contained scene canvas', () => {
     const scrollX = vi.spyOn(window, 'scrollX', 'get').mockReturnValue(0)
     const renders = renderFrame.mock.calls.length
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(renderFrame).toHaveBeenCalledTimes(renders)
     expect(canvas.style.position).toBe('absolute')
     expect(canvas.style.clipPath).toBe('')
@@ -130,8 +135,8 @@ describe('contained scene canvas', () => {
     scrollX.mockRestore()
   })
 
-  it('keeps the fixed viewport canvas when the host is larger than the viewport', () => {
-    const { canvas } = mountAndMeasure(new DOMRect(25, 40, 800, 900))
+  it('keeps the fixed viewport canvas when the host is larger than the viewport', async () => {
+    const { canvas } = await mountAndMeasure(new DOMRect(25, 40, 800, 900))
     expect(renderFrame).toHaveBeenLastCalledWith(
       expect.objectContaining({ width: 500, height: 600, scrollX: 0, scrollY: 0 })
     )
@@ -139,15 +144,15 @@ describe('contained scene canvas', () => {
     expect(canvas.style.clipPath).toMatch(/^inset\(/)
   })
 
-  it('keeps the fixed canvas for viewport-space paints or internally scrolling hosts', () => {
+  it('keeps the fixed canvas for viewport-space paints or internally scrolling hosts', async () => {
     result = sceneWith({ ...documentSprite, space: 'viewport' })
-    const viewportSpace = mountAndMeasure(new DOMRect(25, 40, 300, 180))
+    const viewportSpace = await mountAndMeasure(new DOMRect(25, 40, 300, 180))
     expect(viewportSpace.canvas.style.position).toBe('')
     expect(viewportSpace.canvas.style.clipPath).toMatch(/^inset\(/)
     cleanup()
 
     result = sceneWith(documentSprite)
-    const scrollable = mountAndMeasure(new DOMRect(25, 40, 300, 180), {
+    const scrollable = await mountAndMeasure(new DOMRect(25, 40, 300, 180), {
       scrollWidth: 300,
       clientWidth: 300,
       scrollHeight: 500,
@@ -158,13 +163,13 @@ describe('contained scene canvas', () => {
     cleanup()
 
     result = { ...sceneWith(documentSprite), liveGeometry: true }
-    const live = mountAndMeasure(new DOMRect(25, 40, 300, 180))
+    const live = await mountAndMeasure(new DOMRect(25, 40, 300, 180))
     expect(live.canvas.style.position).toBe('')
     expect(live.canvas.style.clipPath).toMatch(/^inset\(/)
   })
 
   it('restores fixed canvas styles when a contained host grows past the viewport', async () => {
-    const { host, canvas } = mountAndMeasure(new DOMRect(25, 40, 300, 180))
+    const { host, canvas } = await mountAndMeasure(new DOMRect(25, 40, 300, 180))
     expect(canvas.style.position).toBe('absolute')
     vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(25, 40, 800, 900))
     await act(async () => {
@@ -174,7 +179,7 @@ describe('contained scene canvas', () => {
       await Promise.resolve()
       await Promise.resolve()
     })
-    tick()
+    await tick()
     expect(canvas.style.position).toBe('')
     expect(canvas.style.width).toBe('')
     expect(canvas.style.height).toBe('')

@@ -96,8 +96,9 @@ Do not use a scene when:
   supported marked container DOM snapshot and one lightweight 2D pane is enough;
 - the page behind the pane is arbitrary DOM on WebKit or Firefox and you cannot add a backdrop
   marker; standalone unmarked panes fall back to CSS frost and rim there;
-- the page relies on unsupported scene content (group transforms, group color filters,
-  `mix-blend-mode`, per-glyph rotated DOM text, closed Shadow DOM, complex masks or clipping,
+- the page relies on unsupported scene content (unproven 3D containing blocks or intersecting
+  preserve-3d planes, rich inline text inside transformed groups, blur or blend combined with
+  group transforms, per-glyph rotated DOM text, closed Shadow DOM, complex masks or clipping,
   iframes) or writes DOM styles every frame; use standalone glass, a marked canvas/video, or
   simplify the scene;
 - you only need packaged `SegmentedControl` or `TabBar`; both work without a scene.
@@ -153,14 +154,9 @@ containers fall back to the CSS background painter when possible, then CSS frost
   `backdrop-filter` chains paint one leading blur plus up to eight ordered color
   operations in the WebGL shader. Open Shadow DOM paints a proven composed subset
   through slot assignment. Direct stacking order paints when a stacking context
-  is proven. Compiler-unsupported content falls back to the own CSS background
+  is proven. Group color filter chains on bounded subtrees (color-only chains and one leading blur plus color), `mix-blend-mode` on proven isolated leaves or groups through a destination-snapshot WebGL blend pass, and bounded group 2D transforms through a matrix-aware offscreen group pass. Compiler-unsupported content falls back to the own CSS background
   painter when possible, otherwise to CSS frost and rim. Remaining fallback
-  boundaries include group color filters on non-leaf elements, `mix-blend-mode`,
-  group transforms, 3D perspective or preserve-3d, URL or complex masks, complex
-  clip paths, border-image `round` or `space` repeats, custom list markers and
-  counters, rich inline text and unsupported text decorations, closed Shadow DOM,
-  cross-shadow or escaping stacking order, iframes, object or embed content, and
-  active editing controls.
+  boundaries include unproven 3D containing blocks or intersecting preserve-3d planes, singular or non-finite group matrices, rich inline text inside transformed groups, scaled or transformed ancestors, blur or blend combined with a group transform, masks or shadow boundaries inside groups, glass panes, live media, protected controls, URL or complex masks, border-image `round` or `space` repeats, custom markers and counters, closed Shadow DOM, live media length positions, cross-shadow stacking and active editing controls, rich inline text and unsupported text decorations, iframes, object or embed content.
 - Snapshot limits are 2048 CSS px per side, 1,500,000 CSS px of container area
   and 600 nodes including the root. A proven paint-union bounds rect can expand
   past the border box within those budgets. Ancestor overflow clipping applies
@@ -389,13 +385,16 @@ Animated scale, rotation and skew in keyframes still fall back.
 
 If panes disappear after a CSS change, bisect the newest animation first.
 
-### 3. Static leaf transforms use sprites; group and per-glyph transforms fall back
+### 3. Static leaf and bounded group transforms
 
 A proven static leaf box or pseudo box with a finite 2D transform and
 transform-origin paints into one bounded sprite (`src/scene/paint-transform.ts`).
 Existing quarter-turn image, affine image wrapper and affine icon paths keep
-their own proofs. Group transforms, perspective, preserve-3d, singular or
-non-finite matrices and non-axis-aligned ancestors require native rendering.
+their own proofs. Bounded group subtrees with element children and a finite 2D
+transform use the matrix-aware offscreen group pass. Perspective and preserve-3d
+use the 3D projected-plane path when its proof passes; singular or non-finite
+matrices, scaled or transformed ancestors, rich inline text, and blur or blend
+combined with a group transform require native rendering.
 Per-glyph rotated DOM spans inside a scene therefore break it. Draw rotated or
 curved text into a canvas instead. The demo runs three curved text rows this
 way: per-glyph placement on an arc-length-parameterized sine path,
@@ -465,11 +464,11 @@ when static and expensive when repainted every frame.
 ### 7. Unsupported paint features fall back the whole scene
 
 Bounded forms of masks, clip paths, text shadows, text strokes,
-text-clipped backgrounds, leaf filters, borders, pseudo content and static leaf
-transforms now paint through proven paths. Unsupported forms still fall back.
-Remaining forms include group color filters, `mix-blend-mode`, group transforms,
-3D transforms, URL or complex masks, rich inline text, unsupported decorations,
-custom list markers, closed Shadow DOM and fixed backgrounds. The compiler
+text-clipped backgrounds, leaf filters, borders, pseudo content, static leaf
+transforms, group color filter chains on bounded subtrees (color-only chains and one leading blur plus color), `mix-blend-mode` on proven isolated leaves or groups through a destination-snapshot WebGL blend pass, and bounded group 2D transforms through a matrix-aware offscreen group pass now paint through proven paths. Unsupported forms still fall back.
+Remaining forms include unproven 3D transforms or containing blocks, URL or
+complex masks, rich inline text, unsupported decorations, custom list markers,
+closed Shadow DOM and fixed backgrounds. The compiler
 records unsupported forms as issues and falls back to native HTML rendering
 (error constants at the top of `src/scene/dom-scene.ts`). When panes vanish
 after a styling change, check `onStatusChange` reasons before touching JS.
@@ -539,7 +538,10 @@ anywhere.
 - WebKit claims need WebKit or a real Safari device test. Chromium headless
   cannot prove iPhone behavior. Firefox detection has unit coverage; attempt a
   Firefox runtime check when a launchable browser is available and label it
-  unverified when it is not. Headless metrics never replace a real phone run.
+  unverified when it is not. Cached Firefox 162 fails launch with
+  `Could not find profile folder`, so Firefox runtime stays unverified. Real
+  iPhone sharpness, scroll, interaction and thermal results stay unverified
+  without hardware; headless metrics never replace a real phone run.
 
 ## Routing
 
@@ -555,3 +557,46 @@ anywhere.
   https://github.com/SAHAJOHN/react-liquid-glass-component/blob/main/docs/knowledge/ios-liquid-glass.md
 - Install, build, test, and release flow:
   https://github.com/SAHAJOHN/react-liquid-glass-component/blob/main/docs/knowledge/setup.md
+
+## CSS 3D transforms and 3D scenes
+
+Managed scenes and container snapshots now compile CSS 3D transforms through a
+shared matrix and inverse-homography projected-plane pass. Supported 2D leaf
+capabilities have 3D counterparts, and 3D adds `perspective`,
+`perspective-origin`, 3D transform-origin, `backface-visibility` and
+`preserve-3d` depth-sorted planes.
+
+Supported: HTML leaf boxes, leaf images, lucide icons, pseudo boxes, bounded
+groups with opacity/blur/color filters/blend/ancestor clips/local masks, 3D
+origins, negative signs, depth sorting inside preserve-3d contexts, and proven
+fixed/absolute containing blocks inside perspective roots and projected groups
+(fixed descendants may anchor to the 3D group root; inner fixed containing
+blocks and unanchored fixed 3D roots fall back). Projected plane plans and
+reusable isolated 3D captures are cached by stable input keys; reuse counters
+are reported by existing optional diagnostics (`?glassPerf=1`) without gates.
+
+Remaining native fallback boundaries: near-plane crossing projections outside
+the bounded clip window or over budget, singular or non-finite matrices,
+over-budget projected AABBs, 3D transformed glass panes, live media, URL/complex
+masks, rich inline text, active controls, closed shadow roots, transformed or
+scaled ancestors whose matrix cannot be composed within budget, fixed or
+absolute placement without a proven containing block inside the capture
+(including fixed descendants anchored to an inner containing block), escaping
+stacking, intersecting preserve-3d plane pairs (detected and rejected),
+preserve-3d containers with their own box paint, and coplanar slicing (not
+shipped). Nested preserve-3d intermediate transforms compose into child planes.
+
+Browser evidence: Chromium and Playwright WebKit pass 72 3D coverage checks,
+131/129 CSS coverage checks and 32 container checks. Managed scene passes 82
+assertions in Chromium; the WebKit managed scene probe stops at the unchanged
+legacy blur assertion (`Legacy blur changes rendered pixels: 0`). Firefox launch
+fails with `Could not find profile folder`; real iPhone Safari sharpness, glass
+quality, scroll, interaction and thermal behavior are unverified without
+hardware.
+
+3D helpers remain inside the existing lazy scene/container runtime chunks; no
+3D module enters the eager `LiquidGlass` chunk. The standalone eager footprint
+grew by 158 bytes from diagnostics cache counters (49,495 -> 49,653 bytes,
+report-only). Bundle measurements against 0.6.0 are report-only with no
+thresholds: raw ESM gzip 189,467 -> 225,966 bytes (+19.26%) and consumer
+LiquidGlass+LiquidGlassScene+ScrollEdge gzip 187,026 -> 219,810 bytes (+17.53%).

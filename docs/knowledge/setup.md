@@ -161,14 +161,16 @@ npm run lint
 
 | File                                               | Format                                                         | Size |
 | -------------------------------------------------- | -------------------------------------------------------------- | ---- |
-| `dist/index.js` / `dist/index.cjs`                 | Main ESM/CommonJS bundle                                       | —    |
+| `dist/index.js` / `dist/index.cjs`                 | Main ESM/CommonJS bundle; ESM splits lazy scene/container chunks | —    |
 | `dist/scroll-edge.js` / `dist/scroll-edge.cjs`     | `react-liquid-glass-component/scroll-edge` ESM/CommonJS bundle | —    |
 | `dist/index.d.ts` / `dist/index.d.cts`             | Main TypeScript declarations                                   | —    |
 | `dist/scroll-edge.d.ts` / `dist/scroll-edge.d.cts` | ScrollEdge declarations                                        | —    |
 
 Bundles are tree-shaken and minified. Source maps are disabled. `react` and `react-dom` are
 externalized by tsup and remain peer dependencies. The package has zero runtime dependencies.
-The build prepends `'use client';` to both ESM and CJS entry files; run
+ESM entries use browser-only dynamic imports for the container snapshot and scene
+compiler/renderer; the root entry stays small while CJS remains single-file. The CSS background
+fast path stays synchronous. The build prepends `'use client';` to both ESM and CJS entry files; run
 `node scripts/check-dist.mjs` to verify the directive prologue, public exports, empty runtime
 dependency list and absence of html2canvas references. The library's component CSS is bundled
 with the component output; `react-liquid-glass-component/styles.css` is also available when a
@@ -231,3 +233,28 @@ No source files, configs, or demos are included. Runtime `dependencies` stays em
 - [ ] `cd web && LIQUID_GLASS_DIST_DIR=.next-preview-check yarn build --webpack` — demo site builds
 - [ ] `cd web && node scripts/verify-responsive-pages.mjs <url>` — responsive checks pass
 - [ ] `node scripts/perf-gate.mjs bundle --baseline <published-version> --out <tmp>/bundle.json` — record bundle delta as informational
+
+## 3D coverage verification
+
+Run the 3D coverage lever from `web/`: `node scripts/verify-3d-coverage.mjs`
+(Chromium via agent-browser). Playwright WebKit runs the same verify function
+through the temporary runner used for engine parity. Root checks are
+`npm test`, `npm run typecheck`, `npm run lint`, `npm run build`,
+`node scripts/check-dist.mjs`; web checks are `yarn lint` and
+`yarn build --webpack`. No commit, push, publish or deploy happens without
+explicit order.
+
+## Plan 08 core engine checks
+
+Plan 08 uses `npx vitest run src/__tests__/plane-intersection.test.ts
+src/__tests__/projected-plane-plan.test.ts
+src/__tests__/containing-block-3d.test.ts
+src/__tests__/projected-plane-cache.test.ts
+src/__tests__/scene-performance-diagnostics.test.ts` plus the full root and web
+checks. The 3D coverage lever now contains 72 checks covering intersecting-plane
+fallback, bounded near-plane crossing, nested preserve-3d projection, proven
+fixed/absolute containing blocks (positive and negative), projected plan/capture
+reuse counters and DOM mutation invalidation of a reused projected capture.
+The optional `?glassPerf=1` report exposes `cache.projectedPlanHits`,
+`cache.projectedPlanMisses`, `cache.projectedCaptureReuses` and
+`cache.projectedCaptureMisses` per session without thresholds or gates.

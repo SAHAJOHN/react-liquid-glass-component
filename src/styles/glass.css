@@ -16,6 +16,7 @@
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  isolation: isolate;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -35,7 +36,6 @@
 }
 
 :where(.liquid-glass).liquid-glass--managed {
-  isolation: isolate;
   --glass-managed-radius: 9999px;
 }
 

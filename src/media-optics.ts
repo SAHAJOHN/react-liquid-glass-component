@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { BackdropSource } from './backdrop-target'
-import { createContainerCapture, type ContainerCapture } from './container-capture'
+import { createContainerBackdropPainter, type ContainerBackdropPainter } from './container-backdrop'
+import type { ContainerCapture } from './container-capture'
 import { createWebGLRefraction } from './webgl-refraction'
 
 export interface MediaBackdropRegion {
@@ -33,6 +34,19 @@ export interface MediaOpticsOptions {
   redOffset: number
   greenOffset: number
   blueOffset: number
+}
+
+/**
+ * Lifecycle of the lazily loaded container capture for a marked generic
+ * container. The capture module (snapshot compiler and renderer) is imported
+ * dynamically inside the effect only for `media.kind === 'element'`; while it
+ * is loading or unsupported the synchronous CSS background painter serves
+ * draws, and a rejected import leaves that fallback in place.
+ */
+export interface LazyContainerCapture {
+  status: 'idle' | 'loading' | 'ready' | 'unsupported'
+  capture?: ContainerCapture
+  dispose(): void
 }
 
 interface Optics {
@@ -180,6 +194,21 @@ export function useMediaOptics(options: MediaOpticsOptions): boolean {
     let loopFrame: number | undefined
     let revisionCount = revision.current
     let capture: ContainerCapture | null = null
+    let painter: ContainerBackdropPainter | null = null
+    let captureGeneration = 0
+    function disposeLazyCapture(): void {
+      captureGeneration += 1
+      capture?.dispose()
+      capture = null
+      painter?.dispose()
+      painter = null
+      delete lazyCapture.capture
+      lazyCapture.status = 'idle'
+    }
+    const lazyCapture: LazyContainerCapture = {
+      status: 'idle',
+      dispose: disposeLazyCapture,
+    }
     const sample = document.createElement('canvas')
     const context = sample.getContext('2d')
     if (!context) {
@@ -210,7 +239,9 @@ export function useMediaOptics(options: MediaOpticsOptions): boolean {
       if (media.kind === 'element') {
         if (sample.width !== region.width) sample.width = region.width
         if (sample.height !== region.height) sample.height = region.height
-        drawn = capture?.draw(context, region).status === 'ready'
+        drawn = capture
+          ? capture.draw(context, region).status === 'ready'
+          : painter !== null && painter.paint(context, region) === 'ready'
       } else {
         drawn = drawMedia(context, sample, media, region)
       }
@@ -253,12 +284,7 @@ export function useMediaOptics(options: MediaOpticsOptions): boolean {
         drawFrame = undefined
         if (!canRun()) return
         const rendered = drawNow()
-        if (
-          rendered &&
-          media.kind === 'element' &&
-          capture?.isLive() &&
-          loopFrame === undefined
-        ) {
+        if (rendered && media.kind === 'element' && capture?.isLive() && loopFrame === undefined) {
           scheduleElementLoop()
         }
       })
@@ -273,8 +299,45 @@ export function useMediaOptics(options: MediaOpticsOptions): boolean {
         loopFrame = undefined
       }
     }
+    const startLazyContainerCapture = () => {
+      if (media.kind !== 'element') return
+      const generation = ++captureGeneration
+      lazyCapture.status = 'loading'
+      const markUnsupported = () => {
+        if (disposed || generation !== captureGeneration) return
+        lazyCapture.status = 'unsupported'
+        delete lazyCapture.capture
+        if (canRun()) scheduleDraw()
+      }
+      void import('./container-capture').then((containerCaptureModule) => {
+        if (disposed || generation !== captureGeneration) return
+        let created: ContainerCapture | null = null
+        try {
+          created = containerCaptureModule.createContainerCapture(target, () => {
+            if (created !== null && capture !== created) return
+            onContainerUpdate()
+          })
+        } catch {
+          markUnsupported()
+          return
+        }
+        if (disposed || generation !== captureGeneration) {
+          created.dispose()
+          return
+        }
+        capture = created
+        lazyCapture.status = 'ready'
+        lazyCapture.capture = created
+        if (painter) {
+          painter.dispose()
+          painter = null
+        }
+        onContainerUpdate()
+      }, markUnsupported)
+    }
     if (media.kind === 'element') {
-      capture = createContainerCapture(target, onContainerUpdate)
+      painter = createContainerBackdropPainter(target, onContainerUpdate)
+      startLazyContainerCapture()
     }
     redraw.current = () => {
       if (canRun()) {
@@ -403,6 +466,11 @@ export function useMediaOptics(options: MediaOpticsOptions): boolean {
     window.addEventListener('scroll', onViewportChange, { capture: true, passive: true })
     window.addEventListener('resize', onViewportChange)
     document.addEventListener('visibilitychange', onVisibility)
+    let paneObserver: MutationObserver | undefined
+    if (typeof MutationObserver !== 'undefined') {
+      paneObserver = new MutationObserver(onViewportChange)
+      paneObserver.observe(element, { attributes: true, attributeFilter: ['style', 'class'] })
+    }
 
     let resizeObserver: ResizeObserver | undefined
     if (typeof ResizeObserver !== 'undefined') {
@@ -476,13 +544,13 @@ export function useMediaOptics(options: MediaOpticsOptions): boolean {
     return () => {
       disposed = true
       redraw.current = null
-      capture?.dispose()
-      capture = null
+      lazyCapture.dispose()
       cancelDrawFrame()
       cancelVideoLoop()
       window.removeEventListener('scroll', onViewportChange, true)
       window.removeEventListener('resize', onViewportChange)
       document.removeEventListener('visibilitychange', onVisibility)
+      paneObserver?.disconnect()
       resizeObserver?.disconnect()
       intersectionObserver?.disconnect()
       attributeObserver?.disconnect()

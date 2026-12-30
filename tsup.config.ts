@@ -3,7 +3,7 @@ import { defineConfig } from 'tsup'
 import { compactShader } from './src/shader-source'
 
 const shaderFile =
-  /src[\\/](?:scene[\\/])?(?:studio-shader|webgpu-studio-shader|renderer|backdrop-pass|sprite-blur-pass|webgpu-paint|webgl-refraction)\.ts$/
+  /src[\\/](?:scene[\\/])?(?:studio-shader|webgpu-studio-shader|renderer|backdrop-pass|sprite-blur-pass|group-filter-pass|group-blend-pass|group-transform-pass|webgpu-paint|webgl-refraction)\.ts$/
 
 const shaderCompactPlugin = {
   name: 'compact-shaders',

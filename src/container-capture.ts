@@ -57,8 +57,13 @@ function hasComplexContainerStyle(element: HTMLElement): boolean {
             style.backgroundPosition !== '0px 0px'
         ) ||
         Boolean(style.backgroundRepeat && style.backgroundRepeat !== 'repeat'))
+    const transformed =
+      [style.transform, style.translate, style.rotate, style.scale, style.perspective].some(
+        (value) => Boolean(value && value !== 'none')
+      ) || style.transformStyle === 'preserve-3d'
     return Boolean(
       clip ||
+        transformed ||
         (Boolean(maskImage) && maskImage !== 'none') ||
         (style.backgroundBlendMode &&
           style.backgroundBlendMode.split(',').some((value) => value.trim() !== 'normal')) ||

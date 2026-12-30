@@ -1,4 +1,4 @@
-import type { SceneFrame } from './types'
+import type { SceneCacheCounters, SceneFrame } from './types'
 
 const MAX_SAMPLES = 300
 const MAX_SCROLL_SOURCES = 32
@@ -91,6 +91,12 @@ export function createPerformanceDiagnostics() {
   let pendingScrolls: ScrollObservation[] = []
   let fallbackReasons = new Map<string, number>()
   let deferredReports: ReturnType<typeof detail>[] = []
+  let cacheCounters: SceneCacheCounters = {
+    projectedPlanHits: 0,
+    projectedPlanMisses: 0,
+    projectedCaptureReuses: 0,
+    projectedCaptureMisses: 0,
+  }
 
   function recordValue(name: TimingName, value: number) {
     if (!Number.isFinite(value)) return
@@ -134,6 +140,12 @@ export function createPerformanceDiagnostics() {
     droppedScrollSources = 0
     pendingScrolls = []
     fallbackReasons = new Map()
+    cacheCounters = {
+      projectedPlanHits: 0,
+      projectedPlanMisses: 0,
+      projectedCaptureReuses: 0,
+      projectedCaptureMisses: 0,
+    }
     samples = new Map()
   }
 
@@ -171,6 +183,7 @@ export function createPerformanceDiagnostics() {
       styleEpochMs: summary('styleEpochMs'),
       setSceneMs: summary('setSceneMs'),
       renderSubmitMs: summary('renderSubmitMs'),
+      cache: { ...cacheCounters },
     }
   }
 
@@ -296,6 +309,18 @@ export function createPerformanceDiagnostics() {
       } finally {
         record(name, performance.now() - started)
       }
+    },
+    cache(counters: Partial<SceneCacheCounters> | undefined) {
+      if (!sessionActive || !counters) return
+      const add = (key: keyof SceneCacheCounters) => {
+        const value = counters[key]
+        if (typeof value === 'number' && Number.isFinite(value) && value > 0)
+          cacheCounters[key] += value
+      }
+      add('projectedPlanHits')
+      add('projectedPlanMisses')
+      add('projectedCaptureReuses')
+      add('projectedCaptureMisses')
     },
     dispose() {
       if (timer !== undefined) clearTimeout(timer)

@@ -243,4 +243,47 @@ describe('scene performance diagnostics', () => {
     })
     value.dispose()
   })
+
+  it('accumulates projected cache counters per session and resets them', () => {
+    const value = fixture()
+    value.diagnostics.cache({ projectedPlanHits: 9 })
+    value.setScroll(0, 10)
+    value.diagnostics.onScroll(window)
+    value.diagnostics.startFrame(10)
+    value.diagnostics.cache({
+      projectedPlanHits: 2,
+      projectedPlanMisses: 1,
+      projectedCaptureReuses: 3,
+      projectedCaptureMisses: 1,
+    })
+    value.diagnostics.cache({ projectedPlanHits: 1 })
+    value.diagnostics.endFrame(10, false, false)
+    value.finish()
+
+    expect(value.reports[0]).toMatchObject({
+      cache: {
+        projectedPlanHits: 3,
+        projectedPlanMisses: 1,
+        projectedCaptureReuses: 3,
+        projectedCaptureMisses: 1,
+      },
+    })
+
+    value.setTime(70)
+    value.setScroll(0, 20)
+    value.diagnostics.onScroll(window)
+    value.diagnostics.startFrame(70)
+    value.diagnostics.endFrame(70, false, false)
+    value.finish()
+
+    expect(value.reports[1]).toMatchObject({
+      cache: {
+        projectedPlanHits: 0,
+        projectedPlanMisses: 0,
+        projectedCaptureReuses: 0,
+        projectedCaptureMisses: 0,
+      },
+    })
+    value.dispose()
+  })
 })

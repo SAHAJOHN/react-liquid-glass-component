@@ -14,12 +14,21 @@ describe('accessibility media queries', () => {
     expect(scrollEdgeCss.length).toBeGreaterThan(0)
   })
 
+  it('isolates every glass surface in its own stacking context', () => {
+    const start = glassCss.indexOf(':where(.liquid-glass) {')
+    const end = glassCss.indexOf('}', start)
+    expect(start).toBeGreaterThan(-1)
+    expect(glassCss.slice(start, end)).toContain('isolation: isolate')
+  })
+
   it('makes surfaces opaque and disables backdrop filtering under reduced transparency', () => {
     const block = glassCss.slice(glassCss.indexOf('@media (prefers-reduced-transparency: reduce)'))
     expect(block).toContain('@media (prefers-reduced-transparency: reduce)')
     expect(block).toMatch(/backdrop-filter:\s*none/)
     expect(block).toMatch(/-webkit-backdrop-filter:\s*none/)
-    expect(block).toMatch(/background:\s*light-dark\(rgba\(255, 255, 255, 0\.94\), rgba\(18, 18, 22, 0\.94\)\)/)
+    expect(block).toMatch(
+      /background:\s*light-dark\(rgba\(255, 255, 255, 0\.94\), rgba\(18, 18, 22, 0\.94\)\)/
+    )
   })
 
   it('strengthens borders and removes faint shadows under increased contrast', () => {
@@ -111,18 +120,23 @@ describe('scene accessibility preference recompiles', () => {
     vi.clearAllMocks()
   })
 
-  it('marks the scene dirty when each accessibility preference changes', () => {
-    const tick = () =>
+  it('marks the scene dirty when each accessibility preference changes', async () => {
+    const tick = async () => {
+      // The scene runtime loads lazily; let the import promise settle first.
+      await act(async () => {
+        for (let index = 0; index < 50; index += 1) await Promise.resolve()
+      })
       act(() => {
         const pending = [...callbacks.values()]
         callbacks.clear()
         pending.forEach((callback) => callback(100))
       })
+    }
     const { container } = render(
       createElement(LiquidGlassScene, null, createElement(LiquidGlass, null, 'Pane'))
     )
     expect(container.querySelector('[data-liquid-glass-scene]')).toBeTruthy()
-    tick()
+    await tick()
     const initial = compile.mock.calls.length
     for (const query of [
       '(prefers-reduced-motion: reduce)',
@@ -136,7 +150,7 @@ describe('scene accessibility preference recompiles', () => {
       act(() => {
         for (const listener of listeners.get(query) ?? []) listener()
       })
-      tick()
+      await tick()
       expect(compile.mock.calls.length).toBeGreaterThan(before)
     }
     expect(compile.mock.calls.length).toBeGreaterThan(initial)

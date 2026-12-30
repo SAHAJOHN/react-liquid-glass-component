@@ -15,12 +15,17 @@ describe('LiquidGlassScene', () => {
   const disposeCompiler = vi.fn()
   const draw = vi.fn<(frame: SceneFrame) => boolean>(() => true)
   const setScene = vi.fn()
-  const tick = () =>
+  const tick = async () => {
+    // The scene runtime loads lazily; let the import promise settle first.
+    await act(async () => {
+      for (let index = 0; index < 50; index += 1) await Promise.resolve()
+    })
     act(() => {
       const pending = [...callbacks.values()]
       callbacks.clear()
       pending.forEach((callback) => callback(100))
     })
+  }
 
   beforeEach(() => {
     callbacks = new Map()
@@ -60,7 +65,7 @@ describe('LiquidGlassScene', () => {
     vi.clearAllMocks()
   })
 
-  it('keeps the default canvas pixel budget and allows an explicit higher budget', () => {
+  it('keeps the default canvas pixel budget and allows an explicit higher budget', async () => {
     vi.stubGlobal('innerWidth', 430)
     vi.stubGlobal('innerHeight', 932)
     vi.stubGlobal('devicePixelRatio', 3)
@@ -69,7 +74,7 @@ describe('LiquidGlassScene', () => {
         <LiquidGlass>Pane</LiquidGlass>
       </LiquidGlassScene>
     )
-    tick()
+    await tick()
     expect(draw).toHaveBeenLastCalledWith(
       expect.objectContaining({ pixelRatio: Math.sqrt(2_000_000 / (430 * 932)) })
     )
@@ -79,7 +84,7 @@ describe('LiquidGlassScene', () => {
         <LiquidGlass>Pane</LiquidGlass>
       </LiquidGlassScene>
     )
-    tick()
+    await tick()
     expect(draw).toHaveBeenLastCalledWith(expect.objectContaining({ pixelRatio: 3 }))
     expect(container.firstElementChild).not.toHaveAttribute('maxCanvasPixels')
 
@@ -88,7 +93,7 @@ describe('LiquidGlassScene', () => {
         <LiquidGlass>Pane</LiquidGlass>
       </LiquidGlassScene>
     )
-    tick()
+    await tick()
     expect(draw).toHaveBeenLastCalledWith(
       expect.objectContaining({ pixelRatio: Math.sqrt(1 / (430 * 932)) })
     )
@@ -96,7 +101,7 @@ describe('LiquidGlassScene', () => {
 
   it.each([0, -1, 0.5, Number.NaN, Number.POSITIVE_INFINITY])(
     'uses the safe default pixel budget when given %s',
-    (maxCanvasPixels) => {
+    async (maxCanvasPixels) => {
       vi.stubGlobal('innerWidth', 430)
       vi.stubGlobal('innerHeight', 932)
       vi.stubGlobal('devicePixelRatio', 3)
@@ -105,14 +110,14 @@ describe('LiquidGlassScene', () => {
           <LiquidGlass>Pane</LiquidGlass>
         </LiquidGlassScene>
       )
-      tick()
+      await tick()
       expect(draw).toHaveBeenLastCalledWith(
         expect.objectContaining({ pixelRatio: Math.sqrt(2_000_000 / (430 * 932)) })
       )
     }
   )
 
-  it('keeps the 4096px side limit even when the canvas pixel budget is larger', () => {
+  it('keeps the 4096px side limit even when the canvas pixel budget is larger', async () => {
     vi.stubGlobal('innerWidth', 2000)
     vi.stubGlobal('innerHeight', 1000)
     vi.stubGlobal('devicePixelRatio', 3)
@@ -121,11 +126,11 @@ describe('LiquidGlassScene', () => {
         <LiquidGlass>Pane</LiquidGlass>
       </LiquidGlassScene>
     )
-    tick()
+    await tick()
     expect(draw).toHaveBeenLastCalledWith(expect.objectContaining({ pixelRatio: 4096 / 2000 }))
   })
 
-  it('creates one managed canvas and registers existing LiquidGlass props without capture or markers', () => {
+  it('creates one managed canvas and registers existing LiquidGlass props without capture or markers', async () => {
     const ref = createRef<HTMLDivElement>()
     const onClick = vi.fn()
     const { container, rerender, unmount } = render(
@@ -137,7 +142,7 @@ describe('LiquidGlassScene', () => {
         <LiquidGlass>Another pane</LiquidGlass>
       </LiquidGlassScene>
     )
-    tick()
+    await tick()
     expect(ref.current).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     expect(container.querySelectorAll('canvas')).toHaveLength(1)
     expect(registrations.size).toBe(2)
@@ -163,7 +168,7 @@ describe('LiquidGlassScene', () => {
         </LiquidGlass>
       </LiquidGlassScene>
     )
-    tick()
+    await tick()
     expect(registrations.size).toBe(1)
     expect([...registrations.values()][0]?.displacement).toEqual([-250, -260, -260])
     expect([...registrations.values()][0]?.magnification).toBe(1.25)
@@ -185,7 +190,7 @@ describe('LiquidGlassScene', () => {
         </LiquidGlass>
       </LiquidGlassScene>
     )
-    tick()
+    await tick()
     expect([...registrations.values()][0]).toEqual(
       expect.objectContaining({ thickness: 40, magnification: 1 })
     )
@@ -196,7 +201,7 @@ describe('LiquidGlassScene', () => {
         </LiquidGlass>
       </LiquidGlassScene>
     )
-    tick()
+    await tick()
     expect([...registrations.values()][0]).toEqual(
       expect.objectContaining({ thickness: 40, magnification: 1.2 })
     )
@@ -206,14 +211,14 @@ describe('LiquidGlassScene', () => {
     expect(callbacks.size).toBe(0)
   })
 
-  it('attaches glass-only surfaces to their DOM panes without a viewport overlay', () => {
+  it('attaches glass-only surfaces to their DOM panes without a viewport overlay', async () => {
     const { container, rerender } = render(
       <LiquidGlassScene presentation="glass-only" foreground="attached">
         <header style={{ position: 'fixed' }}><LiquidGlass>Navigation</LiquidGlass></header>
         <article style={{ isolation: 'isolate' }}><LiquidGlass>Card</LiquidGlass></article>
       </LiquidGlassScene>
     )
-    tick()
+    await tick()
     const host = container.querySelector('[data-liquid-glass-scene]')
     const output = container.querySelector('.liquid-glass-scene__canvas')
     expect(host).toHaveAttribute('data-liquid-glass-foreground-mode', 'attached')
@@ -232,24 +237,24 @@ describe('LiquidGlassScene', () => {
         <LiquidGlass refThickness={30}>Card</LiquidGlass>
       </LiquidGlassScene>
     )
-    tick()
+    await tick()
     expect(host).not.toHaveAttribute('data-liquid-glass-scene-ready')
     expect(screen.getByText('Card')).toBeVisible()
 
     rerender(<LiquidGlassScene><LiquidGlass>Card</LiquidGlass></LiquidGlassScene>)
-    tick()
+    await tick()
     expect(host).not.toHaveAttribute('data-liquid-glass-foreground-mode')
     expect(container.querySelector('.liquid-glass__native-layer')).toBeNull()
   })
 
-  it('registers a per-pane layer only for opted-in panes in a layered scene', () => {
+  it('registers a per-pane layer only for opted-in panes in a layered scene', async () => {
     const { container, rerender } = render(
       <LiquidGlassScene foreground="layered">
         <LiquidGlass nativeContent><button>Native</button></LiquidGlass>
         <LiquidGlass>Canvas only</LiquidGlass>
       </LiquidGlassScene>
     )
-    tick()
+    await tick()
     const scene = container.querySelector('[data-liquid-glass-scene]')
     expect(scene).toHaveAttribute('data-liquid-glass-foreground-mode', 'layered')
     expect(scene).not.toHaveAttribute('data-liquid-glass-layered-visible')
@@ -266,13 +271,13 @@ describe('LiquidGlassScene', () => {
         <LiquidGlass nativeContent><button>Native</button></LiquidGlass>
       </LiquidGlassScene>
     )
-    tick()
+    await tick()
     expect(scene).not.toHaveAttribute('data-liquid-glass-foreground-mode')
     expect(container.querySelector('.liquid-glass__native-layer')).toBeNull()
     expect([...registrations.values()].every((entry) => !entry.nativeLayer)).toBe(true)
   })
 
-  it('stops reading a tracked field immediately when its subtree becomes ignored', () => {
+  it('stops reading a tracked field immediately when its subtree becomes ignored', async () => {
     render(
       <LiquidGlassScene>
         <div data-testid="sensitive"><input aria-label="Sensitive input" /></div>
@@ -282,17 +287,17 @@ describe('LiquidGlassScene', () => {
     const input = screen.getByLabelText('Sensitive input')
     if (!(input instanceof HTMLInputElement)) throw new Error('Expected an input')
     result.targets = [{ element: input, rect: { x: 0, y: 0, width: 100, height: 20 }, space: 'document' }]
-    tick()
+    await tick()
 
     const readValue = vi.fn(() => { throw new Error('Ignored field was read') })
     Object.defineProperty(input, 'value', { configurable: true, get: readValue })
     screen.getByTestId('sensitive').setAttribute('data-liquid-glass-ignore', '')
     act(() => window.dispatchEvent(new Event('scroll')))
-    expect(() => tick()).not.toThrow()
+    await expect(tick()).resolves.toBeUndefined()
     expect(readValue).not.toHaveBeenCalled()
   })
 
-  it('shows native layers only after every pane is rendered, and clears them on fallback', () => {
+  it('shows native layers only after every pane is rendered, and clears them on fallback', async () => {
     const { container, rerender } = render(
       <LiquidGlassScene foreground="layered">
         <LiquidGlass nativeContent>Native content</LiquidGlass>
@@ -300,7 +305,7 @@ describe('LiquidGlassScene', () => {
     )
     const scene = container.querySelector('[data-liquid-glass-scene]')
     expect(scene).not.toHaveAttribute('data-liquid-glass-layered-visible')
-    tick()
+    await tick()
     expect(scene).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     expect(scene).toHaveAttribute('data-liquid-glass-layered-visible')
 
@@ -310,13 +315,13 @@ describe('LiquidGlassScene', () => {
         <LiquidGlass nativeContent distortionScale={-200}>Native content</LiquidGlass>
       </LiquidGlassScene>
     )
-    tick()
+    await tick()
     expect(scene).not.toHaveAttribute('data-liquid-glass-layered-visible')
     expect(scene).not.toHaveAttribute('data-liquid-glass-scene-ready')
     expect(screen.getByText('Native content')).toBeVisible()
   })
 
-  it('keeps native HTML visible for unsupported content and recovers after a supported change', () => {
+  it('keeps native HTML visible for unsupported content and recovers after a supported change', async () => {
     result.issues = ['Unsupported test content']
     const onStatusChange = vi.fn()
     const { container, rerender } = render(
@@ -324,7 +329,7 @@ describe('LiquidGlassScene', () => {
         <LiquidGlass>Native content</LiquidGlass>
       </LiquidGlassScene>
     )
-    tick()
+    await tick()
     expect(container.firstChild).not.toHaveAttribute('data-liquid-glass-scene-ready')
     expect(screen.getByText('Native content')).toBeVisible()
     expect(onStatusChange).toHaveBeenLastCalledWith({
@@ -337,12 +342,12 @@ describe('LiquidGlassScene', () => {
         <LiquidGlass distortionScale={-200}>Native content</LiquidGlass>
       </LiquidGlassScene>
     )
-    tick()
+    await tick()
     expect(container.firstChild).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
   })
 
-  it('registers the iOS lens profile without forwarding it as a DOM attribute', () => {
+  it('registers the iOS lens profile without forwarding it as a DOM attribute', async () => {
     const { container } = render(
       <LiquidGlassScene>
         <LiquidGlass lensProfile="ios" lensMaterial="clear">
@@ -350,7 +355,7 @@ describe('LiquidGlassScene', () => {
         </LiquidGlass>
       </LiquidGlassScene>
     )
-    tick()
+    await tick()
     const pane = container.querySelector('.liquid-glass')
     expect(pane).not.toHaveAttribute('lensProfile')
     expect(pane).not.toHaveAttribute('lensMaterial')
@@ -359,7 +364,7 @@ describe('LiquidGlassScene', () => {
     )
   })
 
-  it('registers canonical Studio controls without forwarding them as DOM attributes', () => {
+  it('registers canonical Studio controls without forwarding them as DOM attributes', async () => {
     const { container } = render(
       <LiquidGlassScene>
         <LiquidGlass
@@ -377,7 +382,7 @@ describe('LiquidGlassScene', () => {
         </LiquidGlass>
       </LiquidGlassScene>
     )
-    tick()
+    await tick()
     const pane = container.querySelector('.liquid-glass')
     expect(pane).toHaveStyle({ width: '200px', height: '160px' })
     for (const name of [
@@ -404,18 +409,18 @@ describe('LiquidGlassScene', () => {
     )
   })
 
-  it('reuses the scene on ordinary window scrolling and rebuilds after context restoration', () => {
+  it('reuses the scene on ordinary window scrolling and rebuilds after context restoration', async () => {
     const { container } = render(
       <LiquidGlassScene>
         <LiquidGlass>Content</LiquidGlass>
       </LiquidGlassScene>
     )
-    tick()
+    await tick()
     const initialScenes = setScene.mock.calls.length
     expect(callbacks.size).toBe(0)
     vi.stubGlobal('scrollY', 200)
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(setScene).toHaveBeenCalledTimes(initialScenes)
     expect(draw).toHaveBeenLastCalledWith(expect.objectContaining({ scrollY: 200 }))
     const canvas = container.querySelector('canvas')
@@ -424,12 +429,12 @@ describe('LiquidGlassScene', () => {
     expect(container.firstChild).not.toHaveAttribute('data-liquid-glass-scene-ready')
     expect(callbacks.size).toBe(0)
     act(() => canvas?.dispatchEvent(new Event('webglcontextrestored')))
-    tick()
+    await tick()
     expect(rendererModule.createSceneRenderer).toHaveBeenCalledTimes(2)
     expect(container.firstChild).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
   })
 
-  it('ignores visual viewport events without a layout resize but rebuilds for a real resize', () => {
+  it('ignores visual viewport events without a layout resize but rebuilds for a real resize', async () => {
     const viewport = new EventTarget()
     vi.stubGlobal('visualViewport', viewport)
     render(
@@ -437,16 +442,16 @@ describe('LiquidGlassScene', () => {
         <LiquidGlass>Content</LiquidGlass>
       </LiquidGlassScene>
     )
-    tick()
+    await tick()
     const initialScenes = setScene.mock.calls.length
     const initialDraws = draw.mock.calls.length
     act(() => viewport.dispatchEvent(new Event('resize')))
-    tick()
+    await tick()
     expect(setScene).toHaveBeenCalledTimes(initialScenes)
     expect(draw).toHaveBeenCalledTimes(initialDraws)
     vi.stubGlobal('innerHeight', window.innerHeight - 80)
     act(() => window.dispatchEvent(new Event('resize')))
-    tick()
+    await tick()
     expect(setScene).toHaveBeenCalledTimes(initialScenes + 1)
     expect(draw).toHaveBeenCalledWith(expect.objectContaining({ height: window.innerHeight }))
   })

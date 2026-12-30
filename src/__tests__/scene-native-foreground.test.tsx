@@ -25,12 +25,17 @@ describe('native foreground presentation', () => {
   let frames: Map<number, FrameRequestCallback>
   let nextFrame: number
   let compiled: CompiledScene
-  const tick = () =>
+  const tick = async () => {
+    // The scene runtime loads lazily; let the import promise settle first.
+    await act(async () => {
+      for (let index = 0; index < 50; index += 1) await Promise.resolve()
+    })
     act(() => {
       const pending = [...frames.values()]
       frames.clear()
       pending.forEach((frame) => frame(100))
     })
+  }
 
   beforeEach(() => {
     frames = new Map()
@@ -67,7 +72,7 @@ describe('native foreground presentation', () => {
     vi.useRealTimers()
   })
 
-  function fixture(foreground?: 'native') {
+  async function fixture(foreground?: 'native') {
     const clicked = vi.fn()
     function Fixture() {
       const [nav, setNav] = useState<HTMLElement | null>(null)
@@ -95,13 +100,13 @@ describe('native foreground presentation', () => {
     mockRect(host, { x: 0, y: 0, width: 400, height: 1200 })
     mockRect(nav, { x: 20, y: 700, width: 360, height: 70 })
     mockRect(pane, { x: 20, y: 700, width: 360, height: 70 })
-    tick()
+    await tick()
     return { host, nav, pane, canvas, clicked }
   }
 
-  it('keeps the existing canvas-on-top presentation by default', () => {
+  it('keeps the existing canvas-on-top presentation by default', async () => {
     const accelerate = vi.spyOn(acceleration, 'accelerateScene')
-    const { host, canvas } = fixture()
+    const { host, canvas } = await fixture()
     expect(accelerate).not.toHaveBeenCalled()
     expect(rendererModule.createSceneRenderer).toHaveBeenLastCalledWith(canvas, false)
     expect(host).not.toHaveAttribute('data-liquid-glass-foreground-mode', 'native')
@@ -115,7 +120,7 @@ describe('native foreground presentation', () => {
       ...gl,
       setScene,
     }))
-    const { host, nav, canvas } = fixture('native')
+    const { host, nav, canvas } = await fixture('native')
     expect(rendererModule.createSceneRenderer).toHaveBeenCalledWith(canvas, false)
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     const source = document.createElement('canvas')
@@ -138,14 +143,14 @@ describe('native foreground presentation', () => {
       ],
     }
     await act(async () => nav.before(source))
-    tick()
+    await tick()
     expect(setScene).toHaveBeenLastCalledWith(compiled.scene)
     expect(rendererModule.createSceneRenderer).toHaveBeenCalledOnce()
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
   })
 
-  it('opts into native foreground while retaining a clipped, non-interactive canvas and HTML controls', () => {
-    const { host, canvas, clicked } = fixture('native')
+  it('opts into native foreground while retaining a clipped, non-interactive canvas and HTML controls', async () => {
+    const { host, canvas, clicked } = await fixture('native')
     expect(host).toHaveAttribute('data-liquid-glass-foreground-mode', 'native')
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     expect(canvas.style.zIndex).toBe('0')
@@ -156,24 +161,24 @@ describe('native foreground presentation', () => {
     expect(clicked).toHaveBeenCalledOnce()
   })
 
-  it('preserves the last glass frame and native controls while an asset is pending', () => {
-    const { host, canvas, clicked } = fixture('native')
+  it('preserves the last glass frame and native controls while an asset is pending', async () => {
+    const { host, canvas, clicked } = await fixture('native')
     compiled.issues = ['Image is loading']
     vi.stubGlobal('scrollY', 10)
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(host).toHaveAttribute('data-liquid-glass-scene-pending', 'true')
     expect(canvas.style.opacity).toBe('1')
     fireEvent.click(screen.getByRole('button', { name: 'Native button' }))
     expect(clicked).toHaveBeenCalledOnce()
   })
 
-  it('keeps the HTML control accessible and restores fallback when the renderer cannot present a scene', () => {
-    const { host, canvas, clicked } = fixture('native')
+  it('keeps the HTML control accessible and restores fallback when the renderer cannot present a scene', async () => {
+    const { host, canvas, clicked } = await fixture('native')
     compiled.issues = ['Unsupported test effect']
     vi.stubGlobal('scrollY', 10)
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(host).not.toHaveAttribute('data-liquid-glass-scene-ready')
     expect(canvas.style.opacity).toBe('0')
     expect(screen.getByRole('button', { name: 'Native button' })).toBeVisible()

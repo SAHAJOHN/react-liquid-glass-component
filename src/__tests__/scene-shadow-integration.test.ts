@@ -290,7 +290,7 @@ describe('scene box shadow integration', () => {
     }
   })
 
-  it('places shadows around a managed glass item', () => {
+  it('keeps outer shadows around a managed glass item without the fallback inset rim', () => {
     const { root, box } = fixture()
     vi.mocked(paintBoxShadows).mockReturnValue({ status: 'ready', outer, inset })
     const compiler = createSceneCompiler(() => {})
@@ -309,12 +309,11 @@ describe('scene box shadow integration', () => {
     ])
     const result = compiler.compile(root, glasses, frame, 'white')
     expect(result.issues).toEqual([])
-    expect(result.scene.items.map((item) => item.kind)).toEqual([
-      'sprite',
-      'sprite',
-      'glass',
-      'sprite',
-    ])
+    expect(result.scene.items.map((item) => item.kind)).toEqual(['sprite', 'sprite', 'glass'])
+    expect(result.scene.items[1]).toMatchObject({ kind: 'sprite', bitmap: outer.bitmap })
+    expect(
+      result.scene.items.some((item) => item.kind === 'sprite' && item.bitmap === inset.bitmap)
+    ).toBe(false)
     compiler.dispose()
   })
 })

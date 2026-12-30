@@ -71,12 +71,17 @@ describe('fast path scene integration', () => {
   const setScene = vi.fn()
   const dispose = vi.fn()
   const disposeCompiler = vi.fn()
-  const tick = () =>
+  const tick = async () => {
+    // The scene runtime loads lazily; let the import promise settle first.
+    await act(async () => {
+      for (let index = 0; index < 50; index += 1) await Promise.resolve()
+    })
     act(() => {
       const pending = [...callbacks.values()]
       callbacks.clear()
       pending.forEach((callback) => callback(100))
     })
+  }
   const settleMutations = async (mutate: () => void) => {
     await act(async () => {
       mutate()
@@ -145,7 +150,7 @@ describe('fast path scene integration', () => {
 
   it('ignores inline style mutations and patches glass and clips together on refresh', async () => {
     const { pane, clip } = renderScene()
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(1)
     expect(setScene).toHaveBeenCalled()
     const setSceneCalls = setScene.mock.calls.length
@@ -156,7 +161,7 @@ describe('fast path scene integration', () => {
       pane.style.transform = 'translateX(12px)'
       clip.style.transform = 'translateX(4px)'
     })
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(1)
     expect(setScene).toHaveBeenCalledTimes(setSceneCalls)
 
@@ -173,34 +178,34 @@ describe('fast path scene integration', () => {
     ) as Extract<SceneItem, { kind: 'sprite' }> | undefined
     expect(sprite?.clips?.[0]?.rect).toEqual({ x: 40, y: 70, width: 100, height: 50 })
     expect(sprite?.clips?.[0]?.radius).toBe(25)
-    tick()
+    await tick()
     expect(draw).toHaveBeenCalled()
   })
 
   it('compiles once when an aria attribute outside the ignored style set changes', async () => {
     const { pane } = renderScene()
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(1)
     await settleMutations(() => {
       pane.setAttribute('aria-expanded', 'true')
     })
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(2)
   })
 
   it('falls back to a normal compile when the compiled scene has no fast owner', async () => {
     compile.mockImplementation((root: HTMLElement) => compiledScene(root, { includeOwner: false }))
     const { pane } = renderScene()
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(1)
     act(() => controller?.refresh?.(pane))
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(2)
   })
 
   it('falls back to a normal compile when the fast marker is missing', async () => {
     const { pane } = renderScene()
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(1)
     await settleMutations(() => {
       pane.style.transform = 'translateX(8px)'
@@ -208,16 +213,16 @@ describe('fast path scene integration', () => {
     expect(compile).toHaveBeenCalledTimes(1)
     pane.removeAttribute('data-liquid-glass-fast-pane')
     act(() => controller?.refresh?.(pane))
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(2)
   })
 
-  it('falls back to a normal compile outside the scene presentation', () => {
+  it('falls back to a normal compile outside the scene presentation', async () => {
     const { pane } = renderScene('glass-only')
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(1)
     act(() => controller?.refresh?.(pane))
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(2)
   })
 })

@@ -69,11 +69,12 @@ The compiler can skip a fading group when all its flat paints and shadows miss e
 region. It remeasures the group on scroll. A nested fade inside the glass can use an isolated
 bitmap when there is no intervening mask and the clips can be applied safely.
 
-Arbitrary CSS filters, unsupported combinations of shadows and opacity, unsupported generated
-pseudo-content, URL or complex masks, group transforms and perspective, group color filters,
-`mix-blend-mode`, iframes, closed Shadow DOM, cross-boundary stacking and complex nested clipping
-can trigger fallback. Proven subsets for pseudo content, leaf transforms, open Shadow DOM and
-direct stacking order paint through bounded paths. The original HTML stays visible. `onStatusChange` reports the reasons.
+3D perspective or preserve-3d, rich inline text inside transformed groups, blur or blend combined
+with a group transform, unsupported combinations of shadows and opacity, URL or complex masks,
+iframes, closed Shadow DOM, cross-boundary stacking and complex nested clipping can trigger
+fallback. Proven subsets for pseudo content, leaf transforms, bounded group color filter chains,
+isolated `mix-blend-mode` groups, bounded group 2D transforms, open Shadow DOM and direct stacking
+order paint through bounded paths. The original HTML stays visible. `onStatusChange` reports the reasons.
 Backdrop blur is fail-closed when its Gaussian sampling footprint reaches unavailable viewport
 pixels, and cross-origin media needs CORS.
 
@@ -152,9 +153,11 @@ checks conic sectors, repeating gradient tiles, multiply background blending, co
 fill/stroke/shadow and gradient-clipped text, solid text decorations, clip-path
 inset/circle/ellipse/polygon/path/rect/xywh, radial and multi-layer masks, multiple text shadows,
 image and leaf color filters, border images, dashed borders, list markers, pseudo content, leaf
-transforms, extended backdrop chains, open Shadow DOM, stacking order and fallback checks. The
-local completion record shows 92 checks in Chromium. Final WebKit and Firefox results for the
-new paths stay unverified until the lead browser matrix completes.
+transforms, extended backdrop chains, group color filter chains, blur plus color, destination
+snapshot blend modes, bounded group transforms, open Shadow DOM, stacking order and fallback
+checks. The final verification record is 130 checks in Chromium and 128 in Playwright WebKit
+with zero console errors. Firefox remains unverified because Playwright launch fails with
+`Could not find profile folder`.
 
 ## Verification
 
@@ -187,3 +190,13 @@ attribution details remain in `THIRD_PARTY_NOTICES.md`.
 LIQUID_GLASS_DIST_DIR=.next-preview-check yarn build --webpack
 LIQUID_GLASS_DIST_DIR=.next-preview-check yarn start
 ```
+
+## 3D coverage lab case
+
+`?case=3d-coverage` renders deterministic 3D fixtures: leaf rotateY, matrix3d,
+image, lucide icon, pseudo box, bounded group, blur/color/blend/mask combinations,
+preserve-3d two-plane depth order, backface visibility, perspective-origin, a 3D
+glass pane fallback case, proven fixed/absolute containing-block cases, and
+negative near-plane, singular, over-budget and inner containing-block cases.
+The browser script `web/scripts/verify-3d-coverage.mjs` probes the container and
+managed-scene paths in Chromium and Playwright WebKit (72 checks each).

@@ -8,6 +8,7 @@ import type {
   SceneGlass,
   SceneItem,
   SceneOpacityPaint,
+  SceneProjectedPlane,
   SceneRect,
   SceneRenderer,
 } from './types'
@@ -15,10 +16,18 @@ import { canvasCrop, createCanvasCrop, declaresCanvasFormat, isSrgb8Canvas } fro
 import { createStudioPass } from './studio-pass'
 import { createBackdropPass } from './backdrop-pass'
 import { createSpriteBlurPass } from './sprite-blur-pass'
+import { createGroupFilterPass } from './group-filter-pass'
+import { createGroupBlendPass } from './group-blend-pass'
+import { createGroupTransformPass } from './group-transform-pass'
+import { createProjectedPlanePass, type ProjectedPlaneClip } from './projected-plane-pass'
+import { translateProjectedPlanePlan } from './projected-plane-plan'
+import { isSupportedBackdropOps } from './backdrop-filter'
+import { mixBlendOperation } from './mix-blend-plan'
+import { invertTransform2D, isFiniteTransform2D } from './transform2d'
 import { proveBackdropSampling } from './backdrop-sampling'
 import { samplingRelationToRegions, validSamplingRegion } from './sampling-boundary'
 import { studioSdfSource } from './studio-shader'
-import { MAX_SCENE_CLIPS, packSceneClips, sceneClips } from './clip-stack'
+import { MAX_SCENE_CLIPS, packSceneClips, sceneClips, viewportClip } from './clip-stack'
 import { copyLayerSnapshot, planLayerAtlas, type LayerAtlasSlot } from './layered-snapshot'
 import { compactShader } from '../shader-source'
 
@@ -395,6 +404,13 @@ export function createSceneRenderer(
       pixels: number
     }
     clipComposite?: { framebuffer: WebGLFramebuffer; texture: WebGLTexture; pixels: number }
+    projection?: {
+      framebuffer: WebGLFramebuffer
+      texture: WebGLTexture
+      pixels: number
+      width: number
+      height: number
+    }
   }> = []
   let scene: GlassScene | null = null
   let layeredItems: SceneGlass[] = []
@@ -403,6 +419,10 @@ export function createSceneRenderer(
   let studioPass: ReturnType<typeof createStudioPass> | undefined
   let backdropPass: ReturnType<typeof createBackdropPass> | undefined
   let spriteBlurPass: ReturnType<typeof createSpriteBlurPass> | undefined
+  let groupFilterPass: ReturnType<typeof createGroupFilterPass> | undefined
+  let groupBlendPass: ReturnType<typeof createGroupBlendPass> | undefined
+  let groupTransformPass: ReturnType<typeof createGroupTransformPass> | undefined
+  let projectedPlanePass: ReturnType<typeof createProjectedPlanePass> | undefined
 
   const releaseNestedBackdrop = (target: (typeof nestedTargets)[number]) => {
     if (!target.backdrop) return
@@ -419,14 +439,26 @@ export function createSceneRenderer(
     textures.delete(target.clipComposite.texture)
     delete target.clipComposite
   }
+  const releaseNestedProjection = (target: (typeof nestedTargets)[number]) => {
+    if (!target.projection) return
+    context.deleteFramebuffer(target.projection.framebuffer)
+    context.deleteTexture(target.projection.texture)
+    textures.delete(target.projection.texture)
+    delete target.projection
+  }
   const dispose = () => {
     if (disposed) return
     disposed = true
     nestedTargets.forEach(releaseNestedBackdrop)
     nestedTargets.forEach(releaseNestedClipComposite)
+    nestedTargets.forEach(releaseNestedProjection)
     studioPass?.dispose()
     backdropPass?.dispose()
     spriteBlurPass?.dispose()
+    groupFilterPass?.dispose()
+    groupBlendPass?.dispose()
+    groupTransformPass?.dispose()
+    projectedPlanePass?.dispose()
     for (const texture of textures) context.deleteTexture(texture)
     textures.clear()
     bitmaps.clear()
@@ -541,7 +573,8 @@ export function createSceneRenderer(
           total +
           target.width * target.height +
           (target.backdrop?.pixels ?? 0) +
-          (target.clipComposite?.pixels ?? 0),
+          (target.clipComposite?.pixels ?? 0) +
+          (target.projection?.pixels ?? 0),
         0
       )
     const activeScratchNeeds: Array<{ backdrop: boolean; clip: boolean } | undefined> = []
@@ -804,6 +837,93 @@ export function createSceneRenderer(
       context.drawArrays(context.TRIANGLE_STRIP, 0, 4)
     }
 
+    const renderProjectedPlane = (
+      plan: SceneProjectedPlane,
+      paint: {
+        clip?: SceneClip
+        clips?: readonly SceneClip[]
+        opacity: number
+        space: 'document' | 'viewport'
+      },
+      frame: SceneFrame,
+      texture: WebGLTexture,
+      textureWidth: number,
+      textureHeight: number,
+      destinationFramebuffer: WebGLFramebuffer | null,
+      destinationWidth: number,
+      destinationHeight: number,
+      restore: { width: number; height: number; framebuffer: WebGLFramebuffer | null }
+    ): boolean => {
+      if (!plan.visibleForBackface) return true
+      if (
+        !Number.isFinite(paint.opacity) ||
+        paint.opacity < 0 ||
+        paint.opacity > 1 ||
+        !Number.isFinite(frame.width) ||
+        !Number.isFinite(frame.height) ||
+        frame.width <= 0 ||
+        frame.height <= 0
+      )
+        return false
+      const shifted =
+        paint.space === 'document'
+          ? translateProjectedPlanePlan(plan, -frame.scrollX, -frame.scrollY)
+          : plan
+      if (!shifted) return false
+      const clips: ProjectedPlaneClip[] = sceneClips({
+        clip: paint.clip,
+        clips: paint.clips,
+      } as SceneItem).map((clip) => {
+        const rect = viewportClip(clip, frame)
+        return {
+          rect,
+          radius: clip.radius,
+          ...(clip.roundness !== undefined ? { roundness: clip.roundness } : {}),
+        }
+      })
+      let mask: { texture: WebGLTexture; rect: SceneRect; space: 'local' } | undefined
+      if (shifted.mask) {
+        const entry = bitmaps.get(shifted.mask.bitmap)
+        if (!entry) return false
+        mask = { texture: entry.texture, rect: shifted.mask.rect, space: 'local' }
+      }
+      try {
+        projectedPlanePass ??= createProjectedPlanePass(context)
+        return projectedPlanePass.render({
+          texture,
+          sourceRect: shifted.localBounds,
+          textureWidth,
+          textureHeight,
+          inverseHomography: shifted.inverseHomography,
+          polygons: shifted.clippedPolygons.map((polygon) => polygon.vertices),
+          viewportWidth: frame.width,
+          viewportHeight: frame.height,
+          destinationFramebuffer,
+          destinationWidth,
+          destinationHeight,
+          opacity: paint.opacity,
+          ...(clips.length ? { clips } : {}),
+          ...(mask ? { mask } : {}),
+          maxTextureSize,
+        })
+      } finally {
+        context.useProgram(activeProgram)
+        context.bindBuffer(context.ARRAY_BUFFER, quadBuffer)
+        context.enableVertexAttribArray(position)
+        context.vertexAttribPointer(position, 2, context.FLOAT, false, 0, 0)
+        context.viewport(0, 0, restore.width, restore.height)
+        context.bindFramebuffer(context.FRAMEBUFFER, restore.framebuffer)
+        context.blendEquation(context.FUNC_ADD)
+        context.blendFunc(context.ONE, context.ONE_MINUS_SRC_ALPHA)
+        context.enable(context.BLEND)
+        context.disable(context.SCISSOR_TEST)
+        context.activeTexture(context.TEXTURE1)
+        context.bindTexture(context.TEXTURE_2D, snapshotTexture)
+        context.activeTexture(context.TEXTURE0)
+        context.bindTexture(context.TEXTURE_2D, snapshotTexture)
+      }
+    }
+
     // Present the in-progress scene while it still excludes this pane's own
     // content. A later glass pane still samples that content from the scene
     // framebuffer after the remaining items have been drawn.
@@ -1039,6 +1159,23 @@ export function createSceneRenderer(
         rect.y + rect.height <= 0
       )
         return true
+      if (item.kind === 'sprite' && item.projected) {
+        if (item.blur || (item.brightness !== undefined && item.brightness !== 1)) return false
+        const entry = bitmaps.get(item.bitmap)
+        if (!entry) return false
+        return renderProjectedPlane(
+          item.projected,
+          item,
+          frame,
+          entry.texture,
+          entry.width,
+          entry.height,
+          target,
+          targetWidth,
+          targetHeight,
+          { width: targetWidth, height: targetHeight, framebuffer: target }
+        )
+      }
       if (item.kind === 'sprite' && item.blur) {
         const entry = bitmaps.get(item.bitmap)
         if (!entry) return false
@@ -1197,6 +1334,7 @@ export function createSceneRenderer(
       if (current && (current.width !== width || current.height !== height)) {
         releaseNestedBackdrop(current)
         releaseNestedClipComposite(current)
+        releaseNestedProjection(current)
       }
       const required = () =>
         nestedTargets.reduce(
@@ -1204,7 +1342,8 @@ export function createSceneRenderer(
             pixels +
             (index === depth ? 0 : target.width * target.height) +
             (target.backdrop?.pixels ?? 0) +
-            (target.clipComposite?.pixels ?? 0),
+            (target.clipComposite?.pixels ?? 0) +
+            (target.projection?.pixels ?? 0),
           width * height
         )
       if (!fitNestedBudget(depth, required)) return null
@@ -1361,6 +1500,75 @@ export function createSceneRenderer(
       }
     }
 
+    const ensureNestedProjection = (
+      target: (typeof nestedTargets)[number],
+      width: number,
+      height: number,
+      activeDepth: number
+    ) => {
+      if (
+        !Number.isSafeInteger(width) ||
+        !Number.isSafeInteger(height) ||
+        width <= 0 ||
+        height <= 0 ||
+        width > maxTextureSize ||
+        height > maxTextureSize
+      )
+        return null
+      if (target.projection?.width === width && target.projection.height === height)
+        return target.projection
+      releaseNestedProjection(target)
+      const pixels = width * height
+      if (!Number.isSafeInteger(pixels) || pixels <= 0) return null
+      if (!fitNestedBudget(activeDepth, () => nestedPixels() + pixels)) return null
+      if (nestedPixels() + pixels + spriteBlurTargetPixels > nestedPixelBudget) {
+        spriteBlurPass?.dispose()
+        spriteBlurPass = undefined
+        spriteBlurTargetPixels = 0
+      }
+      const framebuffer = context.createFramebuffer()
+      if (!framebuffer) return null
+      let texture: WebGLTexture | undefined
+      try {
+        texture = createTexture()
+        context.activeTexture(context.TEXTURE0)
+        context.bindTexture(context.TEXTURE_2D, texture)
+        context.texImage2D(
+          context.TEXTURE_2D,
+          0,
+          context.RGBA,
+          width,
+          height,
+          0,
+          context.RGBA,
+          context.UNSIGNED_BYTE,
+          null
+        )
+        context.bindFramebuffer(context.FRAMEBUFFER, framebuffer)
+        context.framebufferTexture2D(
+          context.FRAMEBUFFER,
+          context.COLOR_ATTACHMENT0,
+          context.TEXTURE_2D,
+          texture,
+          0
+        )
+        if (
+          context.checkFramebufferStatus(context.FRAMEBUFFER) !== context.FRAMEBUFFER_COMPLETE ||
+          context.getError() !== context.NO_ERROR
+        )
+          throw new Error('Projection target allocation failed')
+        target.projection = { framebuffer, texture, pixels, width, height }
+        return target.projection
+      } catch {
+        context.deleteFramebuffer(framebuffer)
+        if (texture) {
+          context.deleteTexture(texture)
+          textures.delete(texture)
+        }
+        return null
+      }
+    }
+
     type FilteredPaint = SceneFilteredPaint
     const rebaseFilteredPaint = (
       item: FilteredPaint,
@@ -1423,9 +1631,37 @@ export function createSceneRenderer(
         item.opacity > 1 ||
         item.sigma < 0 ||
         item.rasterScale <= 0 ||
+        (item.filterOps !== undefined &&
+          (!item.filterOps.length || !isSupportedBackdropOps(item.filterOps))) ||
+        (item.blendMode !== undefined &&
+          (item.blendMode === 'normal' || mixBlendOperation(item.blendMode) === null)) ||
+        (item.transform !== undefined &&
+          (item.sigma > 0 ||
+            item.blendMode !== undefined ||
+            !item.transform ||
+            !isFiniteTransform2D(item.transform.matrix) ||
+            invertTransform2D(item.transform.matrix) === null)) ||
+        (item.transform3d !== undefined &&
+          (item.transform !== undefined ||
+            !item.transform3d ||
+            !Array.isArray(item.transform3d.inverseHomography) ||
+            item.transform3d.inverseHomography.length !== 9 ||
+            !item.transform3d.inverseHomography.every(Number.isFinite) ||
+            !Array.isArray(item.transform3d.clippedPolygons) ||
+            item.transform3d.clippedPolygons.length === 0 ||
+            !item.transform3d.localBounds ||
+            ![
+              item.transform3d.localBounds.x,
+              item.transform3d.localBounds.y,
+              item.transform3d.localBounds.width,
+              item.transform3d.localBounds.height,
+            ].every(Number.isFinite) ||
+            item.transform3d.localBounds.width <= 0 ||
+            item.transform3d.localBounds.height <= 0)) ||
         (item.brightness !== undefined && item.brightness !== 1)
       )
         return false
+      if (item.transform3d && !item.transform3d.visibleForBackface) return true
       if (
         item.opacity === 0 ||
         rect.x >= frame.width ||
@@ -1455,6 +1691,11 @@ export function createSceneRenderer(
       const parentWidth = targetWidth
       const parentHeight = targetHeight
       let texture: WebGLTexture | undefined
+      let textureWidth = width
+      let textureHeight = height
+      let blendCompleted = false
+      let transformCompleted = false
+      const expectedTextureRect = item.transform || item.transform3d ? source : rect
       activeScratchNeeds[depth] = {
         backdrop: item.items.some((child) => child.kind === 'backdrop'),
         clip: false,
@@ -1546,34 +1787,168 @@ export function createSceneRenderer(
             if (!drawFlat(child, localFrame, target.framebuffer, undefined, 0, depth)) return false
           } else return false
         }
-        const pixels = estimatedBlurPixels(source.width, source.height, width, height, item.sigma)
-        if (!reserveNestedBlur(pixels, 0, depth)) return false
-        spriteBlurPass ??= createSpriteBlurPass(context, position)
-        const result = spriteBlurPass.render({
-          texture: target.texture,
-          textureWidth: width,
-          textureHeight: height,
-          width: source.width,
-          height: source.height,
-          sigma: item.sigma,
-          rasterScale: item.rasterScale,
-        })
-        if (result.status !== 'ready') return false
-        recordBlur(result)
-        const output = {
-          x: source.x - result.insetX,
-          y: source.y - result.insetY,
-          width: result.width,
-          height: result.height,
+        let output: SceneRect
+        if (item.sigma > 0) {
+          const pixels = estimatedBlurPixels(source.width, source.height, width, height, item.sigma)
+          if (!reserveNestedBlur(pixels, 0, depth)) return false
+          spriteBlurPass ??= createSpriteBlurPass(context, position)
+          const result = spriteBlurPass.render({
+            texture: target.texture,
+            textureWidth: width,
+            textureHeight: height,
+            width: source.width,
+            height: source.height,
+            sigma: item.sigma,
+            rasterScale: item.rasterScale,
+          })
+          if (result.status !== 'ready') return false
+          recordBlur(result)
+          output = {
+            x: source.x - result.insetX,
+            y: source.y - result.insetY,
+            width: result.width,
+            height: result.height,
+          }
+          texture = result.texture
+          textureWidth = result.textureWidth
+          textureHeight = result.textureHeight
+        } else {
+          output = { ...source }
+          texture = target.texture
         }
         if (
           ![output.x, output.y, output.width, output.height].every(Number.isFinite) ||
-          (['x', 'y', 'width', 'height'] as const).some(
-            (key) => Math.abs(output[key] - rect[key]) > 0.0001
-          )
+          (!(item.transform3d && item.sigma > 0) &&
+            (['x', 'y', 'width', 'height'] as const).some(
+              (key) => Math.abs(output[key] - expectedTextureRect[key]) > 0.0001
+            ))
         )
           return false
-        texture = result.texture
+        if (item.filterOps?.length) {
+          if (!texture) return false
+          groupFilterPass ??= createGroupFilterPass(context)
+          const filtered = groupFilterPass.render({
+            texture,
+            width: textureWidth,
+            height: textureHeight,
+            filterOps: item.filterOps,
+          })
+          if (!filtered) return false
+          texture = filtered
+        }
+        if (item.transform3d !== undefined) {
+          if (!texture) return false
+          if (item.blendMode !== undefined) {
+            const projection = ensureNestedProjection(target, parentWidth, parentHeight, depth)
+            if (!projection) return false
+            context.bindFramebuffer(context.FRAMEBUFFER, projection.framebuffer)
+            context.viewport(0, 0, parentWidth, parentHeight)
+            context.disable(context.BLEND)
+            context.disable(context.SCISSOR_TEST)
+            context.clearColor(0, 0, 0, 0)
+            context.clear(context.COLOR_BUFFER_BIT)
+            if (
+              !renderProjectedPlane(
+                item.transform3d,
+                item,
+                frame,
+                texture,
+                textureWidth,
+                textureHeight,
+                projection.framebuffer,
+                parentWidth,
+                parentHeight,
+                { width: parentWidth, height: parentHeight, framebuffer: parentFramebuffer }
+              )
+            )
+              return false
+            groupBlendPass ??= createGroupBlendPass(context)
+            const blended = groupBlendPass.render({
+              groupTexture: projection.texture,
+              groupWidth: parentWidth,
+              groupHeight: parentHeight,
+              destinationFramebuffer: parentFramebuffer,
+              destinationWidth: parentWidth,
+              destinationHeight: parentHeight,
+              rect: { x: 0, y: 0, width: frame.width, height: frame.height },
+              viewportWidth: frame.width,
+              viewportHeight: frame.height,
+              mode: item.blendMode,
+              opacity: 1,
+              maxTextureSize,
+            })
+            if (!blended) return false
+            blendCompleted = true
+          } else {
+            if (
+              !renderProjectedPlane(
+                item.transform3d,
+                item,
+                frame,
+                texture,
+                textureWidth,
+                textureHeight,
+                parentFramebuffer,
+                parentWidth,
+                parentHeight,
+                { width: parentWidth, height: parentHeight, framebuffer: parentFramebuffer }
+              )
+            )
+              return false
+            transformCompleted = true
+          }
+        }
+        if (item.blendMode !== undefined && item.transform3d === undefined) {
+          if (!texture) return false
+          const clips = sceneClips(item).map((clip) => ({
+            ...clip,
+            rect: viewportRect(clip.rect, clip.space, frame),
+            space: 'viewport' as const,
+          }))
+          groupBlendPass ??= createGroupBlendPass(context)
+          const blended = groupBlendPass.render({
+            groupTexture: texture,
+            groupWidth: textureWidth,
+            groupHeight: textureHeight,
+            destinationFramebuffer: parentFramebuffer,
+            destinationWidth: parentWidth,
+            destinationHeight: parentHeight,
+            rect,
+            viewportWidth: frame.width,
+            viewportHeight: frame.height,
+            mode: item.blendMode,
+            opacity: item.opacity,
+            ...(clips.length ? { clips } : {}),
+            maxTextureSize,
+          })
+          if (!blended) return false
+          blendCompleted = true
+        }
+        if (item.transform !== undefined) {
+          if (!texture) return false
+          const clips = sceneClips(item).map((clip) => ({
+            ...clip,
+            rect: viewportRect(clip.rect, clip.space, frame),
+            space: 'viewport' as const,
+          }))
+          groupTransformPass ??= createGroupTransformPass(context)
+          const transformed = groupTransformPass.render({
+            texture,
+            sourceRect: source,
+            targetRect: rect,
+            matrix: item.transform.matrix,
+            destinationFramebuffer: parentFramebuffer,
+            destinationWidth: parentWidth,
+            destinationHeight: parentHeight,
+            viewportWidth: frame.width,
+            viewportHeight: frame.height,
+            opacity: item.opacity,
+            ...(clips.length ? { clips } : {}),
+            maxTextureSize,
+          })
+          if (!transformed) return false
+          transformCompleted = true
+        }
       } finally {
         activeScratchNeeds[depth] = undefined
         targetWidth = parentWidth
@@ -1601,6 +1976,7 @@ export function createSceneRenderer(
         context.bindTexture(context.TEXTURE_2D, snapshotTexture)
       }
       if (!texture) return false
+      if (blendCompleted || transformCompleted) return true
       if (!setClip(item, frame)) return true
       drawSprite(texture, rect)
       return true
@@ -1873,6 +2249,8 @@ export function createSceneRenderer(
           const collect = (item: SceneItem, nested = false, depth = 0): void => {
             if (item.kind === 'filtered-group' || item.kind === 'clip-group') {
               requiredNestedDepth = Math.max(requiredNestedDepth, depth + 1)
+              if (item.kind === 'filtered-group' && item.transform3d?.mask)
+                addBitmap(item.transform3d.mask.bitmap)
               if (item.kind === 'clip-group') clipDepths.add(depth)
               for (const child of item.items) collect(child, true, depth + 1)
               return
@@ -1883,9 +2261,10 @@ export function createSceneRenderer(
               for (const child of item.items) collect(child, true)
               return
             }
-            if (item.kind === 'sprite')
+            if (item.kind === 'sprite') {
               addBitmap(item.bitmap, item.revision, nested || item.blur ? undefined : item)
-            else if (item.kind === 'backdrop') addBitmap(item.bitmap)
+              if (item.projected?.mask) addBitmap(item.projected.mask.bitmap)
+            } else if (item.kind === 'backdrop') addBitmap(item.bitmap)
             if (item.kind === 'media') {
               nextMedia.add(item.source)
               if (item.source instanceof HTMLCanvasElement) {

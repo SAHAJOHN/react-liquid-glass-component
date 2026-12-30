@@ -430,6 +430,156 @@ const LabStyled = styled.main`
     transform-origin: center;
   }
 
+  .lab__css-coverage-group-filter {
+    background: #0f172a;
+  }
+
+  .lab__css-coverage-group-filter-child {
+    position: absolute;
+    left: 48px;
+    top: 24px;
+    width: 224px;
+    height: 72px;
+    background: #2563eb;
+    filter: grayscale(1) contrast(0.5);
+  }
+
+  .lab__css-coverage-group-filter-inner {
+    position: absolute;
+    left: 24px;
+    top: 16px;
+    width: 96px;
+    height: 40px;
+    background: #e11d48;
+  }
+
+  .lab__css-coverage-group-blur-filter {
+    background: #0f172a;
+  }
+
+  .lab__css-coverage-group-blur-filter-child {
+    position: absolute;
+    left: 48px;
+    top: 24px;
+    width: 224px;
+    height: 72px;
+    background: #2563eb;
+    filter: blur(2px) grayscale(1);
+  }
+
+  .lab__css-coverage-group-blur-filter-inner {
+    position: absolute;
+    left: 24px;
+    top: 16px;
+    width: 96px;
+    height: 40px;
+    background: #e11d48;
+  }
+
+  .lab__css-coverage-isolated-blend {
+    isolation: isolate;
+    background: linear-gradient(90deg, #38bdf8 0 50%, #facc15 50% 100%);
+  }
+
+  .lab__css-coverage-isolated-blend-leaf {
+    position: absolute;
+    left: 104px;
+    top: 24px;
+    width: 112px;
+    height: 72px;
+    border-radius: 10px;
+    background: #e11d48;
+    mix-blend-mode: multiply;
+  }
+
+  .lab__css-coverage-blend-unisolated {
+    background: linear-gradient(90deg, #38bdf8 0 50%, #facc15 50% 100%);
+  }
+
+  .lab__css-coverage-blend-unisolated-leaf {
+    position: absolute;
+    left: 104px;
+    top: 24px;
+    width: 112px;
+    height: 72px;
+    border-radius: 10px;
+    background: #e11d48;
+    mix-blend-mode: multiply;
+  }
+
+  .lab__css-coverage-blend-card {
+    background: #0f172a;
+  }
+
+  .lab__css-coverage-blend-card-body {
+    position: absolute;
+    left: 32px;
+    top: 16px;
+    width: 256px;
+    height: 88px;
+    isolation: isolate;
+    border-radius: 10px;
+    background: #2563eb;
+  }
+
+  .lab__css-coverage-blend-card-child {
+    position: absolute;
+    left: 24px;
+    top: 16px;
+    width: 208px;
+    height: 56px;
+    background: #facc15;
+    mix-blend-mode: screen;
+  }
+
+  .lab__css-coverage-group-transform {
+    background: #0f172a;
+  }
+
+  .lab__css-coverage-group-transform-child {
+    position: absolute;
+    left: 60px;
+    top: 24px;
+    width: 200px;
+    height: 72px;
+    background: #22c55e;
+    transform: rotate(-8deg);
+    transform-origin: center;
+  }
+
+  .lab__css-coverage-group-transform-inner {
+    position: absolute;
+    left: 20px;
+    top: 16px;
+    width: 72px;
+    height: 40px;
+    background: #e11d48;
+  }
+
+  .lab__css-coverage-group-perspective {
+    background: #0f172a;
+  }
+
+  .lab__css-coverage-group-perspective-child {
+    position: absolute;
+    left: 60px;
+    top: 24px;
+    width: 200px;
+    height: 72px;
+    background: #22c55e;
+    perspective: 400px;
+    transform: rotateY(14deg);
+  }
+
+  .lab__css-coverage-group-perspective-inner {
+    position: absolute;
+    left: 20px;
+    top: 16px;
+    width: 72px;
+    height: 40px;
+    background: #e11d48;
+  }
+
   .lab__css-coverage-container-overflow {
     background: linear-gradient(90deg, #0ea5e9 0%, #7c3aed 100%);
   }
@@ -540,6 +690,249 @@ const LabStyled = styled.main`
     border-radius: 8px;
     background: #facc15;
     z-index: 2;
+  }
+
+  .lab__three-d-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 20px;
+    max-width: 1120px;
+    margin-top: 24px;
+  }
+
+  .lab__three-d-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .lab__three-d-caption {
+    margin: 0;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.78);
+  }
+
+  .lab__three-d-stage {
+    position: relative;
+    width: 180px;
+    height: 150px;
+    box-sizing: border-box;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    border-radius: 12px;
+    background: #1e293b;
+  }
+
+  .lab__three-d-perspective {
+    perspective: 400px;
+  }
+
+  .lab__three-d-perspective-origin {
+    perspective: 400px;
+    perspective-origin: 0px 0px;
+  }
+
+  .lab__three-d-preserve-stage {
+    perspective: 600px;
+  }
+
+  .lab__three-d-box,
+  .lab__three-d-image,
+  .lab__three-d-icon-wrap,
+  .lab__three-d-group,
+  .lab__three-d-blur-group,
+  .lab__three-d-blend-group,
+  .lab__three-d-clipped-group,
+  .lab__three-d-mask-group,
+  .lab__three-d-backface,
+  .lab__three-d-origin-box {
+    position: absolute;
+    left: 50px;
+    top: 35px;
+    width: 80px;
+    height: 80px;
+    background: #2563eb;
+  }
+
+  .lab__three-d-leaf-rotate-y {
+    transform: rotateY(24deg);
+  }
+
+  .lab__three-d-leaf-matrix3d {
+    transform: matrix3d(1, 0, 0, 0, 0, 0.94, 0.342, 0, 0, -0.342, 0.94, 0, 0, 0, 24, 1);
+  }
+  .lab__three-d-leaf-image {
+    object-fit: fill;
+    transform: rotateY(22deg);
+  }
+
+  .lab__three-d-icon-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    color: #22c55e;
+    transform: rotateY(22deg);
+  }
+
+  .lab__three-d-pseudo-host {
+    position: absolute;
+    inset: 0;
+    perspective: 400px;
+  }
+
+  .lab__three-d-pseudo-host::before {
+    content: '';
+    position: absolute;
+    left: 50px;
+    top: 35px;
+    width: 80px;
+    height: 80px;
+    background: #2563eb;
+    transform: rotateY(30deg);
+  }
+
+  .lab__three-d-group {
+    transform: rotateY(24deg);
+  }
+
+  .lab__three-d-group-child {
+    position: absolute;
+    left: 20px;
+    top: 20px;
+    width: 40px;
+    height: 40px;
+    background: #22c55e;
+  }
+
+  .lab__three-d-blur-group {
+    filter: blur(3px);
+    transform: rotateY(22deg);
+  }
+
+  .lab__three-d-blend-stage {
+    background: #ff0000;
+    isolation: isolate;
+  }
+
+  .lab__three-d-blend-group {
+    background: #0000ff;
+    mix-blend-mode: multiply;
+    transform: rotateY(22deg);
+  }
+
+  .lab__three-d-clip-host {
+    position: absolute;
+    left: 26px;
+    top: 18px;
+    width: 128px;
+    height: 112px;
+    overflow: hidden;
+    border-radius: 16px;
+  }
+
+  .lab__three-d-clipped-group {
+    left: 44px;
+    top: 18px;
+    transform: rotateY(24deg) translateZ(20px);
+  }
+
+  .lab__three-d-mask-group {
+    background: #2563eb;
+    transform: rotateY(22deg);
+    -webkit-mask-image: linear-gradient(90deg, #000 0 55%, transparent 55%);
+    mask-image: linear-gradient(90deg, #000 0 55%, transparent 55%);
+  }
+  .lab__three-d-preserve {
+    position: absolute;
+    inset: 0;
+    transform-style: preserve-3d;
+  }
+
+  .lab__three-d-plane {
+    position: absolute;
+    left: 50px;
+    top: 35px;
+    width: 80px;
+    height: 80px;
+  }
+
+  .lab__three-d-plane-near {
+    background: #22c55e;
+    transform: translateZ(40px) rotateY(16deg);
+  }
+
+  .lab__three-d-plane-far {
+    background: #ef4444;
+    transform: translateZ(-40px) rotateY(-16deg);
+  }
+
+  .lab__three-d-backface-visible {
+    left: 22px;
+    background: #22c55e;
+    transform: rotateY(0deg);
+  }
+
+  .lab__three-d-backface-hidden {
+    left: 78px;
+    background: #2563eb;
+    transform: rotateY(180deg);
+    backface-visibility: hidden;
+  }
+
+  .lab__three-d-origin-box {
+    transform: translateZ(60px) rotateY(18deg);
+  }
+  .lab__three-d-singular {
+    position: absolute;
+    left: 50px;
+    top: 35px;
+    width: 80px;
+    height: 80px;
+    background: #2563eb;
+    transform: scale3d(0, 0, 1);
+  }
+
+  .lab__three-d-overbudget {
+    position: absolute;
+    left: 50px;
+    top: 35px;
+    width: 80px;
+    height: 80px;
+    background: #2563eb;
+    transform: scale3d(80, 80, 1);
+  }
+
+  .lab__three-d-near {
+    position: absolute;
+    left: 50px;
+    top: 35px;
+    width: 80px;
+    height: 80px;
+    background: #2563eb;
+    transform: translateZ(150px) rotateY(24deg);
+  }
+
+  .lab__three-d-near-stage {
+    perspective: 150px;
+  }
+
+  .lab__three-d-glass-scene {
+    width: 180px;
+    height: 150px;
+    overflow: hidden;
+    border-radius: 12px;
+  }
+
+  .lab__three-d-glass-content {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(120deg, #f59e0b 0%, #7c3aed 55%, #0ea5e9 100%);
+  }
+
+  .lab__three-d-glass-pane {
+    transform: perspective(500px) rotateY(14deg);
   }
 
   .lab__actions {
@@ -1165,6 +1558,79 @@ function CssCoverageLab() {
           </div>
         </div>
         <div>
+          <p className="lab__css-coverage-caption">Group filter</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-group-filter"
+            data-testid="css-coverage-group-filter"
+          >
+            <div className="lab__css-coverage-group-filter-child">
+              <div className="lab__css-coverage-group-filter-inner" />
+            </div>
+          </div>
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">Blur plus color</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-group-blur-filter"
+            data-testid="css-coverage-group-blur-filter"
+          >
+            <div className="lab__css-coverage-group-blur-filter-child">
+              <div className="lab__css-coverage-group-blur-filter-inner" />
+            </div>
+          </div>
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">Isolated blend</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-isolated-blend"
+            data-testid="css-coverage-isolated-blend"
+          >
+            <div className="lab__css-coverage-isolated-blend-leaf" />
+          </div>
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">Unisolated blend</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-blend-unisolated"
+            data-testid="css-coverage-blend-unisolated"
+          >
+            <div className="lab__css-coverage-blend-unisolated-leaf" />
+          </div>
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">Blend card</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-blend-card"
+            data-testid="css-coverage-blend-card"
+          >
+            <div className="lab__css-coverage-blend-card-body">
+              <div className="lab__css-coverage-blend-card-child" />
+            </div>
+          </div>
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">Group transform</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-group-transform"
+            data-testid="css-coverage-group-transform"
+          >
+            <div className="lab__css-coverage-group-transform-child">
+              <div className="lab__css-coverage-group-transform-inner" />
+            </div>
+          </div>
+        </div>
+        <div>
+          <p className="lab__css-coverage-caption">Perspective group</p>
+          <div
+            className="lab__css-coverage-fixture lab__css-coverage-group-perspective"
+            data-testid="css-coverage-group-perspective"
+          >
+            <div className="lab__css-coverage-group-perspective-child">
+              <div className="lab__css-coverage-group-perspective-inner" />
+            </div>
+          </div>
+        </div>
+        <div>
           <p className="lab__css-coverage-caption">Container overflow</p>
           <div
             className="lab__css-coverage-fixture lab__css-coverage-container-overflow"
@@ -1206,6 +1672,148 @@ function CssCoverageLab() {
             <div className="lab__css-coverage-stacking-back" />
             <div className="lab__css-coverage-stacking-front" />
             <div className="lab__css-coverage-stacking-middle" />
+          </div>
+        </div>
+      </div>
+    </LabStyled>
+  )
+}
+
+function ThreeDCoverageLab() {
+  const imageSource =
+    'data:image/svg+xml,' +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="40" height="80" fill="#22c55e"/><rect x="40" width="40" height="80" fill="#2563eb"/></svg>'
+    )
+  return (
+    <LabStyled>
+      <h1 className="lab__title">3D coverage fixture</h1>
+      <p className="lab__hint">
+        Deterministic CSS 3D leaf, group, preserve-3d, backface, perspective-origin, glass and
+        negative fixtures.
+      </p>
+      <div className="lab__three-d-grid">
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Leaf rotateY</p>
+          <div className="lab__three-d-stage lab__three-d-perspective" data-testid="3d-stage-leaf-rotate-y">
+            <div className="lab__three-d-box lab__three-d-leaf-rotate-y" data-testid="3d-leaf-rotate-y" />
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Leaf matrix3d</p>
+          <div className="lab__three-d-stage lab__three-d-perspective" data-testid="3d-stage-leaf-matrix3d">
+            <div className="lab__three-d-box lab__three-d-leaf-matrix3d" data-testid="3d-leaf-matrix3d" />
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Leaf image</p>
+          <div className="lab__three-d-stage lab__three-d-perspective" data-testid="3d-stage-leaf-image">
+            <img alt="" className="lab__three-d-image lab__three-d-leaf-image" data-testid="3d-leaf-image" src={imageSource} />
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Leaf icon</p>
+          <div className="lab__three-d-stage lab__three-d-perspective" data-testid="3d-stage-leaf-icon">
+            <span className="lab__three-d-icon-wrap" data-testid="3d-leaf-icon">
+              <Eye aria-hidden="true" className="lucide" width={64} height={64} />
+            </span>
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Pseudo box</p>
+          <div className="lab__three-d-stage" data-testid="3d-stage-leaf-pseudo">
+            <div className="lab__three-d-pseudo-host" data-testid="3d-leaf-pseudo" />
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Bounded group</p>
+          <div className="lab__three-d-stage lab__three-d-perspective" data-testid="3d-stage-group">
+            <div className="lab__three-d-group" data-testid="3d-group">
+              <div className="lab__three-d-group-child" />
+            </div>
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Group blur + 3D</p>
+          <div className="lab__three-d-stage lab__three-d-perspective" data-testid="3d-stage-group-blur">
+            <div className="lab__three-d-blur-group" data-testid="3d-group-blur">
+              <div className="lab__three-d-group-child" />
+            </div>
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Group blend + 3D</p>
+          <div className="lab__three-d-stage lab__three-d-perspective lab__three-d-blend-stage" data-testid="3d-stage-group-blend">
+            <div className="lab__three-d-blend-group" data-testid="3d-group-blend">
+              <div className="lab__three-d-group-child" />
+            </div>
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Clipped group</p>
+          <div className="lab__three-d-stage lab__three-d-perspective" data-testid="3d-stage-group-clip">
+            <div className="lab__three-d-clip-host">
+              <div className="lab__three-d-group lab__three-d-clipped-group" data-testid="3d-group-clip">
+                <div className="lab__three-d-group-child" />
+              </div>
+            </div>
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Masked group</p>
+          <div className="lab__three-d-stage lab__three-d-perspective" data-testid="3d-stage-group-mask">
+            <div className="lab__three-d-mask-group" data-testid="3d-group-mask" />
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Preserve-3d planes</p>
+          <div className="lab__three-d-stage lab__three-d-preserve-stage" data-testid="3d-stage-preserve">
+            <div className="lab__three-d-preserve" data-testid="3d-preserve">
+              <div className="lab__three-d-plane lab__three-d-plane-near" data-testid="3d-preserve-near" />
+              <div className="lab__three-d-plane lab__three-d-plane-far" data-testid="3d-preserve-far" />
+            </div>
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Backface</p>
+          <div className="lab__three-d-stage lab__three-d-perspective" data-testid="3d-stage-backface">
+            <div className="lab__three-d-backface lab__three-d-backface-visible" data-testid="3d-backface-visible" />
+            <div className="lab__three-d-backface lab__three-d-backface-hidden" data-testid="3d-backface-hidden" />
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Perspective origin</p>
+          <div className="lab__three-d-stage lab__three-d-perspective-origin" data-testid="3d-stage-origin">
+            <div className="lab__three-d-origin-box" data-testid="3d-perspective-origin" />
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">3D glass pane</p>
+          <div data-testid="3d-glass">
+            <LiquidGlassScene background="#0f172a" className="lab__three-d-glass-scene">
+              <div className="lab__three-d-glass-content" />
+              <LiquidGlass {...GLASS_STUDIO_DEFAULTS} shapeRadius={70} className="lab__three-d-glass-pane">
+                3D glass
+              </LiquidGlass>
+            </LiquidGlassScene>
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Negative near plane</p>
+          <div className="lab__three-d-stage lab__three-d-near-stage" data-testid="3d-stage-negative-near">
+            <div className="lab__three-d-near" data-testid="3d-negative-near" />
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Negative singular</p>
+          <div className="lab__three-d-stage lab__three-d-perspective" data-testid="3d-stage-negative-singular">
+            <div className="lab__three-d-singular" data-testid="3d-negative-singular" />
+          </div>
+        </div>
+        <div className="lab__three-d-card">
+          <p className="lab__three-d-caption">Negative overbudget</p>
+          <div className="lab__three-d-stage lab__three-d-perspective" data-testid="3d-stage-negative-overbudget">
+            <div className="lab__three-d-overbudget" data-testid="3d-negative-overbudget" />
           </div>
         </div>
       </div>
@@ -1511,6 +2119,7 @@ function LabContent() {
   if (view === 'canvas') return <CanvasLab />
   if (view === 'container') return <ContainerLab />
   if (view === 'css-coverage') return <CssCoverageLab />
+  if (view === '3d-coverage') return <ThreeDCoverageLab />
   if (view === 'video') return <VideoLab />
   if (view === 'compare') return <CompareLab />
   return <ControlsLab />

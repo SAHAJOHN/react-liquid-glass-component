@@ -153,8 +153,8 @@ These props apply when `LiquidGlass` is outside a `LiquidGlassScene`.
   `backdrop-filter` chains, a proven open Shadow DOM subset, and proven direct stacking order.
   Leaf color filters paint only when a Canvas 2D pixel-change capability probe proves the
   browser filter changes pixels. Static canvas and video media support `object-fit: none` and
-  `scale-down` with pixel and keyword `object-position`. Group color filters, `mix-blend-mode`,
-  group transforms, 3D transforms, URL or complex masks, border-image `round` or `space`
+  `scale-down` with pixel and keyword `object-position`. 3D transforms, rich inline text inside transformed groups,
+  blur or blend combined with group transforms, URL or complex masks, border-image `round` or `space`
   repeats, custom markers and counters, rich inline text, unsupported decorations, live media
   `none` or `scale-down` fitting and live length positions, closed Shadow DOM, cross-boundary
   stacking, iframes, object and embed content, and active editing controls fall back to the own
@@ -164,7 +164,10 @@ These props apply when `LiquidGlass` is outside a `LiquidGlassScene`.
   region-aware sampling. Proven paint over budget refuses compilation instead of clipping
   silently. Unproven paint keeps the border-box compile. Use `LiquidGlassScene` for content
   outside the supported compiler contract or snapshot limits. Multiple panes over one container
-  share one compile and snapshot render.
+  share one compile and snapshot render. Standalone media optics samples only the marked backdrop
+  box: keep transformed or scaled standalone panes inside that box (including drag and lift
+  margins), or enlarge the marked backdrop to cover their maximum bounds. Pixels outside the
+  source lose refraction and show a cut edge.
 - Mode classes are `.liquid-glass--svg`, `.liquid-glass--media` and `.liquid-glass--fallback`;
   the WebGL canvas only becomes visible when rendering succeeds (`.liquid-glass--webgl`).
 - Standalone glass has no html2canvas path and performs no full-page DOM capture.
@@ -458,7 +461,11 @@ the backing size stays aligned and within the existing dimension and pixel limit
 or SVG `foreignObject` are unavailable, or if raster verification fails, the normal fallback
 remains active.
 
-The scene has limited backdrop-filter support. It can compose an empty element with one alpha
+The scene composes bounded group color filters, destination-snapshot `mix-blend-mode` groups
+through a WebGL destination snapshot pass, and bounded group 2D transforms through a
+matrix-aware inverse-sampling pass. ESM builds load the scene compiler/renderer and container
+capture behind browser-only dynamic imports while the CSS background fast path stays
+synchronous. The scene has limited backdrop-filter support. It can compose an empty element with one alpha
 `linear-gradient()` mask, and a uniform-radius card with `backdrop-filter: blur(...)`, when the
 element has safe geometry and no unsupported backdrop-root ancestor. Backdrop blur may be followed
 by up to eight ordered color operations within parser bounds. Supported operations are
@@ -804,3 +811,36 @@ Marker contracts:
   clipped control row let `scene.refresh` patch geometry, optics and clip rectangles without a
   scene compile in regular scene presentation. Unsupported presentations or missing compiled
   owners fall back to a normal dirty compile.
+
+## CSS 3D transforms in managed scenes and containers
+
+`LiquidGlassScene` and `createContainerCapture` compile static CSS 3D matrices
+through the shared projected-plane renderer. Supported inputs include 3D leaf
+boxes, images, lucide icons, pseudo boxes, bounded groups with blur/color/blend/
+clip/mask combinations, `perspective`, `perspective-origin`, 3D transform-origin,
+`backface-visibility`, and depth-sorted `preserve-3d` planes.
+
+Proven fixed and absolute containing blocks inside perspective roots and
+projected groups are supported: fixed descendants anchored to the 3D group root
+or fixed leaves under a perspective root paint inside the projected snapshot.
+Containing-block proofs check ancestor containing-block creators, offset-parent
+chains, capture-root containment and node budgets; inner fixed containing blocks
+and unanchored fixed 3D roots keep native fallback.
+
+Unsupported 3D cases keep the existing fallback contract and native DOM: near-
+plane crossing outside the bounded clip window or over budget, singular/non-finite
+matrices, over-budget AABBs, 3D transformed glass panes, live media, URL/complex
+masks, rich inline text, active controls, closed shadow roots, fixed or absolute
+placement without a proven containing block inside the capture, escaping
+stacking, intersecting preserve-3d plane pairs (detected and rejected),
+preserve-3d containers with their own paint, and coplanar slicing (not shipped).
+Near-plane crossing polygons are clipped to a bounded scene window before budget
+checks, and nested preserve-3d intermediate transforms compose into child planes.
+
+Projected plane computations and reusable isolated 3D captures are cached per
+compiler by stable value keys (bounds, matrix, perspective, parent matrix, clip,
+raster scale, backface and budgets); DOM mutations change the key or repaint
+through existing style keys. Optional `?glassPerf=1` diagnostics report
+`cache.projectedPlanHits`, `cache.projectedPlanMisses`,
+`cache.projectedCaptureReuses` and `cache.projectedCaptureMisses` without
+thresholds.

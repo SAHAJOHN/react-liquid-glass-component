@@ -26,12 +26,17 @@ describe('glass-only scene presentation', () => {
   let nextId: number
   let result: CompiledScene
   const renderFrame = vi.fn(() => true)
-  const tick = () =>
+  const tick = async () => {
+    // The scene runtime loads lazily; let the import promise settle first.
+    await act(async () => {
+      for (let index = 0; index < 50; index += 1) await Promise.resolve()
+    })
     act(() => {
       const pending = [...callbacks.values()]
       callbacks.clear()
       pending.forEach((callback) => callback(100))
     })
+  }
 
   beforeEach(() => {
     callbacks = new Map()
@@ -73,7 +78,7 @@ describe('glass-only scene presentation', () => {
     vi.useRealTimers()
   })
 
-  it('opts into partial viewport clipping and recovers after the pane returns', () => {
+  it('opts into partial viewport clipping and recovers after the pane returns', async () => {
     vi.stubGlobal('scrollY', 0)
     for (const [key, value] of Object.entries({
       scrollHeight: 1200,
@@ -107,7 +112,7 @@ describe('glass-only scene presentation', () => {
     mockRect(host, { x: 0, y: -100, width: 400, height: 1200 })
     mockRect(nav, { x: 20, y: 20, width: 360, height: 70 })
     mockRect(pane, { x: 20, y: 20, width: 360, height: 70 })
-    tick()
+    await tick()
     expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
     expect(host).not.toHaveAttribute('allowViewportClip')
 
@@ -115,7 +120,7 @@ describe('glass-only scene presentation', () => {
     mockRect(nav, { x: 20, y: -20, width: 360, height: 70 })
     mockRect(pane, { x: 20, y: -20, width: 360, height: 70 })
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
     expect(canvas.style.opacity).toBe('1')
     expect(canvas.style.clipPath).toBe('inset(-20px 20px 750px 20px round 35px)')
@@ -124,7 +129,7 @@ describe('glass-only scene presentation', () => {
     mockRect(nav, { x: 20, y: -70, width: 360, height: 70 })
     mockRect(pane, { x: 20, y: -70, width: 360, height: 70 })
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(onStatusChange).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'fallback' }))
     expect(canvas.style.opacity).toBe('0')
 
@@ -132,12 +137,12 @@ describe('glass-only scene presentation', () => {
     mockRect(nav, { x: 20, y: -20, width: 360, height: 70 })
     mockRect(pane, { x: 20, y: -20, width: 360, height: 70 })
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
     expect(canvas.style.opacity).toBe('1')
   })
 
-  it('keeps the existing fallback while the visual viewport is reduced or offset', () => {
+  it('keeps the existing fallback while the visual viewport is reduced or offset', async () => {
     vi.stubGlobal('scrollY', 0)
     const visualViewport = Object.assign(new EventTarget(), {
       width: 400,
@@ -172,30 +177,30 @@ describe('glass-only scene presentation', () => {
     mockRect(host, { x: 0, y: -100, width: 400, height: 1200 })
     mockRect(nav, { x: 20, y: -20, width: 360, height: 70 })
     mockRect(pane, { x: 20, y: -20, width: 360, height: 70 })
-    tick()
+    await tick()
     expect(onStatusChange).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'fallback' }))
     expect(canvas.style.opacity).toBe('0')
 
     visualViewport.height = 800
     visualViewport.offsetTop = 10
     act(() => visualViewport.dispatchEvent(new Event('resize')))
-    tick()
+    await tick()
     expect(onStatusChange).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'fallback' }))
 
     visualViewport.offsetTop = 0
     visualViewport.scale = 1.5
     act(() => visualViewport.dispatchEvent(new Event('resize')))
-    tick()
+    await tick()
     expect(onStatusChange).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'fallback' }))
 
     visualViewport.scale = 1
     act(() => visualViewport.dispatchEvent(new Event('resize')))
-    tick()
+    await tick()
     expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
     expect(canvas.style.opacity).toBe('1')
   })
 
-  it('presents only the enclosing pane and keeps native clicks in their original targets', () => {
+  it('presents only the enclosing pane and keeps native clicks in their original targets', async () => {
     const onNative = vi.fn()
     const onOther = vi.fn()
     const { container } = render(
@@ -223,7 +228,7 @@ describe('glass-only scene presentation', () => {
         space: 'viewport',
       },
     ]
-    tick()
+    await tick()
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     expect(container.querySelector('canvas')?.style.clipPath).toBe(
       'inset(700px 20px 30px 20px round 35px)'
@@ -236,13 +241,13 @@ describe('glass-only scene presentation', () => {
     mockRect(panes[1], { x: 34, y: 684, width: 110, height: 72 })
     vi.stubGlobal('scrollY', 100)
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(container.querySelector('canvas')?.style.clipPath).toBe(
       'inset(680px 30px 40px 30px round 40px)'
     )
   })
 
-  it('keeps an anchored canvas and native controls together during elastic movement', () => {
+  it('keeps an anchored canvas and native controls together during elastic movement', async () => {
     vi.spyOn(continuityModule, 'externalSiblingsAvoidRegion').mockReturnValue(true)
     document.body.style.backgroundColor = 'rgb(255, 255, 255)'
     for (const [key, value] of Object.entries({
@@ -277,7 +282,7 @@ describe('glass-only scene presentation', () => {
     mockRect(host, { x: 0, y: 0, width: 400, height: 1200 })
     mockRect(nav, { x: 20, y: 700, width: 360, height: 70 })
     mockRect(pane, { x: 20, y: 700, width: 360, height: 70 })
-    tick()
+    await tick()
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     expect(canvas.style.opacity).toBe('1')
     expect(canvas.style.pointerEvents).toBe('none')
@@ -292,7 +297,7 @@ describe('glass-only scene presentation', () => {
     mockRect(nav, { x: 20, y: 720, width: 360, height: 70 })
     mockRect(pane, { x: 20, y: 720, width: 360, height: 70 })
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     expect(canvas.style.top).toBe('-720px')
     expect(canvas.style.clipPath).toBe('inset(720px 20px 10px 20px round 35px)')
@@ -302,13 +307,13 @@ describe('glass-only scene presentation', () => {
     mockRect(nav, { x: 20, y: 700, width: 360, height: 70 })
     mockRect(pane, { x: 20, y: 700, width: 360, height: 70 })
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     vi.stubGlobal('scrollY', 480)
     mockRect(host, { x: 0, y: -480, width: 400, height: 1200 })
     mockRect(nav, { x: 20, y: 650, width: 360, height: 70 })
     mockRect(pane, { x: 20, y: 650, width: 360, height: 70 })
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     expect(canvas.style.top).toBe('-650px')
     expect(canvas.style.clipPath).toBe('inset(650px 20px 80px 20px round 35px)')
@@ -322,7 +327,7 @@ describe('glass-only scene presentation', () => {
     { edge: 'bottom', initialScroll: 400, bouncedScroll: 480, initialTop: 10, bouncedTop: -60 },
   ])(
     'keeps the anchored pane visible when $edge overscroll moves it partly outside the viewport',
-    ({ initialScroll, bouncedScroll, initialTop, bouncedTop }) => {
+    async ({ initialScroll, bouncedScroll, initialTop, bouncedTop }) => {
       vi.spyOn(continuityModule, 'externalSiblingsAvoidRegion').mockReturnValue(true)
       document.body.style.backgroundColor = 'rgb(255, 255, 255)'
       for (const [key, value] of Object.entries({
@@ -357,7 +362,7 @@ describe('glass-only scene presentation', () => {
       mockRect(host, { x: 0, y: -initialScroll, width: 400, height: 1200 })
       mockRect(nav, { x: 20, y: initialTop, width: 360, height: 70 })
       mockRect(pane, { x: 20, y: initialTop, width: 360, height: 70 })
-      tick()
+      await tick()
       expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
       expect(canvas.style.opacity).toBe('1')
 
@@ -366,7 +371,7 @@ describe('glass-only scene presentation', () => {
       mockRect(nav, { x: 20, y: bouncedTop, width: 360, height: 70 })
       mockRect(pane, { x: 20, y: bouncedTop, width: 360, height: 70 })
       act(() => window.dispatchEvent(new Event('scroll')))
-      tick()
+      await tick()
       expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
       expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
       expect(canvas.style.opacity).toBe('1')
@@ -384,7 +389,7 @@ describe('glass-only scene presentation', () => {
       mockRect(nav, { x: 20, y: initialTop, width: 360, height: 70 })
       mockRect(pane, { x: 20, y: initialTop, width: 360, height: 70 })
       act(() => window.dispatchEvent(new Event('scroll')))
-      tick()
+      await tick()
       expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
       expect(canvas.style.opacity).toBe('1')
       expect(renderFrame).toHaveBeenLastCalledWith(
@@ -393,7 +398,7 @@ describe('glass-only scene presentation', () => {
     }
   )
 
-  it('keeps separate anchored panes together during elastic overscroll', () => {
+  it('keeps separate anchored panes together during elastic overscroll', async () => {
     vi.spyOn(continuityModule, 'externalSiblingsAvoidRegion').mockReturnValue(true)
     document.body.style.backgroundColor = 'rgb(255, 255, 255)'
     for (const [key, value] of Object.entries({
@@ -435,7 +440,7 @@ describe('glass-only scene presentation', () => {
     mockRect(anchor, { x: 0, y: 0, width: 400, height: 800 })
     mockRect(panes[0], { x: 20, y: 10, width: 360, height: 70 })
     mockRect(panes[1], { x: 20, y: 700, width: 360, height: 70 })
-    tick()
+    await tick()
     expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
 
     vi.stubGlobal('scrollY', -80)
@@ -444,7 +449,7 @@ describe('glass-only scene presentation', () => {
     mockRect(panes[0], { x: 20, y: 90, width: 360, height: 70 })
     mockRect(panes[1], { x: 20, y: 780, width: 360, height: 70 })
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
     expect(canvas.style.opacity).toBe('1')
     expect(canvas.style.clipPath).toMatch(/^path\(/)
@@ -456,7 +461,7 @@ describe('glass-only scene presentation', () => {
     mockRect(panes[0], { x: 20, y: 89, width: 360, height: 70 })
     mockRect(panes[1], { x: 20, y: 795, width: 360, height: 70 })
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(onStatusChange).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'fallback' }))
     expect(canvas.style.opacity).toBe('0')
   })
@@ -468,7 +473,7 @@ describe('glass-only scene presentation', () => {
     { initialScroll: 400, bouncedScroll: 480, initialTop: 10, bouncedTop: -71, allow: true },
   ])(
     'rejects anchored pane movement beyond the measured elastic excursion',
-    ({ initialScroll, bouncedScroll, initialTop, bouncedTop, allow }) => {
+    async ({ initialScroll, bouncedScroll, initialTop, bouncedTop, allow }) => {
       vi.spyOn(continuityModule, 'externalSiblingsAvoidRegion').mockReturnValue(true)
       document.body.style.backgroundColor = 'rgb(255, 255, 255)'
       for (const [key, value] of Object.entries({
@@ -504,7 +509,7 @@ describe('glass-only scene presentation', () => {
       mockRect(host, { x: 0, y: -initialScroll, width: 400, height: 1200 })
       mockRect(nav, { x: 20, y: initialTop, width: 360, height: 70 })
       mockRect(pane, { x: 20, y: initialTop, width: 360, height: 70 })
-      tick()
+      await tick()
       expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
 
       vi.stubGlobal('scrollY', bouncedScroll)
@@ -512,7 +517,7 @@ describe('glass-only scene presentation', () => {
       mockRect(nav, { x: 20, y: bouncedTop, width: 360, height: 70 })
       mockRect(pane, { x: 20, y: bouncedTop, width: 360, height: 70 })
       act(() => window.dispatchEvent(new Event('scroll')))
-      tick()
+      await tick()
       expect(onStatusChange).toHaveBeenLastCalledWith({
         status: 'fallback',
         reasons: [
@@ -523,7 +528,7 @@ describe('glass-only scene presentation', () => {
     }
   )
 
-  it('recovers during bounce after a temporary external sibling stops obstructing the backdrop', () => {
+  it('recovers during bounce after a temporary external sibling stops obstructing the backdrop', async () => {
     const safeSiblings = vi
       .spyOn(continuityModule, 'externalSiblingsAvoidRegion')
       .mockReturnValue(true)
@@ -560,14 +565,14 @@ describe('glass-only scene presentation', () => {
     mockRect(host, { x: 0, y: -400, width: 400, height: 1200 })
     mockRect(nav, { x: 20, y: 700, width: 360, height: 70 })
     mockRect(pane, { x: 20, y: 700, width: 360, height: 70 })
-    tick()
+    await tick()
     expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
 
     safeSiblings.mockReturnValue(false)
     vi.stubGlobal('scrollY', 480)
     mockRect(host, { x: 0, y: -480, width: 400, height: 1200 })
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(onStatusChange).toHaveBeenLastCalledWith({
       status: 'fallback',
       reasons: [
@@ -580,7 +585,7 @@ describe('glass-only scene presentation', () => {
     vi.stubGlobal('scrollY', 470)
     mockRect(host, { x: 0, y: -470, width: 400, height: 1200 })
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
     expect(canvas.style.opacity).toBe('1')
     expect(renderFrame).toHaveBeenLastCalledWith(expect.objectContaining({ scrollY: 470 }))
@@ -589,7 +594,7 @@ describe('glass-only scene presentation', () => {
     vi.stubGlobal('scrollY', 480)
     mockRect(host, { x: 0, y: -480, width: 400, height: 1200 })
     fireEvent.pointerDown(nav)
-    tick()
+    await tick()
     expect(onStatusChange).toHaveBeenLastCalledWith({
       status: 'fallback',
       reasons: ['Unsupported content'],
@@ -598,7 +603,7 @@ describe('glass-only scene presentation', () => {
     vi.stubGlobal('scrollY', 470)
     mockRect(host, { x: 0, y: -470, width: 400, height: 1200 })
     fireEvent.pointerDown(nav)
-    tick()
+    await tick()
     expect(onStatusChange).toHaveBeenLastCalledWith({
       status: 'fallback',
       reasons: [
@@ -613,7 +618,7 @@ describe('glass-only scene presentation', () => {
     { height: 600, expected: 'fallback' },
   ])(
     'handles a viewport height of $height during bounded bottom bounce',
-    ({ height, expected }) => {
+    async ({ height, expected }) => {
       vi.spyOn(continuityModule, 'externalSiblingsAvoidRegion').mockReturnValue(true)
       document.body.style.backgroundColor = 'rgb(255, 255, 255)'
       for (const [key, value] of Object.entries({
@@ -648,7 +653,7 @@ describe('glass-only scene presentation', () => {
       mockRect(host, { x: 0, y: -400, width: 400, height: 1200 })
       mockRect(nav, { x: 20, y: 700, width: 360, height: 70 })
       mockRect(pane, { x: 20, y: 700, width: 360, height: 70 })
-      tick()
+      await tick()
       expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
 
       vi.stubGlobal('innerHeight', height)
@@ -659,13 +664,13 @@ describe('glass-only scene presentation', () => {
       vi.stubGlobal('scrollY', 480)
       mockRect(host, { x: 0, y: -480, width: 400, height: 1200 })
       act(() => window.dispatchEvent(new Event('scroll')))
-      tick()
+      await tick()
       expect(onStatusChange.mock.lastCall?.[0]?.status).toBe(expected)
       expect(canvas.style.opacity).toBe(expected === 'ready' ? '1' : '0')
     }
   )
 
-  it('rejects a canvas container that is not fixed', () => {
+  it('rejects a canvas container that is not fixed', async () => {
     const onStatusChange = vi.fn()
     function Fixture() {
       const [target, setTarget] = useState<HTMLElement | null>(null)
@@ -687,7 +692,7 @@ describe('glass-only scene presentation', () => {
     if (!host || !pane) throw new Error('Missing scene elements')
     mockRect(host, { x: 0, y: 0, width: 400, height: 800 })
     mockRect(pane, { x: 20, y: 700, width: 360, height: 70 })
-    tick()
+    await tick()
     expect(onStatusChange).toHaveBeenLastCalledWith({
       status: 'fallback',
       reasons: [
@@ -697,7 +702,7 @@ describe('glass-only scene presentation', () => {
     expect(container.querySelector('canvas')?.style.opacity).toBe('0')
   })
 
-  it('renders disjoint panes while leaving the gap and native controls visible', () => {
+  it('renders disjoint panes while leaving the gap and native controls visible', async () => {
     const onStatusChange = vi.fn()
     const { container } = render(
       <LiquidGlassScene presentation="glass-only" onStatusChange={onStatusChange}>
@@ -715,7 +720,7 @@ describe('glass-only scene presentation', () => {
     mockRect(host, { x: 0, y: 0, width: 400, height: 800 })
     mockRect(panes[0], { x: 20, y: 700, width: 120, height: 70 })
     mockRect(panes[1], { x: 220, y: 700, width: 120, height: 70 })
-    tick()
+    await tick()
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     expect(screen.getByText('First')).toBeVisible()
     expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
@@ -723,7 +728,7 @@ describe('glass-only scene presentation', () => {
     expect(renderFrame).toHaveBeenCalled()
   })
 
-  it('ignores a disconnected pane while its registration cleanup is pending', () => {
+  it('ignores a disconnected pane while its registration cleanup is pending', async () => {
     const onStatusChange = vi.fn()
     function Fixture() {
       const [anchor, setAnchor] = useState<HTMLElement | null>(null)
@@ -753,13 +758,13 @@ describe('glass-only scene presentation', () => {
     mockRect(nav, { x: 0, y: 0, width: 400, height: 800 })
     mockRect(panes[0], { x: 20, y: 20, width: 360, height: 70 })
     mockRect(panes[1], { x: 20, y: 120, width: 360, height: 70 })
-    tick()
+    await tick()
     expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
     const nextSibling = panes[1].nextSibling
     panes[1].remove()
     vi.stubGlobal('scrollY', 1)
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
     expect(nav.querySelector('canvas')?.style.clipPath).toBe(
       'inset(20px 20px 710px 20px round 35px)'
@@ -767,7 +772,7 @@ describe('glass-only scene presentation', () => {
     nav.insertBefore(panes[1], nextSibling)
   })
 
-  it('recompiles unresolved assets only when they cross the sampling region', () => {
+  it('recompiles unresolved assets only when they cross the sampling region', async () => {
     let invalidate = () => {}
     const compile = vi.fn<SceneCompiler['compile']>(() => result)
     vi.mocked(compilerModule.createSceneCompiler).mockImplementation((callback) => {
@@ -792,41 +797,41 @@ describe('glass-only scene presentation', () => {
     mockRect(image, { x: 100, y: 0, width: 40, height: 40 })
     result.issues = ['Image is loading']
     result.samplingWatches = [{ element: image, relation: 'outside' }]
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(1)
     const region = compile.mock.calls[0]?.[4]
     if (!region) throw new Error('Missing sampling region')
     vi.stubGlobal('scrollY', 100)
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(1)
 
     mockRect(image, { x: 100, y: region.y + 20, width: 40, height: 40 })
     vi.stubGlobal('scrollY', 200)
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(2)
 
     result.samplingWatches = [{ element: image, relation: 'inside' }]
     vi.stubGlobal('scrollY', 300)
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(2)
 
     mockRect(image, { x: 100, y: 0, width: 40, height: 40 })
     vi.stubGlobal('scrollY', 400)
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(3)
 
     result.issues = []
     result.samplingWatches = []
     act(() => invalidate())
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(4)
   })
 
-  it('recompiles a generic watched element when nested layout enters and leaves the region', () => {
+  it('recompiles a generic watched element when nested layout enters and leaves the region', async () => {
     for (const [key, value] of Object.entries({
       scrollHeight: 1200,
       clientHeight: 800,
@@ -852,30 +857,30 @@ describe('glass-only scene presentation', () => {
     mockRect(pane, { x: 20, y: 700, width: 360, height: 70 })
     mockRect(effect, { x: 100, y: -10_000, width: 40, height: 40 })
     result.samplingWatches = [{ element: effect, relation: 'outside' }]
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(1)
     const region = compile.mock.calls[0]?.[4]
     if (!region) throw new Error('Missing sampling region')
 
     vi.stubGlobal('scrollY', 100)
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(1)
 
     mockRect(effect, { x: 100, y: region.y + 20, width: 40, height: 40 })
     result.samplingWatches = [{ element: effect, relation: 'inside' }]
     fireEvent.scroll(effect)
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(2)
 
     mockRect(effect, { x: 100, y: -10_000, width: 40, height: 40 })
     vi.stubGlobal('scrollY', 200)
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(3)
   })
 
-  it('rechecks unresolved fixed assets when an animated pane moves or the source detaches', () => {
+  it('rechecks unresolved fixed assets when an animated pane moves or the source detaches', async () => {
     const compile = vi.fn<SceneCompiler['compile']>(() => result)
     vi.mocked(compilerModule.createSceneCompiler).mockReturnValue({ compile, dispose: vi.fn() })
     const { container } = render(
@@ -902,26 +907,26 @@ describe('glass-only scene presentation', () => {
     })
     result.issues = ['SVG is loading']
     result.samplingWatches = [{ element: image, relation: 'outside' }]
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(1)
 
     animating = true
     vi.stubGlobal('scrollY', 10)
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(2)
     // The fixed asset does not move; the animated pane's sampling region does.
     mockRect(pane, { x: 20, y: 500, width: 360, height: 70 })
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(3)
 
     result.samplingWatches = [{ element: image, relation: 'inside' }]
     image.remove()
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(4)
   })
 
-  it('falls back on an invalid region and retries once it becomes valid without compiling every frame', () => {
+  it('falls back on an invalid region and retries once it becomes valid without compiling every frame', async () => {
     const compile = vi.fn<SceneCompiler['compile']>(() => result)
     vi.mocked(compilerModule.createSceneCompiler).mockReturnValue({ compile, dispose: vi.fn() })
     const { container } = render(
@@ -942,30 +947,30 @@ describe('glass-only scene presentation', () => {
     mockRect(image, { x: 100, y: 0, width: 40, height: 40 })
     result.issues = ['Image is loading']
     result.samplingWatches = [{ element: image, relation: 'outside' }]
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(1)
 
     mockRect(pane, { x: 20, y: 700, width: 0, height: 70 })
     vi.stubGlobal('scrollY', 100)
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(2)
     expect(compile.mock.calls[1]?.[4]).toBeUndefined()
 
     vi.stubGlobal('scrollY', 200)
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(2)
 
     mockRect(pane, { x: 20, y: 700, width: 360, height: 70 })
     vi.stubGlobal('scrollY', 300)
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(3)
     expect(compile.mock.calls[2]?.[4]).toBeDefined()
   })
 
-  it('keeps separate panes visible and falls back when one leaves the viewport', () => {
+  it('keeps separate panes visible and falls back when one leaves the viewport', async () => {
     const onStatusChange = vi.fn()
     const { container } = render(
       <LiquidGlassScene presentation="glass-only" onStatusChange={onStatusChange}>
@@ -983,20 +988,20 @@ describe('glass-only scene presentation', () => {
     mockRect(host, { x: 0, y: 0, width: 400, height: 1000 })
     mockRect(panes[0], { x: 20, y: 700, width: 360, height: 70 })
     mockRect(panes[1], { x: 24, y: 704, width: 114, height: 62 })
-    tick()
+    await tick()
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
 
     mockRect(panes[1], { x: 0, y: 600, width: 114, height: 62 })
     vi.stubGlobal('scrollY', 100)
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     expect(container.querySelector('canvas')?.style.clipPath).toMatch(/^path\(/)
 
     mockRect(panes[1], { x: -20, y: 600, width: 114, height: 62 })
     vi.stubGlobal('scrollY', 150)
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(host).not.toHaveAttribute('data-liquid-glass-scene-ready')
     expect(onStatusChange).toHaveBeenLastCalledWith({
       status: 'fallback',
@@ -1008,12 +1013,12 @@ describe('glass-only scene presentation', () => {
     mockRect(panes[1], { x: 24, y: 704, width: 114, height: 62 })
     vi.stubGlobal('scrollY', 200)
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
   })
 
-  it('keeps the last complete frame briefly while route assets load, then swaps it', () => {
+  it('keeps the last complete frame briefly while route assets load, then swaps it', async () => {
     const onStatusChange = vi.fn()
     const { container } = render(
       <LiquidGlassScene presentation="glass-only" onStatusChange={onStatusChange}>
@@ -1027,13 +1032,13 @@ describe('glass-only scene presentation', () => {
     if (!host || !pane) throw new Error('Missing scene elements')
     mockRect(host, { x: 0, y: 0, width: 400, height: 1000 })
     mockRect(pane, { x: 20, y: 700, width: 360, height: 70 })
-    tick()
+    await tick()
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     expect(renderFrame).toHaveBeenCalledTimes(1)
 
     result = { ...result, issues: ['SVG is loading', 'Background image is loading'] }
     fireEvent.input(pane)
-    tick()
+    await tick()
     expect(host).not.toHaveAttribute('data-liquid-glass-scene-ready')
     expect(host).toHaveAttribute('data-liquid-glass-scene-pending', 'true')
     expect(onStatusChange).toHaveBeenLastCalledWith({
@@ -1044,14 +1049,14 @@ describe('glass-only scene presentation', () => {
 
     result = { ...result, issues: [] }
     fireEvent.input(pane)
-    tick()
+    await tick()
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     expect(host).not.toHaveAttribute('data-liquid-glass-scene-pending')
     expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
     expect(renderFrame).toHaveBeenCalledTimes(2)
   })
 
-  it('fails closed when pending expires or includes a hard error', () => {
+  it('fails closed when pending expires or includes a hard error', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     let now = 1000
     vi.spyOn(performance, 'now').mockImplementation(() => now)
@@ -1068,14 +1073,14 @@ describe('glass-only scene presentation', () => {
     if (!host || !pane) throw new Error('Missing scene elements')
     mockRect(host, { x: 0, y: 0, width: 400, height: 1000 })
     mockRect(pane, { x: 20, y: 700, width: 360, height: 70 })
-    tick()
+    await tick()
     result = { ...result, issues: ['Image is loading'] }
     fireEvent.input(pane)
-    tick()
+    await tick()
     expect(host).toHaveAttribute('data-liquid-glass-scene-pending', 'true')
     now += 351
     act(() => vi.advanceTimersByTime(351))
-    tick()
+    await tick()
     expect(host).not.toHaveAttribute('data-liquid-glass-scene-pending')
     expect(host).not.toHaveAttribute('data-liquid-glass-scene-ready')
     expect(onStatusChange).toHaveBeenLastCalledWith({
@@ -1085,18 +1090,18 @@ describe('glass-only scene presentation', () => {
 
     result = { ...result, issues: [] }
     fireEvent.input(pane)
-    tick()
+    await tick()
     result = {
       ...result,
       issues: ['Image is loading', 'Cross-origin image requires CORS permission'],
     }
     fireEvent.input(pane)
-    tick()
+    await tick()
     expect(host).not.toHaveAttribute('data-liquid-glass-scene-pending')
     expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'fallback', reasons: result.issues })
   })
 
-  it('hides the preserved frame immediately if WebGL context is lost', () => {
+  it('hides the preserved frame immediately if WebGL context is lost', async () => {
     const onStatusChange = vi.fn()
     const { container } = render(
       <LiquidGlassScene presentation="glass-only" onStatusChange={onStatusChange}>
@@ -1111,10 +1116,10 @@ describe('glass-only scene presentation', () => {
     if (!host || !pane || !canvas) throw new Error('Missing scene elements')
     mockRect(host, { x: 0, y: 0, width: 400, height: 1000 })
     mockRect(pane, { x: 20, y: 700, width: 360, height: 70 })
-    tick()
+    await tick()
     result = { ...result, issues: ['Image is loading'] }
     fireEvent.input(pane)
-    tick()
+    await tick()
     expect(host).toHaveAttribute('data-liquid-glass-scene-pending', 'true')
     fireEvent(canvas, new Event('webglcontextlost', { cancelable: true }))
     expect(host).not.toHaveAttribute('data-liquid-glass-scene-pending')
@@ -1124,7 +1129,7 @@ describe('glass-only scene presentation', () => {
     })
   })
 
-  it('does not reveal stale pixels when a second pane appears during loading', () => {
+  it('does not reveal stale pixels when a second pane appears during loading', async () => {
     const onStatusChange = vi.fn()
     function Fixture() {
       const [open, setOpen] = useState(false)
@@ -1148,7 +1153,7 @@ describe('glass-only scene presentation', () => {
     if (!host || !nav) throw new Error('Missing scene elements')
     mockRect(host, { x: 0, y: 0, width: 400, height: 1000 })
     mockRect(nav, { x: 20, y: 20, width: 360, height: 70 })
-    tick()
+    await tick()
     const canvas = container.querySelector('canvas')
     if (!canvas) throw new Error('Missing canvas')
     const previousClip = canvas.style.clipPath
@@ -1157,7 +1162,7 @@ describe('glass-only scene presentation', () => {
     const menu = container.querySelectorAll('.liquid-glass')[1]
     if (!menu) throw new Error('Missing menu pane')
     mockRect(menu, { x: 20, y: 110, width: 360, height: 250 })
-    tick()
+    await tick()
     expect(host).not.toHaveAttribute('data-liquid-glass-scene-pending')
     expect(canvas.style.clipPath).toBe(previousClip)
     expect(onStatusChange).toHaveBeenLastCalledWith({
@@ -1166,7 +1171,7 @@ describe('glass-only scene presentation', () => {
     })
   })
 
-  it('does not preserve a stale frame if the enclosing pane changes while loading', () => {
+  it('does not preserve a stale frame if the enclosing pane changes while loading', async () => {
     const onStatusChange = vi.fn()
     const { container } = render(
       <LiquidGlassScene presentation="glass-only" onStatusChange={onStatusChange}>
@@ -1180,11 +1185,11 @@ describe('glass-only scene presentation', () => {
     if (!host || !pane) throw new Error('Missing scene elements')
     mockRect(host, { x: 0, y: 0, width: 400, height: 1000 })
     mockRect(pane, { x: 20, y: 700, width: 360, height: 70 })
-    tick()
+    await tick()
     result = { ...result, issues: ['Image is loading'] }
     mockRect(pane, { x: 20, y: 650, width: 360, height: 70 })
     fireEvent.input(pane)
-    tick()
+    await tick()
     expect(host).not.toHaveAttribute('data-liquid-glass-scene-pending')
     expect(onStatusChange).toHaveBeenLastCalledWith({
       status: 'fallback',
@@ -1192,7 +1197,7 @@ describe('glass-only scene presentation', () => {
     })
   })
 
-  it('does not present a pending frame before any complete frame exists', () => {
+  it('does not present a pending frame before any complete frame exists', async () => {
     result = { ...result, issues: ['SVG is loading'] }
     const onStatusChange = vi.fn()
     const { container } = render(
@@ -1207,7 +1212,7 @@ describe('glass-only scene presentation', () => {
     if (!host || !pane) throw new Error('Missing scene elements')
     mockRect(host, { x: 0, y: 0, width: 400, height: 1000 })
     mockRect(pane, { x: 20, y: 700, width: 360, height: 70 })
-    tick()
+    await tick()
     expect(host).not.toHaveAttribute('data-liquid-glass-scene-pending')
     expect(onStatusChange).toHaveBeenLastCalledWith({
       status: 'fallback',
@@ -1215,7 +1220,7 @@ describe('glass-only scene presentation', () => {
     })
   })
 
-  it('renders real pane geometry and raw scroll coordinates during top and bottom bounce', () => {
+  it('renders real pane geometry and raw scroll coordinates during top and bottom bounce', async () => {
     vi.spyOn(continuityModule, 'externalSiblingsAvoidRegion').mockReturnValue(true)
     document.body.style.backgroundColor = 'rgb(255, 255, 255)'
     Object.defineProperty(document.documentElement, 'scrollHeight', {
@@ -1246,11 +1251,11 @@ describe('glass-only scene presentation', () => {
     if (!host || !pane) throw new Error('Missing scene elements')
     mockRect(host, { x: 0, y: 0, width: 400, height: 1200 })
     mockRect(pane, { x: 20, y: 700, width: 360, height: 70 })
-    tick()
+    await tick()
     vi.stubGlobal('scrollY', 450)
     mockRect(host, { x: 0, y: -450, width: 400, height: 1200 })
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     expect(renderFrame).toHaveBeenLastCalledWith(expect.objectContaining({ scrollY: 450 }))
     expect(container.querySelector('canvas')?.style.clipPath).toBe(
@@ -1262,14 +1267,14 @@ describe('glass-only scene presentation', () => {
     mockRect(host, { x: 0, y: 0, width: 400, height: 1200 })
     mockRect(pane, { x: 20, y: 10, width: 360, height: 70 })
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
 
     vi.stubGlobal('scrollY', -80)
     mockRect(host, { x: 0, y: 80, width: 400, height: 1200 })
     mockRect(pane, { x: 20, y: 10, width: 360, height: 70 })
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     expect(renderFrame).toHaveBeenLastCalledWith(expect.objectContaining({ scrollY: -80 }))
     expect(container.querySelector('canvas')?.style.clipPath).toBe(
@@ -1280,12 +1285,12 @@ describe('glass-only scene presentation', () => {
     mockRect(host, { x: 0, y: 300, width: 400, height: 1200 })
     vi.stubGlobal('scrollY', -81)
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(host).not.toHaveAttribute('data-liquid-glass-scene-ready')
     expect(host).not.toHaveAttribute('data-liquid-glass-scene-pending')
   })
 
-  it('does not extend a partial-document host during overscroll', () => {
+  it('does not extend a partial-document host during overscroll', async () => {
     document.body.style.backgroundColor = 'rgb(255, 255, 255)'
     for (const [key, value] of Object.entries({
       scrollHeight: 1200,
@@ -1306,18 +1311,18 @@ describe('glass-only scene presentation', () => {
     if (!host || !pane) throw new Error('Missing scene elements')
     mockRect(host, { x: 0, y: 100, width: 400, height: 1100 })
     mockRect(pane, { x: 20, y: 700, width: 360, height: 70 })
-    tick()
+    await tick()
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
 
     vi.stubGlobal('scrollY', 450)
     mockRect(host, { x: 0, y: -350, width: 400, height: 1100 })
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(host).not.toHaveAttribute('data-liquid-glass-scene-ready')
     expect(host).not.toHaveAttribute('data-liquid-glass-scene-pending')
   })
 
-  it('retains a viewport-clipped pane during a bounded bottom bounce', () => {
+  it('retains a viewport-clipped pane during a bounded bottom bounce', async () => {
     vi.spyOn(continuityModule, 'externalSiblingsAvoidRegion').mockReturnValue(true)
     document.body.style.backgroundColor = 'rgb(255, 255, 255)'
     for (const [key, value] of Object.entries({
@@ -1339,12 +1344,12 @@ describe('glass-only scene presentation', () => {
     if (!host || !pane) throw new Error('Missing scene elements')
     mockRect(host, { x: 0, y: 0, width: 400, height: 1200 })
     mockRect(pane, { x: 20, y: 730, width: 360, height: 70 })
-    tick()
+    await tick()
     vi.stubGlobal('scrollY', 450)
     mockRect(host, { x: 0, y: -450, width: 400, height: 1200 })
     mockRect(pane, { x: 20, y: 750, width: 360, height: 70 })
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     expect(renderFrame).toHaveBeenLastCalledWith(expect.objectContaining({ scrollY: 450 }))
     expect(container.querySelector('canvas')?.style.clipPath).toBe(
@@ -1352,7 +1357,7 @@ describe('glass-only scene presentation', () => {
     )
   })
 
-  it('does not treat ordinary negative RTL horizontal scroll as elastic overscroll', () => {
+  it('does not treat ordinary negative RTL horizontal scroll as elastic overscroll', async () => {
     document.body.style.backgroundColor = 'rgb(255, 255, 255)'
     document.documentElement.style.direction = 'rtl'
     for (const [key, value] of Object.entries({
@@ -1374,14 +1379,14 @@ describe('glass-only scene presentation', () => {
     if (!host || !pane) throw new Error('Missing scene elements')
     mockRect(host, { x: 0, y: 0, width: 800, height: 800 })
     mockRect(pane, { x: 20, y: 700, width: 360, height: 70 })
-    tick()
+    await tick()
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
 
     vi.stubGlobal('scrollX', -80)
     mockRect(host, { x: 80, y: 0, width: 800, height: 800 })
     mockRect(pane, { x: 10, y: 700, width: 360, height: 70 })
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(host).not.toHaveAttribute('data-liquid-glass-scene-ready')
   })
 })

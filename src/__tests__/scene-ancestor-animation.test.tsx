@@ -29,12 +29,17 @@ describe('scene ancestor motion', () => {
   let transform: string
   const compile = vi.fn<SceneCompiler['compile']>()
   const renderFrame = vi.fn(() => true)
-  const tick = () =>
+  const tick = async () => {
+    // The scene runtime loads lazily; let the import promise settle first.
+    await act(async () => {
+      for (let index = 0; index < 50; index += 1) await Promise.resolve()
+    })
     act(() => {
       const pending = [...callbacks.values()]
       callbacks.clear()
       pending.forEach((callback) => callback(100))
     })
+  }
   const motion = (playState: AnimationPlayState): Animation => ({ playState }) as Animation
 
   beforeEach(() => {
@@ -119,16 +124,16 @@ describe('scene ancestor motion', () => {
     return { ...result, host, outer, status }
   }
 
-  it('wakes for ancestor CSS motion, falls back while transformed, and recovers at the end', () => {
+  it('wakes for ancestor CSS motion, falls back while transformed, and recovers at the end', async () => {
     const { host, outer, status } = fixture()
-    tick()
+    await tick()
     expect(status).toHaveBeenLastCalledWith({ status: 'ready' })
     expect(callbacks.size).toBe(0)
     animations.set(outer, [motion('running')])
     act(() => outer.dispatchEvent(new Event('animationstart', { bubbles: true })))
     expect(callbacks.size).toBeGreaterThan(0)
     transform = 'matrix(1, 0, 0, 1, 10, 0)'
-    tick()
+    await tick()
     expect(status).toHaveBeenLastCalledWith({
       status: 'fallback',
       reasons: ['LiquidGlassScene needs ancestors without transform, perspective or filter.'],
@@ -138,26 +143,26 @@ describe('scene ancestor motion', () => {
     animations.set(outer, [])
     transform = 'none'
     act(() => outer.dispatchEvent(new Event('animationend', { bubbles: true })))
-    tick()
+    await tick()
     expect(status).toHaveBeenLastCalledWith({ status: 'ready' })
   })
 
-  it('discovers an ancestor animation already running at mount', () => {
+  it('discovers an ancestor animation already running at mount', async () => {
     const { outer, status } = fixture()
     animations.set(outer, [motion('running')])
-    tick()
+    await tick()
     expect(status).toHaveBeenLastCalledWith({ status: 'ready' })
     expect(callbacks.size).toBeGreaterThan(0)
     transform = 'matrix(1, 0, 0, 1, 10, 0)'
-    tick()
+    await tick()
     expect(status).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'fallback' }))
   })
 
-  it('does not wake for unrelated document animation events', () => {
+  it('does not wake for unrelated document animation events', async () => {
     const { status } = fixture()
     const other = document.createElement('div')
     document.body.append(other)
-    tick()
+    await tick()
     expect(status).toHaveBeenLastCalledWith({ status: 'ready' })
     const before = compile.mock.calls.length
     act(() => other.dispatchEvent(new Event('animationstart', { bubbles: true })))
@@ -168,14 +173,14 @@ describe('scene ancestor motion', () => {
 
   it('recompiles when effective aria-hidden changes on an ancestor outside the host', async () => {
     const { outer } = fixture()
-    tick()
+    await tick()
     const initial = compile.mock.calls.length
     await act(async () => {
       outer.setAttribute('aria-hidden', 'true')
       await Promise.resolve()
     })
     expect(callbacks.size).toBeGreaterThan(0)
-    tick()
+    await tick()
     expect(compile.mock.calls.length).toBeGreaterThan(initial)
 
     const hidden = compile.mock.calls.length
@@ -184,32 +189,32 @@ describe('scene ancestor motion', () => {
       await Promise.resolve()
     })
     expect(callbacks.size).toBeGreaterThan(0)
-    tick()
+    await tick()
     expect(compile.mock.calls.length).toBeGreaterThan(hidden)
   })
 
-  it('tracks and stops ancestor transitions when getAnimations is unavailable', () => {
+  it('tracks and stops ancestor transitions when getAnimations is unavailable', async () => {
     const { outer, status } = fixture()
     Reflect.deleteProperty(Element.prototype, 'getAnimations')
-    tick()
+    await tick()
     expect(status).toHaveBeenLastCalledWith({ status: 'ready' })
     act(() => outer.dispatchEvent(new Event('transitionrun', { bubbles: true })))
     transform = 'matrix(1, 0, 0, 1, 10, 0)'
-    tick()
+    await tick()
     expect(status).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'fallback' }))
     expect(callbacks.size).toBeGreaterThan(0)
     transform = 'none'
     act(() => outer.dispatchEvent(new Event('transitioncancel', { bubbles: true })))
-    tick()
+    await tick()
     expect(status).toHaveBeenLastCalledWith({ status: 'ready' })
     expect(callbacks.size).toBe(0)
   })
 
-  it('removes ancestor event listeners under StrictMode and does not leave polling behind', () => {
+  it('removes ancestor event listeners under StrictMode and does not leave polling behind', async () => {
     const added = vi.spyOn(document, 'addEventListener')
     const removed = vi.spyOn(document, 'removeEventListener')
     const { unmount } = fixture(true)
-    tick()
+    await tick()
     unmount()
     for (const name of [
       'animationstart',

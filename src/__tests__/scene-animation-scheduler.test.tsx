@@ -18,11 +18,17 @@ describe('scene animation scheduler', () => {
   let nextId: number
   const compile = vi.fn<SceneCompiler['compile']>()
   const renderFrame = vi.fn(() => true)
-  const tick = () => act(() => {
-    const pending = [...callbacks.values()]
-    callbacks.clear()
-    pending.forEach((callback) => callback(100))
-  })
+  const tick = async () => {
+    // The scene runtime loads lazily; let the import promise settle first.
+    await act(async () => {
+      for (let index = 0; index < 50; index += 1) await Promise.resolve()
+    })
+    act(() => {
+      const pending = [...callbacks.values()]
+      callbacks.clear()
+      pending.forEach((callback) => callback(100))
+    })
+  }
 
   beforeEach(() => {
     callbacks = new Map()
@@ -63,7 +69,7 @@ describe('scene animation scheduler', () => {
     vi.clearAllMocks()
   })
 
-  it('keeps checking an ignored animation, recompiles when it enters and on scroll', () => {
+  it('keeps checking an ignored animation, recompiles when it enters and on scroll', async () => {
     const status = vi.fn()
     const { container } = render(
       <LiquidGlassScene presentation="glass-only" onStatusChange={status}>
@@ -93,31 +99,31 @@ describe('scene animation scheduler', () => {
       configurable: true,
       value: (options?: GetAnimationsOptions) => options?.subtree ? [animation] : [],
     })
-    tick()
-    tick() // Transition from initially unknown animation relevance to ignored.
+    await tick()
+    await tick() // Transition from initially unknown animation relevance to ignored.
     expect(status).toHaveBeenLastCalledWith({ status: 'ready' })
     const initialCompileCount = compile.mock.calls.length
     const initialRenderCount = renderFrame.mock.calls.length
     expect(callbacks.size).toBeGreaterThan(0)
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(initialCompileCount)
     expect(renderFrame).toHaveBeenCalledTimes(initialRenderCount)
     expect(callbacks.size).toBeGreaterThan(0)
 
     mockRect(clip, { x: 10, y: 50, width: 200, height: 100 })
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(initialCompileCount + 1)
     expect(renderFrame).toHaveBeenCalledTimes(initialRenderCount + 1)
 
     mockRect(clip, { x: 10, y: 1000, width: 200, height: 100 })
-    tick() // Transition from relevant to ignored must compile once.
+    await tick() // Transition from relevant to ignored must compile once.
     const beforeScroll = compile.mock.calls.length
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(beforeScroll)
     vi.stubGlobal('scrollY', 50)
     mockRect(host, { x: 0, y: -50, width: 400, height: 1200 })
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(beforeScroll + 1)
     expect(status).toHaveBeenLastCalledWith({ status: 'ready' })
   })

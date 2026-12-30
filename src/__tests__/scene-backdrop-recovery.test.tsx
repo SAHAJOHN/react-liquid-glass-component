@@ -25,12 +25,17 @@ describe('backdrop fallback recovery', () => {
   let result: CompiledScene
   const onStatusChange = vi.fn()
   const compile = vi.fn(() => result)
-  const tick = () =>
+  const tick = async () => {
+    // The scene runtime loads lazily; let the import promise settle first.
+    await act(async () => {
+      for (let index = 0; index < 50; index += 1) await Promise.resolve()
+    })
     act(() => {
       const pending = [...callbacks.values()]
       callbacks.clear()
       pending.forEach((callback) => callback(100))
     })
+  }
 
   beforeEach(() => {
     callbacks = new Map()
@@ -85,9 +90,9 @@ describe('backdrop fallback recovery', () => {
     return { host, source }
   }
 
-  it('recompiles after scrolling moves a live unsupported backdrop away', () => {
+  it('recompiles after scrolling moves a live unsupported backdrop away', async () => {
     const { host } = fixture()
-    tick()
+    await tick()
     expect(onStatusChange).toHaveBeenLastCalledWith({
       status: 'fallback',
       reasons: ['CSS filters outside LiquidGlass require native HTML rendering'],
@@ -95,47 +100,47 @@ describe('backdrop fallback recovery', () => {
     result = { ...result, issues: [] }
     vi.stubGlobal('scrollY', 100)
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(2)
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
   })
 
-  it('recompiles during an ongoing animation even while the previous frame fell back', () => {
+  it('recompiles during an ongoing animation even while the previous frame fell back', async () => {
     const { host, source } = fixture()
     Object.defineProperty(source, 'getAnimations', {
       configurable: true,
       value: () => [{ playState: 'running' }],
     })
-    tick()
+    await tick()
     expect(onStatusChange).toHaveBeenLastCalledWith({
       status: 'fallback',
       reasons: ['CSS filters outside LiquidGlass require native HTML rendering'],
     })
     result = { ...result, issues: [] }
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(2)
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
   })
 
-  it('does not poll a paused animation but recovers when scrolling resumes', () => {
+  it('does not poll a paused animation but recovers when scrolling resumes', async () => {
     const { host, source } = fixture()
     Object.defineProperty(source, 'getAnimations', {
       configurable: true,
       value: () => [{ playState: 'paused' }],
     })
-    tick()
+    await tick()
     expect(onStatusChange).toHaveBeenLastCalledWith({
       status: 'fallback',
       reasons: ['CSS filters outside LiquidGlass require native HTML rendering'],
     })
     result = { ...result, issues: [] }
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(1)
     vi.stubGlobal('scrollY', 100)
     act(() => window.dispatchEvent(new Event('scroll')))
-    tick()
+    await tick()
     expect(compile).toHaveBeenCalledTimes(2)
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
   })

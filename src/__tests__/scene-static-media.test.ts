@@ -185,12 +185,17 @@ describe('scene static attribute observer', () => {
   let nextId: number
   const compile = vi.fn<() => CompiledScene>()
   const renderFrame = vi.fn(() => true)
-  const tick = () =>
+  const tick = async () => {
+    // The scene runtime loads lazily; let the import promise settle first.
+    await act(async () => {
+      for (let index = 0; index < 50; index += 1) await Promise.resolve()
+    })
     act(() => {
       const pending = [...callbacks.values()]
       callbacks.clear()
       pending.forEach((callback) => callback(100))
     })
+  }
 
   beforeEach(() => {
     callbacks = new Map()
@@ -242,7 +247,7 @@ describe('scene static attribute observer', () => {
         createElement(LiquidGlass, null, 'Pane')
       )
     )
-    tick()
+    await tick()
     const initial = compile.mock.calls.length
     expect(initial).toBeGreaterThan(0)
     const canvas = container.querySelector('[data-testid="static-canvas"]')
@@ -252,7 +257,7 @@ describe('scene static attribute observer', () => {
       await Promise.resolve()
       await Promise.resolve()
     })
-    tick()
+    await tick()
     expect(compile.mock.calls.length).toBeGreaterThan(initial)
   })
 })

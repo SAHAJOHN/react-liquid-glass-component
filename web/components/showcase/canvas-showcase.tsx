@@ -1,11 +1,6 @@
 'use client'
 
-import {
-  useEffect,
-  useRef,
-  useState,
-  type PointerEvent as ReactPointerEvent,
-} from 'react'
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import styled, { css } from 'styled-components'
 import { Pause, Play } from 'lucide-react'
 import Navbar from '@/components/navbar'
@@ -167,6 +162,7 @@ const showcaseStyles = css`
     transition: background-color 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
+  .canvas-showcase__switch-track--on,
   .canvas-showcase__switch-wrap--on .canvas-showcase__switch-track {
     background: #30d158;
     transition-duration: 0.68s;
@@ -404,8 +400,6 @@ const CanvasShowcaseStyled = styled(LiquidGlassScene)`
 
 const CanvasShowcaseStandaloneStyled = styled.div`
   ${showcaseStyles}
-
-
 `
 
 const packageName = 'react-liquid-glass-component'
@@ -434,12 +428,17 @@ function useSpring(
   refOnly = false
 ) {
   const [value, setValue] = useState(() =>
-    typeof window !== 'undefined' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
       ? targetValue
       : initialValue
   )
-  const springRef = useRef({ value: initialValue, velocity: 0, target: targetValue, response, dampingRatio })
+  const springRef = useRef({
+    value: initialValue,
+    velocity: 0,
+    target: targetValue,
+    response,
+    dampingRatio,
+  })
   const frameRef = useRef<number | null>(null)
   const onValueRef = useRef(onValue)
   const refOnlyRef = useRef(refOnly)
@@ -486,11 +485,16 @@ function useSpring(
       const steps = Math.max(1, Math.ceil(dt / 0.004))
       const stepDt = dt / steps
       for (let i = 0; i < steps; i += 1) {
-        const acceleration = -omega * omega * (current.value - current.target) - 2 * current.dampingRatio * omega * current.velocity
+        const acceleration =
+          -omega * omega * (current.value - current.target) -
+          2 * current.dampingRatio * omega * current.velocity
         current.velocity += acceleration * stepDt
         current.value += current.velocity * stepDt
       }
-      if (Math.abs(current.value - current.target) < 0.0005 && Math.abs(current.velocity) < 0.0005) {
+      if (
+        Math.abs(current.value - current.target) < 0.0005 &&
+        Math.abs(current.velocity) < 0.0005
+      ) {
         current.value = current.target
         current.velocity = 0
         frameRef.current = null
@@ -636,11 +640,13 @@ function SwitchControl({
   glareAngleMode,
   onCommit,
   borderRadius,
+  containLift = false,
 }: {
   checked: boolean
   glareAngleMode: 'interactive' | 'manual'
   onCommit: (next: boolean) => void
   borderRadius?: number
+  containLift?: boolean
 }) {
   const [knobDragX, setKnobDragX] = useState<number | null>(null)
   const [lensOn, setLensOn] = useState(false)
@@ -663,7 +669,9 @@ function SwitchControl({
     const el = knobPaneRef.current
     if (!el) return
     const lift = knobLiftRef.current
-    el.style.transform = `translateX(${knobXRef.current}px) scale(${1 + 0.5 * lift}, ${1 + 0.64 * lift})`
+    const liftScale = containLift ? 0.08 : 0.5
+    const liftScaleY = containLift ? 0.08 : 0.64
+    el.style.transform = `translateX(${knobXRef.current}px) scale(${1 + liftScale * lift}, ${1 + liftScaleY * lift})`
     el.style.boxShadow = `0 ${1 + 6 * lift}px ${3 + 3 * lift}px rgba(0, 0, 0, ${0.25 - 0.13 * lift})`
   }
   useSpring(
@@ -677,10 +685,16 @@ function SwitchControl({
     },
     true
   )
-  const knobLift = useSpring(lensOn ? 1 : 0, lensOn ? 0.23 : 0.5, lensOn ? 0.55 : 0.7, 0, (value) => {
-    knobLiftRef.current = value
-    writeKnobStyle()
-  })
+  const knobLift = useSpring(
+    lensOn ? 1 : 0,
+    lensOn ? 0.23 : 0.5,
+    lensOn ? 0.55 : 0.7,
+    0,
+    (value) => {
+      knobLiftRef.current = value
+      writeKnobStyle()
+    }
+  )
 
   useEffect(
     () => () => {
@@ -731,7 +745,8 @@ function SwitchControl({
     const drag = switchDragRef.current
     if (!drag) return
     const dx = event.clientX - drag.startX
-    pendingDragXRef.current = rubberBand((drag.startChecked ? 22 : 0) + dx)
+    const rawX = (drag.startChecked ? 22 : 0) + dx
+    pendingDragXRef.current = containLift ? Math.max(0, Math.min(22, rawX)) : rubberBand(rawX)
     if (dragFrameRef.current === null) {
       dragFrameRef.current = requestAnimationFrame(() => {
         dragFrameRef.current = null
@@ -763,7 +778,11 @@ function SwitchControl({
       drag.didFlip = true
     }
     const committed =
-      event.type === 'pointercancel' ? drag.startChecked : drag.didFlip ? visual : !drag.startChecked
+      event.type === 'pointercancel'
+        ? drag.startChecked
+        : drag.didFlip
+          ? visual
+          : !drag.startChecked
     switchDraggedRef.current = true
     switchDragRef.current = null
     setVisualOn(committed)
@@ -808,7 +827,11 @@ function SwitchControl({
           borderRadius={borderRadius}
           className="canvas-showcase__switch-pane"
         >
-          <span className="canvas-showcase__switch-track" aria-hidden="true" />
+          <span
+            className={`canvas-showcase__switch-track${visualOn ? ' canvas-showcase__switch-track--on' : ''}`}
+            data-liquid-glass-backdrop=""
+            aria-hidden="true"
+          />
           <span className="canvas-showcase__switch-off-dot" aria-hidden="true" />
           <span className="canvas-showcase__switch-on-dash" aria-hidden="true" />
         </LiquidGlass>
@@ -908,6 +931,7 @@ export default function CanvasShowcase() {
               glareAngleMode={glareAngleMode}
               onCommit={setGlareFollowsMouse}
               borderRadius={renderMode === '2d' ? 9999 : undefined}
+              containLift={renderMode === '2d'}
             />
             <div className="canvas-showcase__control-group canvas-showcase__edge-group">
               <span className="canvas-showcase__control-label" id="edge-label">
@@ -949,7 +973,8 @@ export default function CanvasShowcase() {
               <LiquidGlass
                 {...GLASS_STUDIO_DEFAULTS}
                 refThickness={6}
-                shapeRadius={100} shapeRoundness={2}
+                shapeRadius={100}
+                shapeRoundness={2}
                 glareAngleMode={glareAngleMode}
                 borderRadius={renderMode === '2d' ? 9999 : undefined}
                 ref={iconPaneRef}
@@ -963,8 +988,14 @@ export default function CanvasShowcase() {
                   onPointerDown={() => setIconPressed(true)}
                   onPointerMove={(event) => {
                     const rect = event.currentTarget.getBoundingClientRect()
-                    event.currentTarget.style.setProperty('--press-x', `${event.clientX - rect.left}px`)
-                    event.currentTarget.style.setProperty('--press-y', `${event.clientY - rect.top}px`)
+                    event.currentTarget.style.setProperty(
+                      '--press-x',
+                      `${event.clientX - rect.left}px`
+                    )
+                    event.currentTarget.style.setProperty(
+                      '--press-y',
+                      `${event.clientY - rect.top}px`
+                    )
                   }}
                   onPointerUp={() => setIconPressed(false)}
                   onPointerLeave={() => setIconPressed(false)}

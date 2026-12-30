@@ -1,6 +1,9 @@
 import type { DisplacementMapOptions } from '../displacement-map'
 import type { GlassStudioProps } from '../studio-props'
 import type { BackdropOperation } from './backdrop-filter'
+import type { MixBlendMode } from './mix-blend-plan'
+import type { SceneTransform2D, TransformPoint } from './transform2d'
+import type { Mat3, Mat4, NearClipPolygon, PlaneFacing } from './matrix4'
 
 export interface SceneRect {
   x: number
@@ -38,6 +41,23 @@ export interface GlassOptions {
   map?: DisplacementMapOptions & { xChannel: 'R' | 'G' | 'B'; yChannel: 'R' | 'G' | 'B' }
 }
 
+export interface SceneProjectedPlane {
+  /** Source texture rect in scene bytes restored by the homography plane. */
+  sourceRect: SceneRect
+  /** Texture rect in element-local CSS pixels. */
+  localBounds: SceneRect
+  /** Full local-to-scene homogeneous matrix, including perspective and placement. */
+  matrix: Mat4
+  homography: Mat3
+  inverseHomography: Mat3
+  clippedPolygons: readonly NearClipPolygon[]
+  projectedBounds: SceneRect
+  facing: PlaneFacing
+  visibleForBackface: boolean
+  /** Optional alpha mask in element-local CSS coordinates. */
+  mask?: { bitmap: HTMLCanvasElement; rect: SceneRect }
+}
+
 interface SceneBase {
   rect: SceneRect
   space: 'document' | 'viewport'
@@ -62,6 +82,8 @@ export type SceneOpacityPaint =
         sourceRect: SceneRect
         rasterScale: number
       }
+      /** Projected 3D leaf sampling; `rect` is then the projected AABB. */
+      projected?: SceneProjectedPlane
     })
   | (SceneBase & {
       kind: 'media'
@@ -110,7 +132,16 @@ export type SceneFilteredGroup = SceneBase & {
   kind: 'filtered-group'
   /** Source bounds before this filter, in the group's coordinate space. */
   sourceRect: SceneRect
+  /** Gaussian blur radius; may be 0 only when `filterOps` carries a color pass. */
   sigma: number
+  /** Ordered color operations applied to the group target; absent for blur-only groups. */
+  filterOps?: readonly BackdropOperation[]
+  /** Destination-snapshot blend mode for the composited group; absent for source-over. */
+  blendMode?: MixBlendMode
+  /** Matrix-aware transformed group sampling; `rect` is then the transformed AABB. */
+  transform?: { matrix: SceneTransform2D; origin: TransformPoint }
+  /** Projected 3D group sampling; `rect` is then the projected AABB. */
+  transform3d?: SceneProjectedPlane
   rasterScale: number
   /** Fully captured, ordered paints; media and glass are not supported here. */
   items: readonly SceneFilteredPaint[]
@@ -191,6 +222,12 @@ export interface CompiledScene {
   /** Bounded off-region content to remeasure without recompiling the full DOM. */
   samplingWatches?: readonly SamplingWatch[]
   media: (HTMLVideoElement | HTMLCanvasElement)[]
+}
+export interface SceneCacheCounters {
+  projectedPlanHits: number
+  projectedPlanMisses: number
+  projectedCaptureReuses: number
+  projectedCaptureMisses: number
 }
 export interface SceneCompiler {
   compile(

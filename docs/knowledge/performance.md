@@ -95,6 +95,28 @@ node scripts/perf-gate.mjs compare --bundle perf-bundle.json --baseline perf-bas
 
 `compare` prints a report-only summary. It does not block a release on bundle or performance thresholds.
 
+## Plan 06 report-only measurement (2026-12-29)
+
+Bundle comparison against published `0.6.0` after lazy container and scene runtime loading plus
+the group compositing passes:
+
+```text
+baseline 0.6.0 ESM gzip total 189467
+current          ESM gzip total 208234
+consumer LiquidGlass+LiquidGlassScene+ScrollEdge gzip baseline=187026 current=202045
+statically reachable LiquidGlass-only eager gzip baseline=177085 current=49493 (-72.05%)
+```
+
+The perf-gate consumer bundle inlines dynamic chunks and does not credit laziness; the eager
+reachability figure sums only statically imported ESM files. Raw dist includes the new WebGL
+group passes and lazy chunks. All numbers are report-only with no threshold.
+
+Browser verification: CSS coverage passed 130 checks in Chromium and 128 in Playwright WebKit
+(no console errors); container checks passed 32 in both engines; managed scene passed 82
+assertions and viewport assets 95 checks in Chromium. Firefox remains unverified because cached
+Firefox 162 fails launch with `Could not find profile folder`. Real iPhone thermal behavior is
+unverified without hardware.
+
 ## Latest measurement
 
 Measured on 2026-12-23 with the commands above.
@@ -548,3 +570,52 @@ Responsive layout passes 33 route/viewport combinations, managed scene passes 82
 viewport assets passes 95 checks in Chromium. Firefox remains unverified because cached Firefox
 162 fails headless launch with `Could not find profile folder`. No threshold or gate decides
 acceptance. Headless measurements do not prove real iPhone thermal behavior.
+
+## CSS 3D transforms pass on 2026-12-29
+
+Report-only measurements against published 0.6.0 and the Plan 06 workspace:
+raw dist ESM gzip 189,467 -> 220,559 bytes (+16.41%); perf-gate consumer metric
+187,026 -> 214,400 bytes (+14.64%); splitting-aware `LiquidGlass`-only eager gzip
+49,493 -> 49,495 bytes (+2 bytes). No threshold or gate was added.
+
+3D helpers are imported inside the existing lazy scene/container runtime chunks.
+Standalone `LiquidGlass` eager reachability is unchanged; a pure 2D managed
+scene currently shares its lazy chunk with the 3D modules, recorded as an
+explicit gap. Headless Chromium/WebKit checks pass 50 3D checks each; real
+iPhone thermal behavior is unverified.
+
+## Core engine hardening pass on 2026-12-29
+
+Plan 08 added true 3D plane intersection rejection, bounded near-plane polygon
+clipping, nested preserve-3d transform composition, containing-block proofs for
+fixed/absolute placement under perspective roots and projected groups, and
+projected plane/capture reuse counters in optional `?glassPerf=1` diagnostics.
+Test suite grew to 191 files and 2,584 tests; 3D browser coverage grew to 72
+checks in Chromium and Playwright WebKit with zero console errors. CSS coverage
+passes 131 Chromium / 129 WebKit checks, container backdrop 32 checks in both
+engines, and managed scene 82 assertions in Chromium; the WebKit managed scene
+probe stops at the unchanged legacy blur assertion (`Legacy blur changes
+rendered pixels: 0`).
+
+Report-only bundle measurements against published 0.6.0: raw dist ESM gzip
+189,467 -> 225,966 bytes (+19.26%); perf-gate consumer metric
+187,026 -> 219,810 bytes (+17.53%); splitting-aware `LiquidGlass`-only eager
+gzip 49,495 -> 49,653 bytes (+158 bytes, +0.32%). No 3D module enters eager
+reachability; the eager delta is the diagnostics cache counters. No threshold
+or gate was added.
+
+Report-only cache measurements: a Node microbenchmark over 4,000 iterations
+(median of 5 runs) ran direct `planProjectedPlane` in 18.25 ms (4.56 µs/call)
+versus 2.22 ms (0.55 µs/call) through a warm `createProjectedPlaneCache`
+(8.22x). A Chromium managed compile of one projected group with a child
+completed 60 timed compiles with median 0.3 ms, p95 0.7 ms, max 0.8 ms, and
+cumulative counters of 120 projected plan hits, 2 misses, 60 capture reuses and
+1 capture miss. The full `perf-gate browser` scroll workload was not rerun
+because the demo stays pinned to published 0.6.0 and no paired baseline build
+was produced; compile-reuse wall-clock and browser coverage probes above are
+the report-only workload record for this pass.
+
+Firefox launch remains unverified (`Could not find profile folder` with the
+cached headless build). Real iPhone Safari sharpness, glass quality, scroll,
+interaction and thermal behavior remain unverified without hardware. No commit,
+push, publish, deploy or version bump was performed.

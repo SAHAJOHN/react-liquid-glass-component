@@ -512,7 +512,7 @@ describe('compiler leaf filter integration', () => {
 
     const group = fixture({
       childSpan: true,
-      targetOverrides: { 'background-color': 'rgb(255, 0, 0)', filter: 'grayscale(1)' },
+      targetOverrides: { 'background-color': 'rgb(255, 0, 0)', filter: 'grayscale(1) blur(2px)' },
     })
     expect(group.compiler.compile(group.root, new Map(), frame, 'white').issues).toContain(
       filterError
@@ -618,7 +618,7 @@ describe('compiler leaf transform integration', () => {
     compiler.dispose()
   })
 
-  it('keeps group transforms and perspective on fallback', () => {
+  it('keeps unsupported group transforms on fallback while perspective is no longer a blanket issue', () => {
     const group = fixture({
       childSpan: true,
       targetOverrides: rotated,
@@ -634,7 +634,8 @@ describe('compiler leaf transform integration', () => {
       targetRect: new DOMRect(20, 20, 40, 80),
     })
     const result = perspective.compiler.compile(perspective.root, new Map(), frame, 'white')
-    expect(result.issues).toContain('CSS perspective requires native HTML rendering')
+    expect(result.issues).not.toContain('CSS perspective requires native HTML rendering')
+    expect(result.issues).toContain(transformError)
     perspective.compiler.dispose()
   })
 })

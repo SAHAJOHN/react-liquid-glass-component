@@ -57,7 +57,7 @@ describe('individual translate anchored scene geometry', () => {
     vi.unstubAllGlobals()
   })
 
-  function runFixture({
+  async function runFixture({
     hostAncestor,
     canvasAncestor,
     containerTranslate,
@@ -94,6 +94,10 @@ describe('individual translate anchored scene geometry', () => {
     mockRect(host, 0, 0, 400, 800)
     mockRect(nav, 20, 700, 360, 70)
     mockRect(pane, 20, 700, 360, 70)
+    // The scene runtime loads lazily; let the import promise settle first.
+    await act(async () => {
+      for (let index = 0; index < 50; index += 1) await Promise.resolve()
+    })
     act(() => {
       const pending = [...callbacks.values()]
       callbacks.clear()
@@ -102,16 +106,16 @@ describe('individual translate anchored scene geometry', () => {
     return { onStatusChange, host, canvas }
   }
 
-  it('accepts a pure individual translate on the fixed canvas container itself', () => {
-    const { onStatusChange, host, canvas } = runFixture({ containerTranslate: '-50%' })
+  it('accepts a pure individual translate on the fixed canvas container itself', async () => {
+    const { onStatusChange, host, canvas } = await runFixture({ containerTranslate: '-50%' })
     expect(onStatusChange).toHaveBeenLastCalledWith({ status: 'ready' })
     expect(host).toHaveAttribute('data-liquid-glass-scene-ready', 'true')
     expect(canvas.style.left).toBe('-20px')
     expect(canvas.style.top).toBe('-700px')
   })
 
-  it('rejects a translated ancestor of the scene even when the translate is zero', () => {
-    const { onStatusChange, host } = runFixture({ hostAncestor: '0px' })
+  it('rejects a translated ancestor of the scene even when the translate is zero', async () => {
+    const { onStatusChange, host } = await runFixture({ hostAncestor: '0px' })
     expect(host).not.toHaveAttribute('data-liquid-glass-scene-ready')
     expect(onStatusChange.mock.lastCall?.[0]?.status).toBe('fallback')
     expect(onStatusChange.mock.lastCall?.[0]?.reasons).toContain(
@@ -119,8 +123,8 @@ describe('individual translate anchored scene geometry', () => {
     )
   })
 
-  it('rejects a translated ancestor of the fixed canvas container inside the scene', () => {
-    const { onStatusChange, host } = runFixture({ canvasAncestor: '1px' })
+  it('rejects a translated ancestor of the fixed canvas container inside the scene', async () => {
+    const { onStatusChange, host } = await runFixture({ canvasAncestor: '1px' })
     expect(host).not.toHaveAttribute('data-liquid-glass-scene-ready')
     expect(onStatusChange.mock.lastCall?.[0]?.status).toBe('fallback')
     expect(onStatusChange.mock.lastCall?.[0]?.reasons).toContain(
@@ -128,8 +132,8 @@ describe('individual translate anchored scene geometry', () => {
     )
   })
 
-  it('rejects a 3D individual translate on the canvas container', () => {
-    const { onStatusChange, host } = runFixture({ containerTranslate: '1px 2px 3px' })
+  it('rejects a 3D individual translate on the canvas container', async () => {
+    const { onStatusChange, host } = await runFixture({ containerTranslate: '1px 2px 3px' })
     expect(host).not.toHaveAttribute('data-liquid-glass-scene-ready')
     expect(onStatusChange.mock.lastCall?.[0]?.status).toBe('fallback')
     expect(onStatusChange.mock.lastCall?.[0]?.reasons).toContain(

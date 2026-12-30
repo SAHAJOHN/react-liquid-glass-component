@@ -62,6 +62,13 @@ describe('media optics container live loop', () => {
       callbacks.clear()
       pending.forEach((callback) => callback(100))
     })
+  const settle = async () => {
+    for (let index = 0; index < 20; index += 1) {
+      await act(async () => {
+        await Promise.resolve()
+      })
+    }
+  }
 
   beforeEach(() => {
     captureState.draw = vi.fn(() => ({ status: 'ready', route: 'snapshot' }))
@@ -93,12 +100,14 @@ describe('media optics container live loop', () => {
     vi.clearAllMocks()
   })
 
-  it('schedules element sampling frames while the container reports live content', () => {
+  it('schedules element sampling frames while the container reports live content', async () => {
     const element = document.createElement('div')
     document.body.append(element)
     const opts = options({ kind: 'element', element })
     const { unmount } = renderHook(() => useMediaOptics(opts))
+    await settle()
     expect(captureModule.createContainerCapture).toHaveBeenCalledOnce()
+    tick()
     expect(captureState.draw).toHaveBeenCalled()
     expect(callbacks.size).toBe(1)
     const drawsBefore = captureState.draw.mock.calls.length
@@ -110,11 +119,13 @@ describe('media optics container live loop', () => {
     element.remove()
   })
 
-  it('stops the element loop when content becomes static and resumes on update', () => {
+  it('stops the element loop when content becomes static and resumes on update', async () => {
     const element = document.createElement('div')
     document.body.append(element)
     const opts = options({ kind: 'element', element })
     const { unmount } = renderHook(() => useMediaOptics(opts))
+    await settle()
+    tick()
     expect(callbacks.size).toBe(1)
     captureState.isLive.mockReturnValue(false)
     act(() => captureState.onUpdate?.())
@@ -128,25 +139,28 @@ describe('media optics container live loop', () => {
     element.remove()
   })
 
-  it('does not start the loop for a static container', () => {
+  it('does not start the loop for a static container', async () => {
     captureState.isLive.mockReturnValue(false)
     const element = document.createElement('div')
     document.body.append(element)
     const opts = options({ kind: 'element', element })
     const { unmount } = renderHook(() => useMediaOptics(opts))
+    await settle()
+    tick()
     expect(captureState.draw).toHaveBeenCalledOnce()
     expect(callbacks.size).toBe(0)
     unmount()
     element.remove()
   })
 
-  it('starts the loop when a scheduled draw discovers live content', () => {
+  it('starts the loop when a scheduled draw discovers live content', async () => {
     captureState.isLive.mockReturnValue(false)
     const element = document.createElement('div')
     document.body.append(element)
     const opts = options({ kind: 'element', element })
     const { unmount } = renderHook(() => useMediaOptics(opts))
     expect(callbacks.size).toBe(0)
+    await settle()
     captureState.draw.mockImplementation(() => {
       captureState.isLive.mockReturnValue(true)
       return { status: 'ready', route: 'snapshot' }

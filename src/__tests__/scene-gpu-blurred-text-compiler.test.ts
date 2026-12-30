@@ -211,7 +211,7 @@ describe('GPU blurred text compiler', () => {
   })
 
   it.each([
-    ['filter chain', 'filter', 'blur(5px) brightness(0.5)'],
+    ['filter chain', 'filter', 'brightness(0.5) blur(5px)'],
     ['own overflow', 'overflowX', 'hidden'],
     ['painted background', 'backgroundColor', 'rgb(255, 0, 0)'],
     ['text shadow', 'textShadow', 'black 1px 1px 2px'],

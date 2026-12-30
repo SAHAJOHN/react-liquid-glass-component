@@ -1,4 +1,5 @@
-import { isSupportedBackdropOps } from './backdrop-filter'
+import { isSupportedBackdropOps, type BackdropOperation } from './backdrop-filter'
+import { mixBlendOperation, type MixBlendMode } from './mix-blend-plan'
 import { roundedClipContainsRect } from './clip-geometry'
 import { MAX_SCENE_CLIPS, sceneClips } from './clip-stack'
 import { planSpriteBlur } from './sprite-blur-pass'
@@ -11,7 +12,14 @@ type Node = PaintNode | ClipNode
 
 interface FilteredGroupPlanInput {
   items: readonly SceneItem[]
+  /** Blur radius; 0 is allowed only with a non-empty `filterOps` color pass. */
   sigma: number
+  /** Ordered color operations for the group target; absent means blur-only. */
+  filterOps?: readonly BackdropOperation[]
+  /** Proven mix-blend-mode for a zero-sigma or filtered group; normal is omitted. */
+  blendMode?: MixBlendMode
+  /** Internal: caller attaches a proven group transform after planning. */
+  allowZeroSigma?: boolean
   rasterScale: number
   opacity: number
   space: 'document' | 'viewport'
@@ -38,11 +46,29 @@ export function planFilteredGroup(input: FilteredGroupPlanInput): FilteredGroupP
 }
 
 function planFilteredGroupAtScale(input: FilteredGroupPlanInput): FilteredGroupAttempt {
-  const { items, sigma, rasterScale, opacity, space, clips, maxTextureSize } = input
+  const {
+    items,
+    sigma,
+    filterOps,
+    blendMode,
+    allowZeroSigma,
+    rasterScale,
+    opacity,
+    space,
+    clips,
+    maxTextureSize,
+  } = input
+  const hasColorOps =
+    filterOps !== undefined && filterOps.length > 0 && isSupportedBackdropOps(filterOps)
+  const hasBlend = blendMode !== undefined && blendMode !== 'normal'
   if (
     !items.length ||
+    (filterOps !== undefined && (!filterOps.length || !isSupportedBackdropOps(filterOps))) ||
+    (blendMode !== undefined &&
+      (typeof blendMode !== 'string' || blendMode === 'normal' || mixBlendOperation(blendMode) === null)) ||
     ![sigma, rasterScale, opacity].every(Number.isFinite) ||
-    sigma <= 0 ||
+    sigma < 0 ||
+    (sigma === 0 && !hasColorOps && !hasBlend && allowZeroSigma !== true) ||
     rasterScale <= 0 ||
     !Number.isSafeInteger(maxTextureSize) ||
     maxTextureSize <= 0 ||
@@ -132,6 +158,18 @@ function planFilteredGroupAtScale(input: FilteredGroupPlanInput): FilteredGroupA
             item.filterBrightness > 4)) ||
         item.bitmap.width <= 0 ||
         item.bitmap.height <= 0)
+    )
+      return { status: 'unsupported' }
+    if (
+      item.kind === 'filtered-group' &&
+      ((item.filterOps !== undefined &&
+        (!item.filterOps.length ||
+          !isSupportedBackdropOps(item.filterOps) ||
+          !Number.isFinite(item.sigma) ||
+          item.sigma < 0)) ||
+        (item.blendMode !== undefined &&
+          (item.blendMode === 'normal' || mixBlendOperation(item.blendMode) === null)) ||
+        item.transform !== undefined)
     )
       return { status: 'unsupported' }
     const { x, y, width, height } = item.rect
@@ -306,41 +344,78 @@ function planFilteredGroupAtScale(input: FilteredGroupPlanInput): FilteredGroupA
   if (!sourceRect) return { status: capacityExceeded ? 'capacity' : 'unsupported' }
   const pixelWidth = Math.ceil(sourceRect.width * rasterScale)
   const pixelHeight = Math.ceil(sourceRect.height * rasterScale)
-  const plan = planSpriteBlur({
-    width: sourceRect.width,
-    height: sourceRect.height,
-    textureWidth: pixelWidth,
-    textureHeight: pixelHeight,
-    sigma,
-    rasterScale,
-    maxTextureSize,
-  })
-  if (plan.status !== 'ready')
-    return {
-      status: plan.reason === 'Sprite blur target exceeds safe size' ? 'capacity' : 'unsupported',
+  let result: SceneFilteredGroup
+  if (sigma === 0) {
+    // Color-only groups skip the blur plan entirely: no halo is added, so the
+    // output rect is the source rect. The same-size color output stays under
+    // the shared pixel limit; scale retry handles larger sources.
+    if (
+      !Number.isSafeInteger(pixelWidth) ||
+      !Number.isSafeInteger(pixelHeight) ||
+      pixelWidth * pixelHeight > 2_000_000
+    )
+      return { status: 'capacity' }
+    result = {
+      kind: 'filtered-group',
+      sourceRect,
+      rect: sourceRect,
+      space,
+      opacity,
+      sigma,
+      ...(filterOps?.length ? { filterOps } : {}),
+      ...(hasBlend ? { blendMode } : {}),
+      rasterScale,
+      items: children,
+      ...(clips?.length ? { clips } : {}),
     }
-  if (plan.kind !== 'blur') return { status: 'unsupported' }
-  const result: SceneFilteredGroup = {
-    kind: 'filtered-group',
-    sourceRect,
-    rect: {
-      x: sourceRect.x - plan.insetX,
-      y: sourceRect.y - plan.insetY,
-      width: plan.width,
-      height: plan.height,
-    },
-    space,
-    opacity,
-    sigma,
-    rasterScale,
-    items: children,
-    ...(clips?.length ? { clips } : {}),
+  } else {
+    const plan = planSpriteBlur({
+      width: sourceRect.width,
+      height: sourceRect.height,
+      textureWidth: pixelWidth,
+      textureHeight: pixelHeight,
+      sigma,
+      rasterScale,
+      maxTextureSize,
+    })
+    if (plan.status !== 'ready')
+      return {
+        status: plan.reason === 'Sprite blur target exceeds safe size' ? 'capacity' : 'unsupported',
+      }
+    if (plan.kind !== 'blur') return { status: 'unsupported' }
+    // The color pass adds one same-size output on top of the blur targets
+    // already budgeted by `planSpriteBlur`.
+    if (
+      hasColorOps &&
+      plan.textureWidth * plan.textureHeight * 3 + pixelWidth * pixelHeight * 2 + 32 > 2_000_000
+    )
+      return { status: 'capacity' }
+    result = {
+      kind: 'filtered-group',
+      sourceRect,
+      rect: {
+        x: sourceRect.x - plan.insetX,
+        y: sourceRect.y - plan.insetY,
+        width: plan.width,
+        height: plan.height,
+      },
+      space,
+      opacity,
+      sigma,
+      ...(filterOps?.length ? { filterOps } : {}),
+      ...(hasBlend ? { blendMode } : {}),
+      rasterScale,
+      items: children,
+      ...(clips?.length ? { clips } : {}),
+    }
   }
   // The renderer has one offscreen target per nested level.
   const targets: number[] = []
   let maxWork = 0
   let maxInput = 0
   const extraTargets: number[] = []
+  const colorTargets: number[] = []
+  const blendSnapshots: number[] = []
   const inspect = (item: FilteredChild, depth: number, parentScale: number): boolean => {
     if (item.kind === 'backdrop') {
       maxInput = Math.max(maxInput, item.bitmap.width * item.bitmap.height)
@@ -378,6 +453,17 @@ function planFilteredGroupAtScale(input: FilteredGroupPlanInput): FilteredGroupA
     if (p.status !== 'ready') return false
     const pixels = width * height
     targets[depth] = Math.max(targets[depth] ?? 0, pixels)
+    // Sigma 0 plans as identity, not blur; a color pass still owns a
+    // same-size output at this depth on top of the group target.
+    if (item.kind === 'filtered-group' && item.filterOps !== undefined) {
+      if (!item.filterOps.length || !isSupportedBackdropOps(item.filterOps)) return false
+      colorTargets[depth] = Math.max(colorTargets[depth] ?? 0, pixels)
+    }
+    if (item.kind === 'filtered-group' && item.blendMode !== undefined) {
+      if (item.blendMode === 'normal' || mixBlendOperation(item.blendMode) === null)
+        return false
+      blendSnapshots[depth] = Math.max(blendSnapshots[depth] ?? 0, pixels + 3200)
+    }
     if (item.kind === 'clip-group') {
       if (item.opacity !== 1 || sceneClips(item).length !== 1) return false
       extraTargets[depth] = Math.max(extraTargets[depth] ?? 0, pixels * 4 + 3200)
@@ -387,11 +473,19 @@ function planFilteredGroupAtScale(input: FilteredGroupPlanInput): FilteredGroupA
     if (p.kind === 'blur') maxWork = Math.max(maxWork, p.textureWidth * p.textureHeight * 3 + 32)
     return item.items.every((child) => inspect(child, depth + 1, item.rasterScale))
   }
-  if (hasCutClip) {
+  const hasGroupExtras = (item: FilteredChild): boolean =>
+    (item.kind === 'filtered-group' && (Boolean(item.filterOps?.length) || Boolean(item.blendMode))) ||
+    ((item.kind === 'filtered-group' || item.kind === 'clip-group') &&
+      item.items.some(hasGroupExtras))
+  // Legacy trees keep the cut-clip-only inspection gate. A color or blend tree
+  // always inspects so nested outputs count toward the shared budget.
+  if (hasCutClip || hasGroupExtras(result)) {
     if (!inspect(result, 0, rasterScale)) return { status: 'unsupported' }
     const targetPixels = targets.reduce((sum, value) => sum + value, 0)
     const extraPixels = extraTargets.reduce((sum, value) => sum + value, 0)
-    if (targetPixels + extraPixels + maxWork + maxInput > 2_000_000)
+    const colorPixels = colorTargets.reduce((sum, value) => sum + value, 0)
+    const blendPixels = blendSnapshots.reduce((sum, value) => sum + value, 0)
+    if (targetPixels + extraPixels + maxWork + maxInput + colorPixels + blendPixels > 2_000_000)
       return { status: 'capacity' }
   }
   return { status: 'ready', item: result }

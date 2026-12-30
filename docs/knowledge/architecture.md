@@ -165,8 +165,13 @@ use this fast path. The scene compiler owns the bounded parsers and paint plans 
 paths, borders, markers, text effects, pseudo content, leaf filters and leaf transforms. The
 walk enumerates proven open Shadow DOM composed children and orders direct children only inside
 a proven stacking context. The backdrop pass applies blur plus up to eight ordered color
-operations in its composite shader. Group color filters, `mix-blend-mode` and group transforms
-stay on native fallback.
+operations in its composite shader. The group filter pass reuses the same ordered color math on
+offscreen group targets, the blend pass copies the destination rectangle and composites all
+sixteen CSS modes, and the transform pass samples an untransformed group texture through the
+inverse effective matrix. 3D or perspective transforms, rich inline text in transformed groups
+and unproven isolation or stacking stay on native fallback. ESM builds split the scene runtime
+and container capture behind browser-only dynamic imports; the CSS background painter remains
+synchronous and the CJS build stays single-file.
 
 ### Tier 4: No `backdrop-filter` support (`@supports not`)
 
@@ -199,3 +204,47 @@ CSS custom properties (`--glass-frost`, `--glass-saturation`, `--filter-id`) are
 - `svgSupported` initializes as `false`, matching server and client first paint
 - Feature detection runs in `useEffect` → client-only, never during SSR
 - `typeof window` / `typeof document` guards in the detection function
+
+## 3D projected plane path
+
+`matrix4` and `transform3d` own the CSS 3D math and parsing. `projected-plane-plan`
+composes element placement, 3D transform-origin and ancestor perspective into a
+scene-space homography, clips the plane quad against positive `w`, and checks
+facing and budgets. `projected-plane-pass` samples the source texture through
+the inverse homography in WebGL1 with destination/local rounded clips, local
+masks, opacity and backface visibility.
+
+The compiler captures 3D HTML elements and bounded groups through the existing
+isolated group compiler, then attaches `transform3d` metadata to the filtered
+group item. Blur and filter passes run before projection; blend plus 3D projects
+into a bounded transparent destination target and then uses the existing blend
+pass. `preserve-3d` contexts resolve perspective through flat intermediates and
+sort projected plane items far-to-near by transformed depth; intersecting
+finite 3D quads are rejected with an explicit fallback issue, while plane
+slicing is not shipped. Nested preserve-3d intermediate transforms compose via
+Geometry `preserve3dParent` and planner `parentMatrix`. Near-plane clipped
+polygons clip to a bounded scene window before AABB budget checks. 3D glass panes are
+rejected by the Phase 10 gate and remain native fallback.
+
+`containing-block-3d` proves fixed and absolute placement for perspective roots
+and projected groups: it detects fixed-containing-block creators (transform,
+individual transforms, perspective, filter, backdrop filter, paint/layout
+containment, non-visible content-visibility and relevant will-change), rejects
+fixed descendants anchored to an inner containing block, requires offset-parent
+chains to reach the 3D root, proves the 3D root's own fixed/absolute placement
+against the capture root, and falls back on unreadable styles, cycles, invalid
+input or the 512-node budget. Geometry tracks `fixedContaining` so fixed
+descendants anchored to a transform or perspective root keep the inherited scene
+space instead of viewport space; `proveGroupIsolation` accepts fixed descendants
+only through the caller-proven `allowFixedDescendants` flag used by the projected
+group path.
+
+`projected-plane-cache` keys ready or unsupported plane plans by the
+`ProjectedPlaneCacheKey` value tuple (bounds, matrix, perspective context, parent
+matrix, clip rect, raster scale, backface visibility, extra target pixels and
+texture/pixel budgets) with normalized defaults and a bounded 64-entry LRU per
+compiler. Nested isolated projected captures stay keyed by element and are
+reused across compiles; DOM mutation still repaints through existing style and
+bitmap keys. Compiler reuse counters flow through `onCacheCounters` into
+`performance-diagnostics`, which reports `cache` counters per scroll session
+without thresholds or gates.

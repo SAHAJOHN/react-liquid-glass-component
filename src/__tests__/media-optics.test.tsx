@@ -18,7 +18,10 @@ const context = {
   createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
 }
 
-function options(source: BackdropSource, overrides: Partial<MediaOpticsOptions> = {}): MediaOpticsOptions {
+function options(
+  source: BackdropSource,
+  overrides: Partial<MediaOpticsOptions> = {}
+): MediaOpticsOptions {
   const root = { current: document.createElement('div') }
   const canvas = { current: document.createElement('canvas') }
   vi.spyOn(root.current, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 100, 80, 40))
@@ -139,6 +142,28 @@ describe('media optics for images', () => {
     expect(second.height).toBe(50)
     expect(second.viewportWidth ?? 0).toBeGreaterThan(first.viewportWidth ?? 0)
     expect(second.viewportHeight ?? 0).toBeGreaterThan(first.viewportHeight ?? 0)
+  })
+
+  it('recomputes the region when the pane style moves', async () => {
+    const source = imageBackdrop()
+    const opts = options(source)
+    const rootRect = vi
+      .spyOn(opts.root.current!, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(100, 100, 80, 40))
+    document.body.append(opts.root.current!)
+    const { unmount } = renderHook(() => useMediaOptics(opts))
+    expect(render).toHaveBeenCalledTimes(1)
+    context.drawImage.mockClear()
+    await act(async () => {
+      rootRect.mockReturnValue(new DOMRect(150, 120, 80, 40))
+      opts.root.current!.style.transform = 'translateX(50px)'
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    tick()
+    expect(render).toHaveBeenCalledTimes(2)
+    expect(context.drawImage).toHaveBeenCalled()
+    unmount()
+    opts.root.current!.remove()
   })
 
   it('disposes renderer resources on unmount', () => {

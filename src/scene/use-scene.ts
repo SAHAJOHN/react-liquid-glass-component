@@ -1,6 +1,5 @@
 import { useEffect, useRef, type MutableRefObject, type RefObject } from 'react'
 import type { LiquidGlassSceneProps, LiquidGlassSceneStatus } from '../LiquidGlassScene'
-import { createSceneCompiler } from './dom-scene'
 import {
   canExpandElasticScene,
   externalSiblingsAvoidRegion,
@@ -20,8 +19,8 @@ import {
   type GlassOnlyClip,
   type GlassOnlyPane,
 } from './glass-only-clip'
-import { createSceneRenderer } from './renderer'
 import { accelerateScene } from './accelerated-scene'
+import { createSceneRuntimeLoader, type SceneRuntime } from './scene-runtime-loader'
 import { createFrameCadence } from './frame-cadence'
 import { patchFastClipScene, patchFastPaneScene } from './fast-pane'
 import { samplingBoundaryChanged, validSamplingRegion } from './sampling-boundary'
@@ -41,7 +40,16 @@ import {
   viewportRect,
   type ScrollCapture,
 } from './scroll-reuse'
-import type { CompiledScene, GlassOptions, SceneFrame, SceneItem, SceneRect } from './types'
+import type {
+  CompiledScene,
+  GlassOptions,
+  SceneCacheCounters,
+  SceneCompiler,
+  SceneFrame,
+  SceneItem,
+  SceneRect,
+  SceneRenderer,
+} from './types'
 
 interface Options {
   root: RefObject<HTMLDivElement>
@@ -269,6 +277,11 @@ export function useScene(options: Options): void {
     let pendingTimer: ReturnType<typeof setTimeout> | undefined
     let protectedDocumentContent = false
     let canvasContained = false
+    const runtimeLoader = createSceneRuntimeLoader()
+    let runtime: SceneRuntime | null = null
+    let renderer: SceneRenderer | null = null
+    let compiler: SceneCompiler | null = null
+    let viewportCompiler: SceneCompiler | null = null
     const setContainedCanvas = (contained: boolean, bounds?: SceneRect) => {
       if (!contained) {
         if (!canvasContained) return
@@ -283,12 +296,7 @@ export function useScene(options: Options): void {
       if (!bounds) return
       const width = `${bounds.width}px`
       const height = `${bounds.height}px`
-      if (
-        canvasContained &&
-        output.style.width === width &&
-        output.style.height === height
-      )
-        return
+      if (canvasContained && output.style.width === width && output.style.height === height) return
       canvasContained = true
       output.style.position = 'absolute'
       output.style.top = '0px'
@@ -301,8 +309,7 @@ export function useScene(options: Options): void {
       Number.isFinite(maxCanvasPixels) && maxCanvasPixels >= 1
         ? Math.min(maxCanvasPixels, 4096 * 4096)
         : 2_000_000
-    const maxRatio =
-      Number.isFinite(maxPixelRatio) && maxPixelRatio > 0 ? maxPixelRatio : 2
+    const maxRatio = Number.isFinite(maxPixelRatio) && maxPixelRatio > 0 ? maxPixelRatio : 2
     const resolvePixelRatio = (width: number, height: number) =>
       Math.min(
         window.devicePixelRatio || 1,
@@ -321,8 +328,9 @@ export function useScene(options: Options): void {
       presentation === 'glass-only' &&
       !!source.querySelector('canvas:not([data-liquid-glass-scene-canvas])')
     const makeRenderer = () => {
-      if (attached) return createSceneRenderer(output, preferWebGL2, 'panes')
-      const gl = createSceneRenderer(output, preferWebGL2)
+      if (!runtime) return null
+      if (attached) return runtime.createSceneRenderer(output, preferWebGL2, 'panes')
+      const gl = runtime.createSceneRenderer(output, preferWebGL2)
       // A page can mount its first live canvas after the WebGL context is fixed.
       if (!gl || !nativeForegroundRoot) return gl
       return accelerateScene(output, gl, () => {
@@ -330,7 +338,6 @@ export function useScene(options: Options): void {
         start()
       })
     }
-    let renderer = makeRenderer()
     const markDirty = () => {
       dirty = true
       deniedCertificate = undefined
@@ -346,14 +353,6 @@ export function useScene(options: Options): void {
         ![...glasses.current.keys()].some((pane) => marker === pane || marker.contains(pane))
       )
     }
-    const compiler = createSceneCompiler(
-      markDirty,
-      nativeForegroundRoot,
-      presentation === 'glass-only'
-    )
-    const viewportCompiler = canvasContainer
-      ? createSceneCompiler(markDirty, nativeForegroundRoot, presentation === 'glass-only')
-      : undefined
     const paneResize = presentation === 'glass-only' ? new ResizeObserver(markDirty) : undefined
     const observedPanes = new Set<HTMLElement>()
     const syncPaneObservers = () => {
@@ -466,6 +465,11 @@ export function useScene(options: Options): void {
       const now = performance.now()
       frameRequest = undefined
       if (disposed || document.hidden || lost) return
+      // The scene runtime loads lazily in the browser. Until it resolves there
+      // is nothing to compile or report; the loader resolution re-dirties the
+      // scene and schedules the first real frame.
+      if (!compiler) return
+      const frameCompiler = compiler
       diagnostics?.startFrame(now)
       const width = window.innerWidth
       const height = window.innerHeight
@@ -647,9 +651,7 @@ export function useScene(options: Options): void {
         }
       }
       const rawAnimations =
-        typeof source.getAnimations === 'function'
-          ? source.getAnimations({ subtree: true })
-          : []
+        typeof source.getAnimations === 'function' ? source.getAnimations({ subtree: true }) : []
       const animations = nativeForegroundRoot
         ? rawAnimations.filter((animation) => {
             const effect = animation.effect
@@ -695,9 +697,9 @@ export function useScene(options: Options): void {
             const effect = animation.effect
             return Boolean(
               effect &&
-                'target' in effect &&
-                effect.target instanceof Element &&
-                canvasContainer.contains(effect.target)
+              'target' in effect &&
+              effect.target instanceof Element &&
+              canvasContainer.contains(effect.target)
             )
           })
         : []
@@ -824,8 +826,7 @@ export function useScene(options: Options): void {
         animating !== wasAnimating ||
         ((scrolled || animating) && Boolean(compiled?.liveGeometry) && !idleThrottle) ||
         (!compiled?.issues.length &&
-          ((animating && !idleThrottle) ||
-            (scrolled && presentation === 'glass-only' && bouncing)))
+          ((animating && !idleThrottle) || (scrolled && presentation === 'glass-only' && bouncing)))
       const watches = compiled?.samplingWatches ?? []
       const checkSampling =
         !regularRemeasure &&
@@ -946,7 +947,7 @@ export function useScene(options: Options): void {
               const styles = styleEpoch()
               if (styles !== null) {
                 const compileCandidate = () =>
-                  compiler.compile(
+                  frameCompiler.compile(
                     host,
                     glasses.current,
                     current,
@@ -1004,7 +1005,7 @@ export function useScene(options: Options): void {
                   animating !== wasAnimating ||
                   styleEpoch() !== deniedCertificate.styles)
               const compileScene = () =>
-                compiler.compile(
+                frameCompiler.compile(
                   host,
                   glasses.current,
                   current,
@@ -1560,6 +1561,43 @@ export function useScene(options: Options): void {
     })
     output.addEventListener('webglcontextlost', onLost)
     output.addEventListener('webglcontextrestored', onRestored)
+    runtimeLoader.load().then(
+      (loadedRuntime) => {
+        if (disposed) return
+        runtime = loadedRuntime
+        renderer = makeRenderer()
+        const cacheReporter = diagnostics
+          ? (counters: SceneCacheCounters) => diagnostics?.cache(counters)
+          : undefined
+        compiler = loadedRuntime.createSceneCompiler(
+          markDirty,
+          nativeForegroundRoot,
+          presentation === 'glass-only',
+          false,
+          undefined,
+          undefined,
+          cacheReporter
+        )
+        viewportCompiler = canvasContainer
+          ? loadedRuntime.createSceneCompiler(
+              markDirty,
+              nativeForegroundRoot,
+              presentation === 'glass-only',
+              false,
+              undefined,
+              undefined,
+              cacheReporter
+            )
+          : null
+        markDirty()
+      },
+      () => {
+        if (disposed) return
+        // Mimic the unavailable-renderer path: keep native HTML visible and
+        // report fallback instead of throwing from the chunk load.
+        fallback(['WebGL could not render this scene. Check media CORS and device support.'])
+      }
+    )
     start()
 
     return () => {
@@ -1592,8 +1630,10 @@ export function useScene(options: Options): void {
       output.removeEventListener('webglcontextlost', onLost)
       output.removeEventListener('webglcontextrestored', onRestored)
       if (canvasContained) setContainedCanvas(false)
+      runtimeLoader.cancel()
+      runtime?.dispose()
       renderer?.dispose()
-      compiler.dispose()
+      compiler?.dispose()
       viewportCompiler?.dispose()
       invalidate.current = () => {}
       repaint.current = () => {}
