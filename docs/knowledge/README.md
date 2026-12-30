@@ -19,7 +19,7 @@ tags:
 
 # Documentation hub
 
-This folder documents the current `0.4.x` package and the Next.js demo in `web/`.
+This folder documents the current `0.7.0` package and the Next.js demo in `web/`.
 
 ## Start here
 

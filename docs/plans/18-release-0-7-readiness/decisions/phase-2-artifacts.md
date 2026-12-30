@@ -36,7 +36,6 @@ Path (session temp outside repo):
 ## Gate status
 
 - Commit, push, version bump and demo deploy: ordered.
-- npm publish and tag push: not ordered; left open.
-- Demo deploy uses the repository's existing Vercel flow. `web/package.json`
-  remains pinned to the published `0.6.0` dependency until `0.7.0` is
-  published.
+- npm publish: completed in `phase-3-publish.md`.
+- Tag push: not ordered; left open.
+- `web/package.json` moved to published `0.7.0` after the publish completed.

@@ -54,8 +54,7 @@ repeat the root build/sync step. The sync updates only `dist/`; if the library's
 `package.json` exports or version change, reinstall the local dependency and verify the
 installed `package.json` reflects those changes as well.
 
-The package version in this release candidate is `0.7.0`. The latest published release is
-`0.6.0` until the npm publish gate runs. Version `0.7.0` includes the managed scene, Studio material
+The package version `0.7.0` is published on npm. Version `0.7.0` includes the managed scene, Studio material
 exports, interactive glare, layered foreground experiments, the `maxCanvasPixels` scene budget,
 `ScrollEdge`, packaged `SegmentedControl` and `TabBar`, standalone media optics for WebKit and
 Firefox, bounded scene-compiler snapshots for marked generic containers, shared container
