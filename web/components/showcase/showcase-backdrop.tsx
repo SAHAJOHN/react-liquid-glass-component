@@ -72,13 +72,6 @@ function drawBackdrop(
     context.fillStyle = gradient
     context.fillRect(0, 0, width, height)
   }
-  const bandX = ((seconds * 110 * ratio) % (width + 520 * ratio)) - 260 * ratio
-  const band = context.createLinearGradient(bandX - 220 * ratio, 0, bandX + 220 * ratio, 0)
-  band.addColorStop(0, 'rgba(210, 231, 242, 0)')
-  band.addColorStop(0.5, 'rgba(210, 231, 242, 0.16)')
-  band.addColorStop(1, 'rgba(210, 231, 242, 0)')
-  context.fillStyle = band
-  context.fillRect(0, 0, width, height)
   drawCurvedText(context, width, height, ratio, seconds)
 }
 
