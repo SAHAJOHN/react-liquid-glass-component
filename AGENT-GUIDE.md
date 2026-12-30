@@ -188,8 +188,8 @@ containers fall back to the CSS background painter when possible, then CSS frost
   over flat backgrounds. The managed scene lens keeps the full Studio optics.
 - Standalone 2D refresh triggers on WebKit and Firefox:
   - Window scroll, window resize, a size change on the pane or source observed
-    by `ResizeObserver`, visibility or intersection changes, and optics prop
-    changes redraw all static sources.
+    by `ResizeObserver`, a pane `style` or `class` move, visibility or
+    intersection changes, and optics prop changes redraw all static sources.
   - Marked images redraw on load or error and when replaced.
   - Marked videos redraw on play, pause, seek, loadeddata and ended events,
     plus each new video frame while playing.

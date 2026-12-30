@@ -128,7 +128,35 @@ function drawMedia(
   const x = bounds.left + positionOffset(positions[0], bounds.width - drawWidth)
   const y = bounds.top + positionOffset(positions[1], bounds.height - drawHeight)
   try {
-    context.drawImage(element, x - region.x, y - region.y, drawWidth, drawHeight)
+    const scaleX = size.width / drawWidth
+    const scaleY = size.height / drawHeight
+    const sourceX = (region.x - x) * scaleX
+    const sourceY = (region.y - y) * scaleY
+    const sourceWidth = region.width * scaleX
+    const sourceHeight = region.height * scaleY
+    if (
+      fit === 'fill' &&
+      sourceX >= 0 &&
+      sourceY >= 0 &&
+      sourceWidth >= 0 &&
+      sourceHeight >= 0 &&
+      sourceX + sourceWidth <= size.width + 0.001 &&
+      sourceY + sourceHeight <= size.height + 0.001
+    ) {
+      context.drawImage(
+        element,
+        sourceX,
+        sourceY,
+        sourceWidth,
+        sourceHeight,
+        0,
+        0,
+        region.width,
+        region.height
+      )
+    } else {
+      context.drawImage(element, x - region.x, y - region.y, drawWidth, drawHeight)
+    }
   } catch {
     return false
   }

@@ -14,12 +14,12 @@ composition, not a general way to refract unsupported DOM.
 require the current `0.4.x` package or newer.
 `LiquidGlass` keeps its standalone rendering path outside a scene.
 
-The showcase homepage has a `Mode` segmented control with `3D` and `2D` choices. Both modes use
-the same animated `ShowcaseBackdrop` canvas, including its canvas-drawn curved `GLASS • LIQUID
-GLASS` rows. `3D` captures that live canvas into the managed `LiquidGlassScene` renderer. `2D`
-renders the same homepage panes as standalone `LiquidGlass` surfaces over the same canvas marked
-as a backdrop, using the SVG backdrop filter on Chromium and media optics WebGL on WebKit and
-Firefox. Both modes keep the same controls, layout, background motion and pause behavior.
+The showcase homepage uses the managed `LiquidGlassScene` path only: one renderer captures the
+animated `ShowcaseBackdrop` canvas, including its canvas-drawn curved `GLASS • LIQUID GLASS` rows,
+together with every glass pane, control and the shared navbar. The standalone 2D comparison lives
+in the lab at `?case=compare`, which renders the managed scene lens beside standalone
+`LiquidGlass` surfaces over the same animated canvas using the SVG backdrop filter on Chromium
+and media optics WebGL on WebKit and Firefox.
 Per-glyph rotated DOM text remains unsupported inside `LiquidGlassScene` and falls back; curved
 text must be painted in canvas or supplied as an image. Static proven leaf boxes and pseudo boxes
 paint 2D transforms through bounded sprites. Group transforms remain fallback.

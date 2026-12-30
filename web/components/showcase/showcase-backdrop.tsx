@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { fonts, fontWeight } from '@/lib/responsive'
 
 function buildBase(width: number, height: number, ratio: number): HTMLCanvasElement {
@@ -73,12 +73,7 @@ function drawBackdrop(
     context.fillRect(0, 0, width, height)
   }
   const bandX = ((seconds * 110 * ratio) % (width + 520 * ratio)) - 260 * ratio
-  const band = context.createLinearGradient(
-    bandX - 220 * ratio,
-    0,
-    bandX + 220 * ratio,
-    0
-  )
+  const band = context.createLinearGradient(bandX - 220 * ratio, 0, bandX + 220 * ratio, 0)
   band.addColorStop(0, 'rgba(210, 231, 242, 0)')
   band.addColorStop(0.5, 'rgba(210, 231, 242, 0.16)')
   band.addColorStop(1, 'rgba(210, 231, 242, 0)')
@@ -182,14 +177,17 @@ function drawCurvedText(
   context.restore()
 }
 
-export default function ShowcaseBackdrop({
-  paused,
-  marked = false,
-}: {
-  paused: boolean
-  marked?: boolean
-}) {
+export default function ShowcaseBackdrop({ paused }: { paused: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const [staticCanvas, setStaticCanvas] = useState(paused)
+
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const update = () => setStaticCanvas(paused || query.matches)
+    update()
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  }, [paused])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -232,7 +230,7 @@ export default function ShowcaseBackdrop({
     <canvas
       ref={canvasRef}
       className="canvas-showcase__backdrop"
-      data-liquid-glass-backdrop={marked ? '' : undefined}
+      data-liquid-glass-static={staticCanvas ? '' : undefined}
       aria-hidden="true"
     />
   )
