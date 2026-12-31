@@ -3,6 +3,7 @@
 import { useId, useState, type Dispatch, type SetStateAction } from 'react'
 import styled from 'styled-components'
 import { GLASS_STUDIO_RANGES, type GlassStudioProps } from '@/components/liquid-glass-client'
+import { ScrollEdge } from '@/components/scroll-edge-client'
 import { colors, fontWeight } from '@/lib/responsive'
 
 const GlassControlsStyled = styled.aside`
@@ -57,8 +58,32 @@ const GlassControlsStyled = styled.aside`
   }
 
   .glass-controls__body {
+    flex: 1;
     min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .glass-controls__body[hidden] {
+    display: none;
+  }
+
+  .glass-controls__body .scroll-edge__mask-vertical,
+  .glass-controls__body .scroll-edge__mask-horizontal {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    height: auto;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .glass-controls__body .scroll-edge__scrollable {
+    flex: 1;
+    min-height: 0;
+    height: auto;
     overflow-y: auto;
+    overflow-x: hidden;
     overscroll-behavior: contain;
     scrollbar-gutter: stable;
     padding-right: 4px;
@@ -139,15 +164,6 @@ const GlassControlsStyled = styled.aside`
     color: ${colors.foregroundMuted};
     font-size: 0.75rem;
     line-height: 1.5;
-  }
-
-  .glass-controls__button:focus-visible,
-  .glass-controls__slider:focus-visible,
-  .glass-controls__summary:focus-visible,
-  .glass-controls__color:focus-visible,
-  .glass-controls__checkbox:focus-visible {
-    outline: 2px solid #b4eaff;
-    outline-offset: 3px;
   }
 
   @media (max-width: 899px) {
@@ -316,7 +332,14 @@ export default function GlassControls({
           {expanded ? 'Hide' : 'Show'}
         </button>
       </div>
-      <div className="glass-controls__body" id={`${id}-body`} hidden={!expanded}>
+      <ScrollEdge
+        className="glass-controls__body"
+        id={`${id}-body`}
+        hidden={!expanded}
+        edges={['top', 'bottom']}
+        shadowSize={20}
+        dependencies={[expanded, openGroups]}
+      >
         {groups.map((group) => (
           <details
             key={group.id}
@@ -496,7 +519,7 @@ export default function GlassControls({
             </div>
           </details>
         ))}
-      </div>
+      </ScrollEdge>
     </GlassControlsStyled>
   )
 }

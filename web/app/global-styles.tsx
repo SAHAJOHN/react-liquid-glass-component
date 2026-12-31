@@ -10,6 +10,12 @@ export const GlobalStyle = createGlobalStyle`
     box-sizing: border-box;
   }
 
+  *,
+  *::before,
+  *::after {
+    outline: none !important;
+  }
+
   html,
   body {
     min-height: 100dvh;
@@ -30,5 +36,19 @@ export const GlobalStyle = createGlobalStyle`
 
   button {
     font-family: inherit;
+  }
+
+  .page-scroll-edge {
+    position: fixed;
+    inset: 0;
+    z-index: 15;
+    pointer-events: none;
+    transition: opacity 0.25s ease-out;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .page-scroll-edge {
+      transition: none;
+    }
   }
 `

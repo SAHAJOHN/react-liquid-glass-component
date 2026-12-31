@@ -111,10 +111,6 @@ const DemoStyled = styled.div`
     line-height: 1.5;
     cursor: pointer;
 
-    &:focus-visible {
-      outline: 2px solid #b4eaff;
-      outline-offset: 3px;
-    }
   }
 
   .demo__details {

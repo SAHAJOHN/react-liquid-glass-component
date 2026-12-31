@@ -26,11 +26,6 @@ const NativeScrollViewportStyled = styled.div`
     -webkit-overflow-scrolling: touch;
   }
 
-  .scroll-edge__scrollable:focus-visible {
-    outline: 2px solid #b4eaff;
-    outline-offset: -2px;
-  }
-
   .native-scroll-viewport__content {
     display: flex;
     flex-direction: column;

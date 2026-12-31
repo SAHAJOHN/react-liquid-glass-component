@@ -84,10 +84,6 @@ const NavbarStyled = styled(LiquidGlass)`
       color: ${colors.foreground};
     }
 
-    &:focus-visible {
-      outline: 2px solid #b4eaff;
-      outline-offset: 3px;
-    }
   }
 
   .navbar__link[aria-current='page'] {
@@ -152,11 +148,26 @@ const NavbarStyled = styled(LiquidGlass)`
       display: inline-flex;
     }
   }
+
+  &.navbar--preview {
+    position: relative;
+    top: auto;
+    left: auto;
+    right: auto;
+    z-index: auto;
+    display: flex;
+    width: 100%;
+    max-width: 100%;
+    margin-inline: 0;
+  }
 `
 
-const pages = [{ id: 'showcase', href: '/', label: 'Showcase' }] as const
+const pages = [
+  { id: 'showcase', href: '/', label: 'Showcase' },
+  { id: 'components', href: '/components', label: 'Components' },
+] as const
 
-export type NavbarPage = 'showcase' | 'demo' | 'scroll-edge'
+export type NavbarPage = 'showcase' | 'demo' | 'scroll-edge' | 'components'
 
 interface NavbarProps {
   current: NavbarPage
@@ -167,6 +178,8 @@ interface NavbarProps {
   lensMaterial?: 'regular' | 'clear'
   standaloneBorderRadius?: number
   onMenuOpenChange?: (open: boolean) => void
+  /** Render the bar inline without the fixed layout or compact bottom tabs. */
+  preview?: boolean
 }
 
 /** Render inside the page's LiquidGlassScene so navigation shares its renderer. */
@@ -220,10 +233,6 @@ const BottomNavStyled = styled.div`
     color: ${colors.foreground};
     -webkit-tap-highlight-color: transparent;
 
-    &:focus-visible {
-      outline: 2px solid #b4eaff;
-      outline-offset: 3px;
-    }
   }
 `
 
@@ -250,6 +259,7 @@ function BottomTabBar({
 }) {
   const [minimized, setMinimized] = useState(false)
   const lastScrollYRef = useRef(0)
+  const selectedTab = bottomTabs.some((tab) => tab.id === current) ? current : 'showcase'
   const items: TabBarItem[] = bottomTabs.map((page) => ({
     value: page.id,
     label: page.label,
@@ -274,7 +284,7 @@ function BottomTabBar({
       <div className="bottom-tab__scale">
         <TabBar
           items={items}
-          defaultValue={current}
+          defaultValue={selectedTab}
           minimized={minimized}
           glassProps={{
             ...settings,
@@ -320,6 +330,7 @@ export default function Navbar({
   lensMaterial = 'regular',
   standaloneBorderRadius,
   onMenuOpenChange,
+  preview = false,
 }: NavbarProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
@@ -398,10 +409,10 @@ export default function Navbar({
       glareAngleMode={glareAngleMode}
       borderRadius={standaloneBorderRadius}
       ref={rootRef}
-      className="navbar"
+      className={preview ? 'navbar navbar--preview' : 'navbar'}
       role="navigation"
-      aria-label="Main navigation"
-      style={{ position: 'fixed' }}
+      aria-label={preview ? 'Main navigation preview' : 'Main navigation'}
+      style={preview ? undefined : { position: 'fixed' }}
     >
       <div className="navbar__inner">
         <span className="navbar__logo">Liquid Glass</span>
@@ -424,14 +435,16 @@ export default function Navbar({
         </div>
       )}
     </NavbarStyled>
-    <BottomTabBar
-      current={current}
-      settings={settings}
-      glareAngleMode={glareAngleMode}
-      lensProfile={lensProfile}
-      lensMaterial={lensMaterial}
-      standaloneBorderRadius={standaloneBorderRadius}
-    />
+    {preview ? null : (
+      <BottomTabBar
+        current={current}
+        settings={settings}
+        glareAngleMode={glareAngleMode}
+        lensProfile={lensProfile}
+        lensMaterial={lensMaterial}
+        standaloneBorderRadius={standaloneBorderRadius}
+      />
+    )}
     </>
   )
 }

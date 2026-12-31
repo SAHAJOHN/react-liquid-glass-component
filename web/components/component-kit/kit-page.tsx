@@ -1,0 +1,2064 @@
+'use client'
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
+import {
+  ArrowRight,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Code,
+  Compass,
+  Copy,
+  Eye,
+  LayoutGrid,
+  MousePointerClick,
+  RotateCw,
+  Search,
+  Shapes,
+  SlidersHorizontal,
+} from 'lucide-react'
+import { Highlight, type PrismTheme } from 'prism-react-renderer'
+import styled from 'styled-components'
+import Navbar from '@/components/navbar'
+import { ScrollEdge } from '@/components/scroll-edge-client'
+import {
+  GLASS_STUDIO_DEFAULTS,
+  LiquidGlassScene,
+  type GlassStudioProps,
+} from '@/components/liquid-glass-client'
+import { colors, fontWeight } from '@/lib/responsive'
+import { LIVE_EXAMPLES } from './examples'
+import KitStage from './kit-stage'
+import { KIT_ENTRIES, type KitCategoryId, type KitSlug } from './registry'
+
+type KitView = 'preview' | 'code'
+
+type KitCategoryFilter = KitCategoryId | 'all'
+
+const CATEGORY_FILTERS: {
+  id: KitCategoryFilter
+  label: string
+  Icon: typeof LayoutGrid
+}[] = [
+  { id: 'all', label: 'All components', Icon: LayoutGrid },
+  { id: 'surface', label: 'Surface', Icon: Shapes },
+  { id: 'actions', label: 'Actions', Icon: MousePointerClick },
+  { id: 'controls', label: 'Controls', Icon: SlidersHorizontal },
+  { id: 'navigation', label: 'Navigation', Icon: Compass },
+]
+
+const KIT_CODE_THEME: PrismTheme = {
+  plain: {
+    color: '#e4e4e7',
+    backgroundColor: 'transparent',
+  },
+  styles: [
+    {
+      types: ['comment', 'prolog', 'doctype', 'cdata'],
+      style: { color: '#7d7d85', fontStyle: 'italic' },
+    },
+    {
+      types: ['punctuation', 'operator'],
+      style: { color: '#919196' },
+    },
+    {
+      types: [
+        'keyword',
+        'boolean',
+        'atrule',
+        'rule',
+        'important',
+        'tag',
+        'selector',
+        'deleted',
+      ],
+      style: { color: '#c084fc' },
+    },
+    {
+      types: ['string', 'char', 'attr-value', 'regex', 'inserted'],
+      style: { color: '#bcaed5' },
+    },
+    {
+      types: [
+        'attr-name',
+        'property',
+        'class-name',
+        'maybe-class-name',
+        'function',
+        'builtin',
+      ],
+      style: { color: '#d8b4fe', fontStyle: 'italic' },
+    },
+    {
+      types: ['number', 'symbol', 'constant'],
+      style: { color: '#d6bcfa' },
+    },
+    {
+      types: ['variable', 'parameter'],
+      style: { color: '#e4e4e7' },
+    },
+  ],
+}
+
+const KitPageStyled = styled.div`
+  --kit-bg: #0b0b0c;
+  --kit-panel: #151517;
+  --kit-elevated: #1b1b1e;
+  --kit-hover: #252528;
+  --kit-line: rgba(255, 255, 255, 0.07);
+  --kit-line-soft: rgba(255, 255, 255, 0.05);
+  --kit-line-strong: rgba(255, 255, 255, 0.12);
+  --kit-text: #fafafa;
+  --kit-muted: #a4a4ab;
+  --kit-dim: #a1a1aa;
+  --kit-faint: #7d7d85;
+  --kit-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --kit-font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  --kit-content-width: 1108px;
+  --kit-sidebar-width: 256px;
+  --kit-content-gap: 32px;
+  --kit-gutter: 28px;
+  --kit-font-code: var(--font-google-sans-code), var(--kit-font-mono);
+
+  position: relative;
+  min-height: 100dvh;
+  color-scheme: dark;
+  color: #fafafa;
+  background-color: var(--kit-bg);
+  font-family: var(--font-geist-sans), sans-serif;
+  -webkit-font-smoothing: antialiased;
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  .kit-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .kit-skip {
+    position: fixed;
+    left: 12px;
+    top: -48px;
+    z-index: 200;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: #fafafa;
+    color: #0b0b0c;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.4;
+    text-decoration: none;
+    transition: top 0.15s var(--kit-ease);
+  }
+
+  .kit-skip:focus {
+    top: 12px;
+  }
+
+  .kit-nav-scene {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    width: 100%;
+    min-height: 0 !important;
+    pointer-events: none;
+  }
+
+  .kit-nav-scene .navbar.navbar {
+    left: max(var(--kit-gutter), env(safe-area-inset-left));
+    right: max(var(--kit-gutter), env(safe-area-inset-right));
+    max-width: var(--kit-content-width);
+  }
+
+  .kit-nav-scene .navbar,
+  .kit-nav-scene .bottom-tab__scale,
+  .kit-nav-scene .bottom-tab__search {
+    pointer-events: auto;
+  }
+
+  .kit-top-nav-edge {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    pointer-events: none;
+    transition: opacity 0.25s ease-out;
+  }
+
+  .kit-top-nav-edge .scroll-edge__overlay--shadow .scroll-edge__shadow {
+    background: linear-gradient(
+      to bottom,
+      #0b0b0c 0px,
+      #0b0b0c 84px,
+      rgba(11, 11, 12, 0.9) 102px,
+      rgba(11, 11, 12, 0.6) 120px,
+      rgba(11, 11, 12, 0.24) 138px,
+      rgba(11, 11, 12, 0) 156px
+    ) !important;
+  }
+
+  .kit-bottom-nav-edge {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    pointer-events: none;
+    transition: opacity 0.25s ease-out;
+  }
+
+  .kit-bottom-nav-edge .scroll-edge__overlay--shadow .scroll-edge__shadow {
+    background: linear-gradient(
+      to top,
+      rgba(11, 11, 12, 0.98) 0px,
+      rgba(11, 11, 12, 0.95) 82px,
+      rgba(11, 11, 12, 0.84) 102px,
+      rgba(11, 11, 12, 0.5) 122px,
+      rgba(11, 11, 12, 0.18) 140px,
+      rgba(11, 11, 12, 0) 158px
+    ) !important;
+  }
+
+  .kit-shell {
+    width: 100%;
+    max-width: calc(var(--kit-content-width) + var(--kit-gutter) * 2);
+    margin-inline: auto;
+    padding: 110px var(--kit-gutter) 96px
+      calc(var(--kit-gutter) + var(--kit-sidebar-width) + var(--kit-content-gap));
+  }
+
+  /* ---------- Sidebar ---------- */
+
+  .kit-sidebar {
+    position: fixed;
+    top: 110px;
+    left: max(var(--kit-gutter), calc((100% - var(--kit-content-width)) / 2));
+    z-index: 110;
+    display: flex;
+    flex-direction: column;
+    width: var(--kit-sidebar-width);
+    height: calc(100dvh - 134px);
+    min-height: 320px;
+    padding: 10px 0 0;
+    border-radius: 22px;
+    background: #151517;
+    overflow: hidden;
+  }
+
+  .kit-sidebar__brand {
+    margin: 0 10px 6px;
+    height: 40px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-radius: 12px;
+    background: #0b0b0c;
+    color: #fafafa;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.5;
+    letter-spacing: -0.1px;
+    text-decoration: none;
+    white-space: nowrap;
+    transition:
+      background-color 0.16s var(--kit-ease),
+      color 0.16s var(--kit-ease),
+      transform 0.16s var(--kit-ease);
+  }
+
+  .kit-sidebar__brand svg {
+    flex: none;
+    color: #a1a1aa;
+  }
+
+  .kit-sidebar__brand:hover {
+    background: #111113;
+  }
+
+  .kit-sidebar__brand:active {
+    transform: scale(0.98);
+  }
+
+  .kit-sidebar__picker {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 2px;
+    margin: 0 10px 6px;
+    padding: 4px;
+    height: 40px;
+    box-sizing: border-box;
+    border-radius: 12px;
+    background: #0b0b0c;
+  }
+
+  .kit-sidebar__picker-pill {
+    position: absolute;
+    top: 4px;
+    left: 4px;
+    width: calc((100% - 8px - 8px) / 5);
+    height: 32px;
+    border-radius: 8px;
+    background: #1b1b1e;
+    pointer-events: none;
+    transition: transform 0.24s var(--kit-ease);
+  }
+
+  .kit-sidebar__picker-item {
+    position: relative;
+    z-index: 1;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: #a1a1aa;
+    cursor: pointer;
+    transition:
+      color 0.16s var(--kit-ease),
+      transform 0.16s var(--kit-ease);
+  }
+
+  .kit-sidebar__picker-item:hover {
+    color: #fafafa;
+  }
+
+  .kit-sidebar__picker-item:active {
+    transform: scale(0.94);
+  }
+
+  .kit-sidebar__picker-item--active {
+    color: #fafafa;
+  }
+
+  .kit-sidebar__filter {
+    margin: 0 10px 14px;
+    height: 38px;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    border-radius: 12px;
+    background: #0b0b0c;
+    border: 1px solid transparent;
+    color: #a1a1aa;
+    transition: border-color 0.15s var(--kit-ease);
+  }
+
+  .kit-sidebar__filter svg {
+    flex: none;
+    color: #a1a1aa;
+  }
+
+  .kit-sidebar__filter:focus-within {
+    border-color: rgba(255, 255, 255, 0.14);
+    background: #0b0b0c;
+  }
+
+  .kit-sidebar__filter-input {
+    flex: 1;
+    min-width: 0;
+    background: transparent;
+    border: 0;
+    color: #fafafa;
+    font: inherit;
+    font-size: 12px;
+    line-height: 18px;
+    padding: 0;
+  }
+
+  .kit-sidebar__filter-input::placeholder {
+    color: #a1a1aa;
+  }
+
+  .kit-sidebar__scroll {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .kit-sidebar__scroll .scroll-edge__mask-vertical,
+  .kit-sidebar__scroll .scroll-edge__mask-horizontal {
+    width: 100%;
+    height: 100%;
+  }
+
+  .kit-sidebar__scroll .scroll-edge__scrollable {
+    height: 100%;
+    padding: 0 10px 24px;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  .kit-sidebar__scroll .scroll-edge__scrollable::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  .kit-sidebar__scroll .scroll-edge__scrollable::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  .kit-sidebar__scroll .scroll-edge__scrollable::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .kit-sidebar__list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .kit-sidebar__item {
+    display: flex;
+    align-items: center;
+    height: 34px;
+    padding: 6px 11px;
+    border-radius: 10px;
+    color: #f5f5f5;
+    font-size: 13.5px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    line-height: 1.4;
+    text-decoration: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    background: transparent;
+    transition:
+      background-color 0.15s var(--kit-ease),
+      color 0.15s var(--kit-ease);
+  }
+
+  .kit-sidebar__item:hover {
+    background: rgba(255, 255, 255, 0.045);
+  }
+
+  .kit-sidebar__item--active {
+    background: #0b0b0c;
+    color: #fafafa;
+  }
+
+  .kit-sidebar__empty {
+    padding: 12px 11px;
+    margin: 0;
+    font-size: 12.5px;
+    color: #a1a1aa;
+  }
+
+  /* ---------- Detail ---------- */
+
+  .kit-detail {
+    width: 100%;
+    max-width: 820px;
+    min-width: 0;
+    padding-top: 4px;
+    scroll-margin-top: 96px;
+  }
+
+  .kit-detail__head {
+    margin: 0 0 24px;
+  }
+
+  .kit-detail__title {
+    margin: 0 0 8px;
+    font-size: clamp(2rem, 4.8vw, 2.875rem);
+    font-weight: 500;
+    line-height: 1.1;
+    letter-spacing: -0.042em;
+    color: #fafafa;
+    text-wrap: balance;
+  }
+
+  .kit-detail__subtitle {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 1.5;
+    letter-spacing: -0.01em;
+    color: #a4a4ab;
+    text-wrap: pretty;
+  }
+
+  .kit-mobile-index {
+    display: none;
+    margin-top: 16px;
+  }
+
+  .kit-mobile-index .scroll-edge__mask-vertical,
+  .kit-mobile-index .scroll-edge__mask-horizontal {
+    width: 100%;
+    height: auto;
+  }
+
+  .kit-mobile-index .scroll-edge__scrollable {
+    display: flex;
+    gap: 6px;
+    width: 100%;
+    height: auto;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-bottom: 4px;
+    scrollbar-width: thin;
+  }
+
+  .kit-mobile-index .scroll-edge__scrollable::-webkit-scrollbar {
+    display: none;
+  }
+
+  .kit-mobile-index__item {
+    flex: none;
+    height: 34px;
+    padding: 0 12px;
+    display: inline-flex;
+    align-items: center;
+    border-radius: 10px;
+    background: #151517;
+    color: #a4a4ab;
+    font-size: 13px;
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
+    transition:
+      background-color 0.15s var(--kit-ease),
+      color 0.15s var(--kit-ease);
+  }
+
+  .kit-mobile-index__item--active {
+    background: #252528;
+    color: #fafafa;
+  }
+
+  .kit-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 0;
+  }
+
+  .kit-tabs {
+    position: relative;
+    display: inline-flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.043);
+  }
+
+  .kit-tabs__pill {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    left: 0;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.1);
+    pointer-events: none;
+    transition:
+      transform 0.2s var(--kit-ease),
+      width 0.2s var(--kit-ease),
+      opacity 0.12s linear;
+    z-index: 0;
+  }
+
+  .kit-tab {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    height: 30px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: #a4a4ab;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    line-height: 14px;
+    cursor: pointer;
+    transition: color 0.15s var(--kit-ease);
+  }
+
+  .kit-tab:hover {
+    color: #fafafa;
+  }
+
+  .kit-tab--active {
+    color: #fafafa;
+  }
+
+  .kit-copy {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 0 14px;
+    border: 1px solid transparent;
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.043);
+    color: #fafafa;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: -0.008em;
+    line-height: 1.3;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      background-color 0.15s var(--kit-ease),
+      transform 0.16s var(--kit-ease);
+  }
+
+  .kit-copy:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .kit-copy:active {
+    transform: scale(0.96);
+  }
+
+  .kit-copy--icon {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 6.4px;
+    gap: 0;
+    border-radius: 11px;
+    background: #0b0b0c;
+    color: #a4a4ab;
+    transition:
+      background-color 0.2s var(--kit-ease),
+      color 0.2s var(--kit-ease),
+      transform 0.16s var(--kit-ease);
+  }
+
+  .kit-copy--icon:hover {
+    background: #1b1b1e;
+    color: #fafafa;
+  }
+
+  /* ---------- Panels ---------- */
+
+  .kit-panel {
+    margin-top: 16px;
+    padding: 6px;
+    border-radius: 22px;
+    background: #151517;
+  }
+
+  .kit-preview {
+    position: relative;
+    height: 600px;
+    border-radius: 16px;
+    overflow: hidden;
+    border: 0;
+    background: #0b0b0c;
+  }
+
+  .kit-preview__reset {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 5;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 10px;
+    background: rgba(38, 38, 41, 0.84);
+    color: rgba(244, 244, 245, 0.58);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      background-color 0.15s var(--kit-ease),
+      color 0.15s var(--kit-ease),
+      transform 0.16s var(--kit-ease);
+  }
+
+  .kit-preview__reset:hover {
+    background: rgba(38, 38, 41, 0.96);
+    color: #f4f4f5;
+  }
+
+  .kit-preview__reset:active {
+    transform: scale(0.94);
+  }
+
+  .kit-code {
+    border-radius: 16px;
+    overflow: hidden;
+    border: 0;
+    background: #0b0b0c;
+  }
+
+  .kit-code__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 0.35rem 0.55rem 0.45rem 0.75rem;
+    background: transparent;
+  }
+
+  .kit-code__title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 1.5;
+    letter-spacing: -0.02em;
+    color: #f4f4f5;
+  }
+
+  .kit-code__edge {
+    max-height: 320px;
+  }
+
+  .kit-code__edge .scroll-edge__mask-vertical,
+  .kit-code__edge .scroll-edge__mask-horizontal {
+    width: 100%;
+    height: auto;
+  }
+
+  .kit-code__edge .scroll-edge__scrollable {
+    width: 100%;
+    height: auto;
+    max-height: 320px;
+    overflow: auto;
+    overscroll-behavior: auto;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  }
+
+  .kit-code__edge .scroll-edge__scrollable::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  .kit-code__edge .scroll-edge__scrollable::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.18);
+    background-clip: padding-box;
+  }
+
+  .kit-code__pre {
+    margin: 0;
+    padding: 16px 14px;
+    color: #e4e4e7;
+    font-family: var(--kit-font-code);
+    font-size: 14px;
+    line-height: 21.7px;
+    tab-size: 2;
+  }
+
+  .kit-code__line {
+    display: flex;
+    align-items: flex-start;
+    min-height: 21.7px;
+  }
+
+  .kit-code__line-number {
+    flex: none;
+    width: 22px;
+    margin-right: 10px;
+    text-align: right;
+    color: rgba(161, 161, 170, 0.72);
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .kit-props {
+    margin-top: 32px;
+  }
+
+  .kit-props__inner {
+    border-radius: 16px;
+    overflow: hidden;
+    background: #0b0b0c;
+  }
+
+  .kit-props__head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 10px 14px 14px;
+  }
+
+  .kit-props__title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 1.5;
+    letter-spacing: -0.02em;
+    color: #f4f4f5;
+  }
+
+  .kit-props__count {
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.5;
+    color: #a1a1aa;
+    white-space: nowrap;
+  }
+
+  .kit-props__scroll .scroll-edge__mask-vertical,
+  .kit-props__scroll .scroll-edge__mask-horizontal {
+    width: 100%;
+    height: auto;
+  }
+
+  .kit-props__scroll .scroll-edge__scrollable {
+    width: 100%;
+    height: auto;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+  }
+
+  .kit-props__table {
+    width: 100%;
+    min-width: 640px;
+    border-collapse: collapse;
+    font-size: 13px;
+    line-height: 1.5;
+    background: #0b0b0c;
+  }
+
+  .kit-props__table thead th {
+    padding: 0.8rem 16px;
+    text-align: left;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.5;
+    letter-spacing: 0.01em;
+    color: #a1a1aa;
+    white-space: nowrap;
+    background: #0b0b0c;
+  }
+
+  .kit-props__table tbody td {
+    padding: 0.9rem 16px;
+    border-top: 1px solid rgba(255, 255, 255, 0.043);
+    vertical-align: top;
+    text-align: left;
+    color: #a4a4ab;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  .kit-props__name {
+    font-family: var(--kit-font-mono);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.5;
+    color: #d6d6dc;
+  }
+
+  .kit-props__table tbody td:nth-child(2) {
+    color: #ababaf;
+    font-family: var(--kit-font-mono);
+    font-size: 12px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  .kit-props__default {
+    display: inline-block;
+    padding: 0.2rem 0.45rem;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.055);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.043);
+    color: #e4e4e7;
+    font-family: var(--kit-font-mono);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  .kit-related {
+    margin-top: 48px;
+  }
+
+  .kit-related__head {
+    padding: 10px 14px 14px;
+  }
+
+  .kit-related__title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 1.5;
+    letter-spacing: -0.02em;
+    color: #f4f4f5;
+  }
+
+  .kit-related__grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .kit-related__card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 52px;
+    padding: 12px 16px;
+    border-radius: 16px;
+    background: #0b0b0c;
+    color: #a4a4ab;
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 1.5;
+    text-decoration: none;
+    transition:
+      background-color 0.15s var(--kit-ease),
+      color 0.15s var(--kit-ease);
+  }
+
+  .kit-related__card:hover {
+    background: #111113;
+    color: #fafafa;
+  }
+
+  .kit-related__card svg {
+    flex: none;
+  }
+
+  .kit-pager {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    margin-top: 48px;
+    padding: 6px;
+    border-radius: 22px;
+    background: #151517;
+  }
+
+  .kit-pager__link {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 68px;
+    padding: 12px 16px;
+    border: 0;
+    border-radius: 16px;
+    background: #0b0b0c;
+    text-decoration: none;
+    color: #a4a4ab;
+    transition:
+      background-color 0.2s var(--kit-ease),
+      color 0.2s var(--kit-ease),
+      transform 0.16s var(--kit-ease);
+  }
+
+  .kit-pager__link:hover {
+    background: #111113;
+  }
+
+  .kit-pager__link:active {
+    transform: scale(0.99);
+  }
+
+  .kit-pager__link--next {
+    justify-content: flex-end;
+  }
+
+  .kit-pager__link--next .kit-pager__text {
+    align-items: flex-end;
+    text-align: right;
+  }
+
+  .kit-pager__text {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .kit-pager__label {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    line-height: 1.5;
+    font-weight: 500;
+    color: #a1a1aa;
+  }
+
+  .kit-pager__name {
+    font-size: 15px;
+    line-height: 1.5;
+    font-weight: 500;
+    color: #a4a4ab;
+    transition: color 0.2s var(--kit-ease);
+  }
+
+  .kit-pager__link:hover .kit-pager__name {
+    color: #fafafa;
+  }
+
+  /* ---------- Preview stages (contained LiquidGlassScene hosts) ---------- */
+
+  .kit-stage {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    min-height: 0 !important;
+    border: 0;
+    border-radius: 0;
+    background: #071426;
+    overflow: hidden;
+    box-sizing: border-box;
+  }
+
+  .kit-stage > .liquid-glass-scene__content {
+    position: relative;
+    width: 100%;
+    height: 100%;
+  }
+
+  .kit-stage__backdrop {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    background: linear-gradient(155deg, #0c1b31 0%, #071322 55%, #0a162c 100%);
+  }
+
+  .kit-stage__grid {
+    position: absolute;
+    inset: -44px;
+    pointer-events: none;
+    background-image:
+      linear-gradient(rgba(210, 231, 242, 0.14) 2px, transparent 2px),
+      linear-gradient(90deg, rgba(210, 231, 242, 0.14) 2px, transparent 2px);
+    background-size: 44px 44px;
+    animation: kit-grid-drift 7s linear infinite;
+  }
+
+  .kit-stage__shade {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(
+      closest-side at 50% 50%,
+      rgba(7, 19, 34, 0) 55%,
+      rgba(4, 9, 18, 0.5) 100%
+    );
+  }
+
+  @keyframes kit-grid-drift {
+    from {
+      transform: translate(0px, 0px);
+    }
+
+    to {
+      transform: translate(-44px, -44px);
+    }
+  }
+
+  .kit-stage__content {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    padding: 24px;
+  }
+
+  /* ---------- Homepage component demos ---------- */
+
+  .kit-demo-panel {
+    width: min(430px, 100%);
+    padding: 24px 32px;
+  }
+
+  .kit-demo-panel > .liquid-glass__content {
+    display: block;
+    text-align: center;
+  }
+
+  .kit-demo-panel__title {
+    margin: 0;
+    color: #fff;
+    font-size: 1.34rem;
+    font-weight: ${fontWeight.bold};
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+  }
+
+  .kit-demo-copy__pane {
+    padding: 0;
+  }
+
+  .kit-demo-copy__pane > .liquid-glass__content {
+    display: block;
+    height: 100%;
+  }
+
+  .kit-demo-copy__hit {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    min-height: 48px;
+    padding: 12px 28px;
+    border: 0;
+    border-radius: 9999px;
+    background: transparent;
+    color: ${colors.foreground};
+    font-family: inherit;
+    font-size: 0.8rem;
+    font-weight: ${fontWeight.semibold};
+    line-height: 1.4;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+
+  }
+
+  .kit-demo-copy__highlight,
+  .kit-demo-icon__highlight {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: radial-gradient(
+      circle at var(--press-x, 50%) var(--press-y, 50%),
+      rgba(255, 255, 255, 0.45),
+      transparent 65%
+    );
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.06s linear;
+  }
+
+  .kit-demo-copy__hit:active .kit-demo-copy__highlight,
+  .kit-demo-icon__button:active .kit-demo-icon__highlight {
+    opacity: 1;
+    transition-duration: 0.15s;
+  }
+
+  .kit-demo-copy__label {
+    display: inline-flex;
+  }
+
+  .kit-demo-icon__pane {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-radius: 50%;
+  }
+
+  .kit-demo-icon__pane > .liquid-glass__content {
+    display: block;
+    height: 100%;
+  }
+
+  .kit-demo-icon__button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: ${colors.foreground};
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+
+  }
+
+  .kit-demo-icon__glyph {
+    display: inline-flex;
+  }
+
+  .kit-demo-switch {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    min-height: 44px;
+  }
+
+  .kit-demo-switch__wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .kit-demo-switch__pane {
+    width: 63px;
+    height: 28px;
+    padding: 0;
+  }
+
+  .kit-demo-switch__track {
+    position: absolute;
+    inset: 0;
+    border-radius: 9999px;
+    background: #5a5a5e;
+    transition: background-color 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .kit-demo-switch__wrap--on .kit-demo-switch__track {
+    background: #30d158;
+    transition-duration: 0.68s;
+  }
+
+  .kit-demo-switch__pane > .liquid-glass__content {
+    position: relative;
+    display: block;
+    height: 100%;
+  }
+
+  .kit-demo-switch__hit {
+    position: absolute;
+    inset: -8px 0;
+    width: 100%;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 9999px;
+    background: transparent;
+    cursor: pointer;
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+
+  }
+
+  .kit-demo-switch__off-dot {
+    position: absolute;
+    right: 8.5px;
+    top: 50%;
+    width: 9px;
+    height: 9px;
+    border: 1.5px solid rgba(255, 255, 255, 0.55);
+    border-radius: 50%;
+    transform: translateY(-50%);
+    transition: opacity 0.2s ease;
+  }
+
+  .kit-demo-switch__wrap--on .kit-demo-switch__off-dot {
+    opacity: 0;
+  }
+
+  .kit-demo-switch__on-dash {
+    position: absolute;
+    left: 13px;
+    top: 50%;
+    width: 3px;
+    height: 13px;
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.9);
+    transform: translate(-50%, -50%);
+    opacity: 0;
+    transition: opacity 0.2s ease;
+  }
+
+  .kit-demo-switch__wrap--on .kit-demo-switch__on-dash {
+    opacity: 1;
+  }
+
+  .kit-demo-switch__knob-pane {
+    position: absolute;
+    left: 2px;
+    top: 10px;
+    width: 37px;
+    height: 24px;
+    padding: 0;
+    transform: translateX(22px);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  }
+
+  .kit-demo-switch__knob-pane > .liquid-glass__content {
+    display: block;
+    height: 100%;
+  }
+
+  .kit-demo-switch__wrap:has(.kit-demo-switch__hit:active) .kit-demo-switch__knob-pane {
+    box-shadow: 0 7px 6px rgba(0, 0, 0, 0.18);
+  }
+
+  .kit-demo-segmented__control {
+    width: 180px;
+    max-width: 100%;
+  }
+
+  .kit-demo-navbar {
+    display: flex;
+    justify-content: center;
+    width: 100%;
+    max-width: 640px;
+    min-width: 0;
+  }
+
+  .kit-demo-tabbar {
+    display: flex;
+    justify-content: center;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .kit-demo-tabbar__bar {
+    width: min(274px, 100%);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .kit-sidebar__item,
+    .kit-sidebar__picker-item,
+    .kit-sidebar__picker-pill,
+    .kit-sidebar__brand,
+    .kit-tab,
+    .kit-tabs__pill,
+    .kit-copy,
+    .kit-pager__link,
+    .kit-preview__reset,
+    .kit-related__card,
+    .kit-mobile-index__item,
+    .kit-skip,
+    .kit-top-nav-edge,
+    .kit-bottom-nav-edge,
+    .kit-demo-switch__track {
+      transition: none;
+    }
+
+    .kit-stage__grid {
+      animation: none;
+    }
+  }
+
+  @media (min-width: 701px) {
+    .kit-top-nav-edge {
+      display: block;
+    }
+  }
+
+  @media (max-width: 1100px) {
+    .kit-preview {
+      height: 540px;
+    }
+  }
+
+  @media (max-width: 900px) {
+    .kit-shell {
+      padding: 110px var(--kit-gutter) 96px;
+    }
+
+    .kit-sidebar {
+      display: none;
+    }
+
+    .kit-mobile-index {
+      display: block;
+    }
+
+    .kit-toolbar {
+      margin-top: 6px;
+    }
+
+    .kit-detail {
+      max-width: none;
+      padding-top: 0;
+    }
+
+    .kit-preview {
+      height: 480px;
+    }
+  }
+
+  @media (max-width: 700px) {
+    .kit-shell {
+      padding: 28px 16px calc(112px + env(safe-area-inset-bottom));
+    }
+
+    .kit-bottom-nav-edge {
+      display: block;
+    }
+
+    .kit-preview {
+      height: 400px;
+    }
+
+    .kit-related__grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 560px) {
+    .kit-preview {
+      height: 320px;
+    }
+
+    .kit-stage__content {
+      padding: 16px;
+    }
+
+    .kit-demo-panel {
+      padding: 20px;
+    }
+
+    .kit-demo-panel__title {
+      font-size: 1.16rem;
+    }
+
+    .kit-code__edge,
+    .kit-code__edge .scroll-edge__scrollable {
+      max-height: 260px;
+    }
+
+    .kit-code__pre {
+      font-size: 12px;
+      line-height: 1.55;
+    }
+
+    .kit-copy:not(.kit-copy--icon) {
+      min-height: 44px;
+    }
+
+    .kit-tab {
+      height: 34px;
+    }
+
+    .kit-props__head {
+      padding: 12px;
+    }
+  }
+`
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (typeof window !== 'undefined' && window.isSecureContext && navigator.clipboard) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    // Fall through to the selection-based fallback below.
+  }
+  try {
+    const textarea = document.createElement('textarea')
+    textarea.value = text
+    textarea.setAttribute('readonly', '')
+    textarea.style.position = 'fixed'
+    textarea.style.opacity = '0'
+    document.body.appendChild(textarea)
+    textarea.select()
+    const copied = document.execCommand('copy')
+    textarea.remove()
+    return copied
+  } catch {
+    return false
+  }
+}
+
+function CopyCodeButton({
+  code,
+  title,
+  variant = 'pill',
+}: {
+  code: string
+  title: string
+  variant?: 'pill' | 'icon'
+}) {
+  const [copied, setCopied] = useState(false)
+  const timerRef = useRef<number | undefined>(undefined)
+
+  useEffect(() => () => window.clearTimeout(timerRef.current), [])
+
+  const onCopy = useCallback(async () => {
+    if (!(await copyText(code))) return
+    setCopied(true)
+    window.clearTimeout(timerRef.current)
+    timerRef.current = window.setTimeout(() => setCopied(false), 2000)
+  }, [code])
+
+  if (variant === 'icon') {
+    return (
+      <>
+        <button
+          type="button"
+          className="kit-copy kit-copy--icon"
+          onClick={onCopy}
+          aria-label="Copy code to clipboard"
+          title="Copy to clipboard"
+        >
+          {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+        </button>
+        <span className="kit-sr-only" role="status" aria-live="polite">
+          {copied ? 'Code copied to clipboard' : ''}
+        </span>
+      </>
+    )
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        className="kit-copy"
+        onClick={onCopy}
+        aria-label={'Copy ' + title + ' code'}
+      >
+        {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+        {copied ? 'Copied' : 'Copy code'}
+      </button>
+      <span className="kit-sr-only" role="status" aria-live="polite">
+        {copied ? 'Code copied to clipboard' : ''}
+      </span>
+    </>
+  )
+}
+
+const KIT_NAV_SETTINGS: GlassStudioProps = { ...GLASS_STUDIO_DEFAULTS, shadowFactor: 0 }
+
+export default function ComponentKitPage({ fontClassName = '' }: { fontClassName?: string }) {
+  const [selected, setSelected] = useState<KitSlug>('liquid-glass')
+  const [view, setView] = useState<KitView>('preview')
+  const [category, setCategory] = useState<KitCategoryFilter>('all')
+  const [query, setQuery] = useState('')
+  const [resetKey, setResetKey] = useState(0)
+  const [navScrolled, setNavScrolled] = useState(false)
+  const [tabPill, setTabPill] = useState<{ left: number; width: number } | null>(null)
+  const previewTabRef = useRef<HTMLButtonElement | null>(null)
+  const codeTabRef = useRef<HTMLButtonElement | null>(null)
+
+  useEffect(() => {
+    let frame = 0
+    const measure = () => {
+      frame = 0
+      setNavScrolled(window.scrollY > 4)
+    }
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(measure)
+    }
+    measure()
+    window.addEventListener('scroll', schedule, { passive: true })
+    window.addEventListener('resize', schedule)
+    return () => {
+      if (frame) cancelAnimationFrame(frame)
+      window.removeEventListener('scroll', schedule)
+      window.removeEventListener('resize', schedule)
+    }
+  }, [selected, view])
+
+  useEffect(() => {
+    const syncFromHash = () => {
+      const slug = window.location.hash.slice(1)
+      if (KIT_ENTRIES.some((entry) => entry.slug === slug)) {
+        setSelected(slug as KitSlug)
+      }
+    }
+    syncFromHash()
+    window.addEventListener('hashchange', syncFromHash)
+    window.addEventListener('popstate', syncFromHash)
+    return () => {
+      window.removeEventListener('hashchange', syncFromHash)
+      window.removeEventListener('popstate', syncFromHash)
+    }
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    const measure = () => {
+      if (!alive) return
+      const el = view === 'code' ? codeTabRef.current : previewTabRef.current
+      if (!el) return
+      const left = el.offsetLeft
+      const width = el.offsetWidth
+      setTabPill((prev) =>
+        prev && prev.left === left && prev.width === width ? prev : { left, width }
+      )
+    }
+    measure()
+    const frame = requestAnimationFrame(measure)
+    document.fonts?.ready.then(measure).catch(() => {})
+    window.addEventListener('resize', measure)
+    return () => {
+      alive = false
+      cancelAnimationFrame(frame)
+      window.removeEventListener('resize', measure)
+    }
+  }, [view, fontClassName])
+
+  const selectComponent = useCallback((slug: KitSlug) => {
+    setSelected(slug)
+    setView('preview')
+    if (window.location.hash !== '#' + slug) {
+      window.history.pushState(null, '', '#' + slug)
+    }
+    window.scrollTo({ top: 0, behavior: 'auto' })
+  }, [])
+
+  const normalizedQuery = query.trim().toLowerCase()
+  const visibleEntries = KIT_ENTRIES.filter(
+    (entry) =>
+      (category === 'all' || entry.category === category) &&
+      (normalizedQuery === '' || entry.name.toLowerCase().includes(normalizedQuery))
+  )
+  const pickerActiveIndex = CATEGORY_FILTERS.findIndex((filter) => filter.id === category)
+
+  const selectedEntry =
+    KIT_ENTRIES.find((entry) => entry.slug === selected) ?? KIT_ENTRIES[0]
+  const LiveExample = LIVE_EXAMPLES[selectedEntry.slug]
+  const selectedIndex = KIT_ENTRIES.findIndex((entry) => entry.slug === selectedEntry.slug)
+  const entryCount = KIT_ENTRIES.length
+  const prevEntry = KIT_ENTRIES[(selectedIndex - 1 + entryCount) % entryCount]
+  const nextEntry = KIT_ENTRIES[(selectedIndex + 1) % entryCount]
+  const relatedEntries = [1, 2, 3].map(
+    (offset) => KIT_ENTRIES[(selectedIndex + offset) % entryCount]
+  )
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== '[' && event.key !== ']') return
+      if (event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      event.preventDefault()
+      selectComponent(event.key === '[' ? prevEntry.slug : nextEntry.slug)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [prevEntry.slug, nextEntry.slug, selectComponent])
+
+  const onTabsKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const order: KitView[] = ['preview', 'code']
+    const currentIndex = order.indexOf(view)
+    let nextView: KitView | null = null
+    if (event.key === 'ArrowRight') {
+      nextView = order[(currentIndex + 1) % order.length]
+    } else if (event.key === 'ArrowLeft') {
+      nextView = order[(currentIndex - 1 + order.length) % order.length]
+    } else if (event.key === 'Home') {
+      nextView = 'preview'
+    } else if (event.key === 'End') {
+      nextView = 'code'
+    } else {
+      return
+    }
+    event.preventDefault()
+    setView(nextView)
+    const target = nextView === 'code' ? codeTabRef.current : previewTabRef.current
+    target?.focus()
+  }
+
+  return (
+    <KitPageStyled className={fontClassName}>
+      <a className="kit-skip" href="#kit-detail">
+        Skip to component
+      </a>
+      <LiquidGlassScene
+        className="kit-nav-scene"
+        presentation="glass-only"
+        background="#0b0b0c"
+      >
+        <ScrollEdge
+          className="kit-top-nav-edge"
+          target="page"
+          edges={['top']}
+          shadowSize={160}
+          shadowColor="#0b0b0c"
+          zIndex={90}
+          includeStyles={false}
+          style={{ opacity: navScrolled ? 1 : 0 }}
+          aria-hidden="true"
+        />
+        <ScrollEdge
+          className="kit-bottom-nav-edge"
+          target="page"
+          edges={['bottom']}
+          shadowSize={160}
+          shadowColor="rgba(11, 11, 12, 0.97)"
+          zIndex={90}
+          includeStyles={false}
+          style={{ opacity: navScrolled ? 1 : 0 }}
+          aria-hidden="true"
+        />
+        <Navbar current="components" settings={KIT_NAV_SETTINGS} glareAngleMode="interactive" />
+      </LiquidGlassScene>
+      <div className="kit-shell">
+        <nav className="kit-sidebar" aria-label="Component index">
+          <Link href="/components" className="kit-sidebar__brand">
+            <LayoutGrid size={13} aria-hidden="true" />
+            Component kit
+          </Link>
+          <div className="kit-sidebar__picker" role="group" aria-label="Filter by category">
+            <span
+              className="kit-sidebar__picker-pill"
+              aria-hidden="true"
+              style={{
+                transform: `translateX(calc(${pickerActiveIndex} * (100% + 2px)))`,
+              }}
+            />
+            {CATEGORY_FILTERS.map(({ id, label, Icon }) => {
+              const active = category === id
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className={
+                    'kit-sidebar__picker-item' + (active ? ' kit-sidebar__picker-item--active' : '')
+                  }
+                  aria-pressed={active}
+                  aria-label={label}
+                  title={label}
+                  onClick={() => setCategory(id)}
+                >
+                  <Icon size={18} strokeWidth={1.6} aria-hidden="true" />
+                </button>
+              )
+            })}
+          </div>
+          <label className="kit-sidebar__filter">
+            <Search size={14} aria-hidden="true" />
+            <input
+              className="kit-sidebar__filter-input"
+              type="text"
+              placeholder={`Filter ${KIT_ENTRIES.length} components…`}
+              aria-label="Filter components"
+              autoComplete="off"
+              spellCheck={false}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+          <ScrollEdge
+            className="kit-sidebar__scroll"
+            edges={['top', 'bottom']}
+            shadowSize={20}
+            dependencies={[category, normalizedQuery, visibleEntries.length]}
+          >
+            {visibleEntries.length > 0 ? (
+              <div className="kit-sidebar__list">
+                {visibleEntries.map((entry) => {
+                  const isSelected = entry.slug === selectedEntry.slug
+                  return (
+                    <a
+                      key={entry.slug}
+                      className={
+                        'kit-sidebar__item' + (isSelected ? ' kit-sidebar__item--active' : '')
+                      }
+                      href={'#' + entry.slug}
+                      aria-current={isSelected ? 'true' : undefined}
+                      onClick={(event) => {
+                        event.preventDefault()
+                        selectComponent(entry.slug)
+                      }}
+                    >
+                      {entry.name}
+                    </a>
+                  )
+                })}
+              </div>
+            ) : (
+              <p className="kit-sidebar__empty">No matching components.</p>
+            )}
+          </ScrollEdge>
+        </nav>
+
+        <main className="kit-detail" id="kit-detail">
+          <header className="kit-detail__head">
+            <h1 className="kit-detail__title">{selectedEntry.name}</h1>
+            <p className="kit-detail__subtitle">{selectedEntry.description}</p>
+          </header>
+
+          <ScrollEdge
+            className="kit-mobile-index"
+            edges={['left', 'right']}
+            shadowSize={18}
+            role="navigation"
+            aria-label="Kit components"
+          >
+            {KIT_ENTRIES.map((entry) => {
+              const isSelected = entry.slug === selectedEntry.slug
+              return (
+                <a
+                  key={entry.slug}
+                  className={
+                    'kit-mobile-index__item' +
+                    (isSelected ? ' kit-mobile-index__item--active' : '')
+                  }
+                  href={'#' + entry.slug}
+                  aria-current={isSelected ? 'true' : undefined}
+                  onClick={(event) => {
+                    event.preventDefault()
+                    selectComponent(entry.slug)
+                  }}
+                >
+                  {entry.name}
+                </a>
+              )
+            })}
+          </ScrollEdge>
+
+          <div className="kit-toolbar">
+            <div
+              className="kit-tabs"
+              role="tablist"
+              aria-label="View"
+              onKeyDown={onTabsKeyDown}
+            >
+              <span
+                className="kit-tabs__pill"
+                aria-hidden="true"
+                style={{
+                  width: tabPill ? tabPill.width : 0,
+                  transform: `translateX(${tabPill ? tabPill.left : 0}px)`,
+                  opacity: tabPill ? 1 : 0,
+                }}
+              />
+              <button
+                ref={previewTabRef}
+                type="button"
+                id="kit-tab-preview"
+                className={'kit-tab' + (view === 'preview' ? ' kit-tab--active' : '')}
+                role="tab"
+                aria-selected={view === 'preview'}
+                aria-controls="kit-panel-preview"
+                tabIndex={view === 'preview' ? 0 : -1}
+                onClick={() => setView('preview')}
+              >
+                <Eye size={16} strokeWidth={1.6} aria-hidden="true" />
+                Preview
+              </button>
+              <button
+                ref={codeTabRef}
+                type="button"
+                id="kit-tab-code"
+                className={'kit-tab' + (view === 'code' ? ' kit-tab--active' : '')}
+                role="tab"
+                aria-selected={view === 'code'}
+                aria-controls="kit-panel-code"
+                tabIndex={view === 'code' ? 0 : -1}
+                onClick={() => setView('code')}
+              >
+                <Code size={16} strokeWidth={1.6} aria-hidden="true" />
+                Code
+              </button>
+            </div>
+            <CopyCodeButton code={selectedEntry.code} title={selectedEntry.name} />
+          </div>
+
+          {view === 'preview' ? (
+            <section
+              className="kit-panel kit-panel--preview"
+              id="kit-panel-preview"
+              role="tabpanel"
+              aria-labelledby="kit-tab-preview"
+            >
+              <div className="kit-preview">
+                <KitStage
+                  key={selectedEntry.slug + '-' + resetKey}
+                  label={'Live preview: ' + selectedEntry.name}
+                >
+                  <LiveExample />
+                </KitStage>
+                <button
+                  type="button"
+                  className="kit-preview__reset"
+                  aria-label={'Reset ' + selectedEntry.name + ' preview'}
+                  title="Reset preview"
+                  onClick={() => setResetKey((value) => value + 1)}
+                >
+                  <RotateCw size={16} strokeWidth={1.6} aria-hidden="true" />
+                </button>
+              </div>
+            </section>
+          ) : (
+            <section
+              className="kit-panel kit-panel--code"
+              id="kit-panel-code"
+              role="tabpanel"
+              aria-labelledby="kit-tab-code"
+            >
+              <header className="kit-code__head">
+                <h2 className="kit-code__title">Usage</h2>
+                <CopyCodeButton code={selectedEntry.code} title={selectedEntry.name} variant="icon" />
+              </header>
+              <div className="kit-code">
+                <ScrollEdge
+                  className="kit-code__edge"
+                  edges={['top', 'bottom']}
+                  shadowSize={28}
+                  dependencies={[selectedEntry.slug]}
+                >
+                  <Highlight code={selectedEntry.code} language="tsx" theme={KIT_CODE_THEME}>
+                    {({ className, style, tokens, getLineProps, getTokenProps }) => (
+                      <pre
+                        className={'kit-code__pre ' + className}
+                        style={{ ...style, background: 'transparent' }}
+                        tabIndex={0}
+                        role="region"
+                        aria-label={selectedEntry.name + ' usage code'}
+                      >
+                        {tokens.map((line, index) => (
+                          <div
+                            key={index}
+                            {...getLineProps({ line, className: 'kit-code__line' })}
+                          >
+                            <span className="kit-code__line-number" aria-hidden="true">
+                              {index + 1}
+                            </span>
+                            {line.map((token, key) => (
+                              <span key={key} {...getTokenProps({ token })} />
+                            ))}
+                          </div>
+                        ))}
+                      </pre>
+                    )}
+                  </Highlight>
+                </ScrollEdge>
+              </div>
+            </section>
+          )}
+
+          <section className="kit-panel kit-panel--props kit-props" aria-labelledby="kit-props-title">
+            <div className="kit-props__inner">
+              <div className="kit-props__head">
+                <h2 className="kit-props__title" id="kit-props-title">
+                  Props
+                </h2>
+                <span className="kit-props__count">{selectedEntry.props.length} properties</span>
+              </div>
+              <ScrollEdge
+                className="kit-props__scroll"
+                edges={['left', 'right']}
+                shadowSize={24}
+                dependencies={[selectedEntry.slug]}
+              >
+                <table className="kit-props__table">
+                  <caption className="kit-sr-only">{selectedEntry.name} props</caption>
+                  <colgroup>
+                    <col style={{ width: '20%' }} />
+                    <col style={{ width: '21%' }} />
+                    <col style={{ width: '22%' }} />
+                    <col style={{ width: '37%' }} />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th scope="col">Prop</th>
+                      <th scope="col">Type</th>
+                      <th scope="col">Default</th>
+                      <th scope="col">Description</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {selectedEntry.props.map((row) => (
+                      <tr key={row.name}>
+                        <td>
+                          <code className="kit-props__name">{row.name}</code>
+                        </td>
+                        <td>{row.type}</td>
+                        <td>
+                          <code className="kit-props__default">{row.defaultValue ?? '-'}</code>
+                        </td>
+                        <td>{row.description}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </ScrollEdge>
+            </div>
+          </section>
+
+          <section className="kit-panel kit-related" aria-labelledby="kit-related-title">
+            <div className="kit-related__head">
+              <h2 className="kit-related__title" id="kit-related-title">
+                Related components
+              </h2>
+            </div>
+            <div className="kit-related__grid">
+              {relatedEntries.map((entry) => (
+                <a
+                  key={entry.slug}
+                  className="kit-related__card"
+                  href={'#' + entry.slug}
+                  onClick={(event) => {
+                    event.preventDefault()
+                    selectComponent(entry.slug)
+                  }}
+                >
+                  <span>{entry.name}</span>
+                  <ArrowRight size={16} strokeWidth={2} aria-hidden="true" />
+                </a>
+              ))}
+            </div>
+          </section>
+
+          <nav className="kit-pager" aria-label="Component navigation">
+            <a
+              className="kit-pager__link kit-pager__link--prev"
+              href={'#' + prevEntry.slug}
+              aria-keyshortcuts="["
+              onClick={(event) => {
+                event.preventDefault()
+                selectComponent(prevEntry.slug)
+              }}
+            >
+              <ChevronLeft size={16} strokeWidth={2} aria-hidden="true" />
+              <span className="kit-pager__text">
+                <span className="kit-pager__label">Previous</span>
+                <span className="kit-pager__name">{prevEntry.name}</span>
+              </span>
+            </a>
+            <a
+              className="kit-pager__link kit-pager__link--next"
+              href={'#' + nextEntry.slug}
+              aria-keyshortcuts="]"
+              onClick={(event) => {
+                event.preventDefault()
+                selectComponent(nextEntry.slug)
+              }}
+            >
+              <span className="kit-pager__text">
+                <span className="kit-pager__label">Next</span>
+                <span className="kit-pager__name">{nextEntry.name}</span>
+              </span>
+              <ChevronRight size={16} strokeWidth={2} aria-hidden="true" />
+            </a>
+          </nav>
+        </main>
+      </div>
+    </KitPageStyled>
+  )
+}

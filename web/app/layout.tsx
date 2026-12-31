@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Plus_Jakarta_Sans } from "next/font/google";
 import StyledComponentsRegistry from "./registry";
 import { GlobalStyle } from "./global-styles";
+import PageScrollEdge from "@/components/page-scroll-edge";
 
 const plusJakartaSans = Plus_Jakarta_Sans({
   variable: "--font-plus-jakarta-sans",
@@ -26,6 +27,7 @@ export default function RootLayout({
       <body className={plusJakartaSans.className}>
         <StyledComponentsRegistry>
           <GlobalStyle />
+          <PageScrollEdge />
           {children}
         </StyledComponentsRegistry>
       </body>

@@ -1,0 +1,1035 @@
+// node scripts/verify-component-kit.mjs http://127.0.0.1:3101
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const base = new URL(process.argv[2] ?? 'http://127.0.0.1:3101')
+const session = `liquid-component-kit-${process.pid}`
+const init = join(tmpdir(), `${session}.js`)
+writeFileSync(
+  init,
+  `window.__pageErrors=[];window.__sceneStatuses=[];const originalError=console.error;console.error=(...args)=>{window.__pageErrors.push(args.map(String).join(' '));originalError.apply(console,args)};addEventListener('error',e=>window.__pageErrors.push(e.message));addEventListener('unhandledrejection',e=>window.__pageErrors.push(String(e.reason)));document.addEventListener('liquid-glass:scene-status',e=>window.__sceneStatuses.push(e.detail),true);`
+)
+
+function browser(args, input) {
+  const result = spawnSync('agent-browser', ['--session', session, '--json', ...args], {
+    encoding: 'utf8',
+    input,
+    timeout: 60_000,
+    maxBuffer: 4 * 1024 * 1024,
+  })
+  if (result.error) throw result.error
+  if (result.status !== 0) throw new Error(result.stderr || result.stdout)
+  const response = JSON.parse(result.stdout)
+  if (!response.success) throw new Error(JSON.stringify(response.error))
+  return response.data
+}
+const evaluate = (script) => browser(['eval', '--stdin'], script).result
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const settle = async (ms) => {
+  await wait(ms)
+  evaluate(
+    `(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return true})()`
+  )
+}
+
+async function waitForSceneReady(label, timeoutMs = 9000) {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    const ready = evaluate(
+      `document.querySelectorAll('.kit-stage[data-liquid-glass-scene-ready="true"]').length`
+    )
+    if (ready === 1) return
+    await wait(250)
+  }
+  throw new Error(`scene did not become ready for ${label}`)
+}
+
+const KIT_ENTRIES = [
+  ['liquid-glass', 'Liquid Glass'],
+  ['button', 'Glass button'],
+  ['icon-button', 'Icon button'],
+  ['switch', 'Switch'],
+  ['segmented-control', 'Tabs'],
+  ['navbar', 'Navbar'],
+  ['tab-bar', 'TabBar'],
+]
+
+const selectDesktop = (slug, name) =>
+  evaluate(`(() => {
+    const item = [...document.querySelectorAll('.kit-sidebar__item')].find(
+      (el) => el.textContent.trim() === ${JSON.stringify(name)}
+    )
+    if (!item) throw new Error('missing sidebar item ${name}')
+    item.click()
+    return true
+  })()`)
+
+const readDetail = () =>
+  evaluate(`(() => {
+    const stage = document.querySelector('.kit-stage')
+    const canvas = stage?.querySelector('.liquid-glass-scene__canvas')
+    const rect = stage?.getBoundingClientRect()
+    const tokens = document.querySelectorAll('.kit-sidebar__item--active')
+    return {
+      title: document.querySelector('.kit-detail__title')?.textContent,
+      hash: location.hash,
+      activeItems: tokens.length,
+      active: tokens[0]?.textContent?.trim() ?? null,
+      stages: document.querySelectorAll('.kit-stage').length,
+      ready: stage?.dataset.liquidGlassSceneReady === 'true',
+      position: canvas ? getComputedStyle(canvas).position : null,
+      canvasWidth: canvas?.style.width ?? null,
+      canvasHeight: canvas?.style.height ?? null,
+      hostWidth: rect?.width ?? 0,
+      hostHeight: rect?.height ?? 0,
+      errors: window.__pageErrors,
+      fallbacks: window.__sceneStatuses.filter((status) => status.status === 'fallback'),
+    }
+  })()`)
+
+let opened = false
+try {
+  browser(['--init-script', init, 'open', 'about:blank'])
+  opened = true
+  browser(['set', 'viewport', '1440', '900'])
+  browser(['open', new URL('/components', base).href])
+  await settle(2400)
+  await waitForSceneReady('initial load')
+
+  const top = evaluate(`(() => {
+    const stage = document.querySelector('.kit-stage')
+    const titleStyle = getComputedStyle(document.querySelector('.kit-detail__title'))
+    const shell = document.querySelector('.kit-shell')
+    const root = shell?.parentElement
+    const sidebarStyle = getComputedStyle(document.querySelector('.kit-sidebar'))
+    const tabs = [...document.querySelectorAll('.kit-tab')]
+    return {
+      route: location.pathname,
+      width: innerWidth,
+      scrollWidth: document.documentElement.scrollWidth,
+      title: document.querySelector('.kit-detail__title')?.textContent,
+      subtitle: document.querySelector('.kit-detail__subtitle')?.textContent,
+      subtitleStyle: (() => { const el = document.querySelector('.kit-detail__subtitle'); if (!el) return null; const s = getComputedStyle(el); return { fontSize: s.fontSize, fontWeight: s.fontWeight, color: s.color, lineHeight: s.lineHeight } })(),
+      titleFontSize: titleStyle.fontSize,
+      titleFontWeight: titleStyle.fontWeight,
+      titleLetterSpacing: titleStyle.letterSpacing,
+      titleMarginBottom: titleStyle.marginBottom,
+      rootBg: root ? getComputedStyle(root).backgroundColor : null,
+      sidebarDisplay: sidebarStyle.display,
+      sidebarPosition: sidebarStyle.position,
+      sidebarTop: sidebarStyle.top,
+      mobileIndexDisplay: getComputedStyle(document.querySelector('.kit-mobile-index')).display,
+      sidebarItems: [...document.querySelectorAll('.kit-sidebar__item')].map((el) => el.textContent.trim()),
+      sidebarGroupLabels: document.querySelectorAll('.kit-sidebar__group-label, .kit-sidebar__group').length,
+      pickerPill: document.querySelectorAll('.kit-sidebar__picker-pill').length,
+      active: [...document.querySelectorAll('.kit-sidebar__item--active')].map((el) => el.textContent.trim()),
+      picker: [...document.querySelectorAll('.kit-sidebar__picker-item')].map((el) => el.getAttribute('aria-label')),
+      filterPlaceholder: document.querySelector('.kit-sidebar__filter-input')?.getAttribute('placeholder'),
+      tabs: tabs.map((el) => ({ text: el.textContent.trim(), selected: el.getAttribute('aria-selected') })),
+      tabsPill: document.querySelectorAll('.kit-tabs__pill').length,
+      stages: document.querySelectorAll('.kit-stage').length,
+      ready: stage?.dataset.liquidGlassSceneReady === 'true',
+      previewHeight: Math.round(document.querySelector('.kit-preview')?.getBoundingClientRect().height ?? 0),
+      previewStyle: (() => { const el = document.querySelector('.kit-preview'); if (!el) return null; const s = getComputedStyle(el); return { borderRadius: s.borderRadius, borderTopWidth: s.borderTopWidth } })(),
+      resetButton: (() => { const el = document.querySelector('.kit-preview__reset'); if (!el) return null; const r = el.getBoundingClientRect(); return { width: Math.round(r.width), height: Math.round(r.height), aria: el.getAttribute('aria-label') } })(),
+      gridSize: (() => { const s = getComputedStyle(document.querySelector('.kit-stage__grid')); return { size: s.backgroundSize, image: s.backgroundImage, animation: s.animationName, duration: s.animationDuration } })(),
+      propsRows: document.querySelectorAll('.kit-props__table tbody tr').length,
+      propsCount: document.querySelector('.kit-props__count')?.textContent,
+      propsNames: document.querySelectorAll('.kit-props__name').length,
+      propsNameWeight: (() => { const el = document.querySelector('.kit-props__name'); return el ? getComputedStyle(el).fontWeight : null })(),
+      propsDefaultBg: (() => { const el = document.querySelector('.kit-props__default'); return el ? getComputedStyle(el).backgroundColor : null })(),
+      relatedTitle: document.querySelector('.kit-related__title')?.textContent,
+      relatedCards: document.querySelectorAll('.kit-related__card').length,
+      layoutBoxes: (() => {
+        const box = (sel) => {
+          const el = document.querySelector(sel)
+          if (!el) return null
+          const r = el.getBoundingClientRect()
+          return { left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width) }
+        }
+        return {
+          navbar: box('.navbar:not(.navbar--preview)'),
+          sidebar: box('.kit-sidebar'),
+          detail: box('.kit-detail'),
+        }
+      })(),
+      sidebarScrollEdge: document.querySelectorAll('.kit-sidebar__scroll.scroll-edge').length,
+      propsScrollEdge: document.querySelectorAll('.kit-props__scroll.scroll-edge').length,
+      mobileIndexScrollEdge: document.querySelectorAll('.kit-mobile-index.scroll-edge').length,
+      pageEdges: [...document.querySelectorAll('.page-scroll-edge')].map((el) => ({
+        edge: el.dataset.edge,
+        opacity: Number(getComputedStyle(el).opacity),
+        overlays: el.querySelectorAll('.scroll-edge__overlay--shadow').length,
+        z: getComputedStyle(el).zIndex,
+        pe: getComputedStyle(el).pointerEvents,
+      })),
+      bottomNavEdge: (() => {
+        const el = document.querySelector('.kit-bottom-nav-edge')
+        if (!el) return null
+        return {
+          scrollEdge: el.classList.contains('scroll-edge'),
+          overlays: el.querySelectorAll('.scroll-edge__overlay--shadow').length,
+          display: getComputedStyle(el).display,
+        }
+      })(),
+      topNavEdge: (() => {
+        const el = document.querySelector('.kit-top-nav-edge')
+        if (!el) return null
+        const overlay = el.querySelector('.scroll-edge__overlay--shadow')
+        const overlayStyle = overlay ? getComputedStyle(overlay) : null
+        return {
+          scrollEdge: el.classList.contains('scroll-edge'),
+          overlays: el.querySelectorAll('.scroll-edge__overlay--shadow').length,
+          display: getComputedStyle(el).display,
+          opacity: Number(getComputedStyle(el).opacity),
+          position: overlayStyle?.position,
+          top: overlayStyle?.top,
+          height: overlayStyle?.height,
+          z: overlayStyle?.zIndex,
+        }
+      })(),
+      pagerLinks: document.querySelectorAll('.kit-pager__link').length,
+      pagerKeys: document.querySelectorAll('.kit-pager__key').length,
+      pagerBg: (() => { const el = document.querySelector('.kit-pager'); return el ? getComputedStyle(el).backgroundColor : null })(),
+      copyLabel: document.querySelector('.kit-copy')?.textContent.trim(),
+      navActive: [...document.querySelectorAll('.navbar:not(.navbar--preview) [aria-current="page"]')].map((a) => a.getAttribute('href')),
+      navLinks: [...document.querySelectorAll('.navbar:not(.navbar--preview) .navbar__links .navbar__link')].map((a) => a.textContent),
+      navSceneReady: document.querySelector('.kit-nav-scene')?.getAttribute('data-liquid-glass-scene-ready'),
+      navPanes: [...document.querySelectorAll('.kit-nav-scene .liquid-glass')].map((pane) => ({
+        managed: pane.classList.contains('liquid-glass--managed'),
+        standalone: pane.classList.contains('liquid-glass--svg') || !pane.classList.contains('liquid-glass--managed'),
+      })),
+      errors: window.__pageErrors,
+      fallbacks: window.__sceneStatuses.filter((status) => status.status === 'fallback'),
+    }
+  })()`)
+  assert.equal(top.route, '/components', 'component kit route')
+  assert.equal(top.title, 'Liquid Glass', 'default component title')
+  assert.equal(
+    top.subtitle,
+    'A glass surface with refracted edges, specular glare and pointer-following light.',
+    'component subtitle'
+  )
+  assert.deepEqual(
+    top.subtitleStyle,
+    { fontSize: '14px', fontWeight: '400', color: 'rgb(164, 164, 171)', lineHeight: '21px' },
+    'subtitle typography matches reactbits'
+  )
+  assert.equal(top.titleFontSize, '46px', 'detail title uses the reactbits scale')
+  assert.equal(top.titleFontWeight, '500', 'detail title weight')
+  assert.equal(top.titleLetterSpacing, '-1.932px', 'detail title tracking')
+  assert.equal(top.titleMarginBottom, '8px', 'title spacing before subtitle')
+  assert.equal(top.rootBg, 'rgb(11, 11, 12)', 'page uses the reactbits neutral canvas')
+  assert.equal(top.sidebarDisplay, 'flex', 'sidebar visible on desktop')
+  assert.equal(top.sidebarPosition, 'fixed', 'sidebar stays fixed like reactbits')
+  assert.equal(top.sidebarTop, '110px', 'sidebar sits under the glass navbar')
+  assert.equal(top.mobileIndexDisplay, 'none', 'mobile index hidden on desktop')
+  assert.deepEqual(
+    top.sidebarItems,
+    KIT_ENTRIES.map(([, name]) => name),
+    'sidebar lists all seven components'
+  )
+  assert.equal(top.sidebarGroupLabels, 0, 'sidebar stays a flat reactbits list')
+  assert.equal(top.pickerPill, 1, 'category picker has a sliding pill')
+  assert.deepEqual(top.active, ['Liquid Glass'], 'default active sidebar item')
+  assert.deepEqual(
+    top.picker,
+    ['All components', 'Surface', 'Actions', 'Controls', 'Navigation'],
+    'category picker buttons'
+  )
+  assert.equal(top.filterPlaceholder, 'Filter 7 components…', 'filter placeholder')
+  assert.deepEqual(
+    top.tabs,
+    [
+      { text: 'Preview', selected: 'true' },
+      { text: 'Code', selected: 'false' },
+    ],
+    'preview/code tabs'
+  )
+  assert.equal(top.tabsPill, 1, 'tabs have a sliding pill')
+  assert.equal(top.stages, 1, 'one contained scene preview stage')
+  assert.equal(top.ready, true, 'scene ready at load')
+  assert.ok(top.previewHeight >= 580 && top.previewHeight <= 620, 'large preview stage height')
+  assert.deepEqual(
+    top.previewStyle,
+    { borderRadius: '16px', borderTopWidth: '0px' },
+    'preview surface is frameless inside the 6px panel'
+  )
+  assert.deepEqual(
+    top.resetButton,
+    { width: 36, height: 36, aria: 'Reset Liquid Glass preview' },
+    'preview reset control matches reactbits refresh button'
+  )
+  assert.ok(top.gridSize.size.includes('44px'), 'grid backdrop keeps 44px cells')
+  assert.ok(top.gridSize.image.includes('2px'), 'grid backdrop keeps 2px lines')
+  assert.equal(top.gridSize.animation, 'kit-grid-drift', 'grid backdrop stays animated')
+  assert.equal(top.gridSize.duration, '7s', 'grid drift duration')
+  assert.equal(top.propsRows, 11, 'props table visible with Liquid Glass rows')
+  assert.equal(top.propsCount, '11 properties', 'props count in panel header')
+  assert.equal(top.propsNames, 11, 'prop names render as code labels')
+  assert.equal(top.propsNameWeight, '500', 'prop name weight')
+  assert.equal(top.propsDefaultBg, 'rgba(255, 255, 255, 0.055)', 'default chip background')
+  assert.equal(top.relatedTitle, 'Related components', 'related panel heading')
+  assert.equal(top.relatedCards, 3, 'related components show three cards')
+  assert.ok(
+    top.layoutBoxes && top.layoutBoxes.navbar && top.layoutBoxes.sidebar && top.layoutBoxes.detail,
+    'layout boxes available'
+  )
+  assert.equal(
+    top.layoutBoxes.navbar.left,
+    top.layoutBoxes.sidebar.left,
+    'navbar starts at the sidebar edge'
+  )
+  assert.equal(
+    top.layoutBoxes.navbar.right,
+    top.layoutBoxes.detail.right,
+    'navbar ends at the content edge'
+  )
+  assert.equal(
+    top.layoutBoxes.navbar.width,
+    top.layoutBoxes.sidebar.width + 32 + top.layoutBoxes.detail.width,
+    'navbar spans the full content width'
+  )
+  assert.ok(
+    Math.abs(top.layoutBoxes.sidebar.left - (top.width - top.layoutBoxes.detail.right)) <= 1,
+    `content block is centered: ${JSON.stringify(top.layoutBoxes)}`
+  )
+  assert.equal(top.sidebarScrollEdge, 1, 'sidebar list is wrapped in ScrollEdge')
+  assert.equal(top.propsScrollEdge, 1, 'props table is wrapped in ScrollEdge')
+  assert.equal(top.mobileIndexScrollEdge, 1, 'mobile index is wrapped in ScrollEdge')
+  assert.deepEqual(
+    top.pageEdges,
+    [
+      { edge: 'top', opacity: 0, overlays: 1, z: '15', pe: 'none' },
+      { edge: 'bottom', opacity: 1, overlays: 1, z: '15', pe: 'none' },
+    ],
+    'body scroll edges track the document scroll position'
+  )
+  assert.deepEqual(
+    top.bottomNavEdge,
+    { scrollEdge: true, overlays: 1, display: 'none' },
+    'bottom nav scroll edge stays hidden above the mobile breakpoint'
+  )
+  assert.deepEqual(
+    top.topNavEdge,
+    {
+      scrollEdge: true,
+      overlays: 1,
+      display: 'block',
+      opacity: 0,
+      position: 'fixed',
+      top: '0px',
+      height: '160px',
+      z: '90',
+    },
+    'top nav scroll edge sits under the navigation bar and starts hidden'
+  )
+  assert.equal(top.pagerLinks, 2, 'previous/next pager links')
+  assert.equal(top.pagerKeys, 0, 'pager omits the key hints')
+  assert.equal(top.pagerBg, 'rgb(21, 21, 23)', 'pager sits in a framed surface')
+  assert.equal(top.copyLabel, 'Copy code', 'copy button label')
+  assert.deepEqual(top.navActive, ['/components'], 'navbar marks Components current')
+  assert.deepEqual(top.navLinks, ['Showcase', 'Components', 'GitHub'], 'navbar links include Components')
+  assert.equal(top.navSceneReady, 'true', 'page navbar renders in a ready glass-only scene')
+  assert.ok(top.navPanes.length >= 4, 'navbar renders its glass panes')
+  assert.ok(
+    top.navPanes.every((pane) => pane.managed && !pane.standalone),
+    'every page navbar pane is scene managed, not standalone fallback'
+  )
+  assert.ok(top.scrollWidth <= top.width + 1, 'no horizontal overflow at 1440px')
+  assert.deepEqual(top.errors, [], 'no page errors at load')
+  assert.deepEqual(top.fallbacks, [], 'no scene fallback at load')
+
+  const extras = evaluate(`({
+    command: document.querySelectorAll('.kit-demo-copy__command').length,
+    captions: document.querySelectorAll('.kit-demo-caption').length,
+    summaries: document.querySelectorAll('.kit-card__summary, .kit-card__notes').length,
+    stats: document.querySelectorAll('.kit-stat, .kit-footer, .kit-group__description').length,
+    badges: document.querySelectorAll('.kit-card__badge, .kit-card__usage, .kit-header__eyebrow').length,
+  })`)
+  assert.deepEqual(
+    extras,
+    { command: 0, captions: 0, summaries: 0, stats: 0, badges: 0 },
+    'prose, stats, readouts and demo-only labels stay off the component page'
+  )
+
+  // Preview reset remounts the live scene.
+  evaluate(`document.querySelector('.kit-preview__reset').click()`)
+  await wait(350)
+  await waitForSceneReady('preview reset')
+  assert.equal(
+    evaluate(`document.querySelector('.kit-stage')?.dataset.liquidGlassSceneReady`),
+    'true',
+    'reset revives the preview scene'
+  )
+
+  let height = evaluate('document.documentElement.scrollHeight')
+  for (let y = 0; y <= height; y += 500) {
+    evaluate(`scrollTo(0, ${y})`)
+    await wait(180)
+    const state = evaluate(`({
+      stages: document.querySelectorAll('.kit-stage').length,
+      ready: document.querySelectorAll('.kit-stage[data-liquid-glass-scene-ready="true"]').length,
+      errors: window.__pageErrors,
+      fallbacks: window.__sceneStatuses.filter((status) => status.status === 'fallback'),
+    })`)
+    assert.equal(state.stages, 1, `single stage at scrollY=${y}`)
+    assert.ok(state.ready <= 5, `active scene cap at scrollY=${y}: ${state.ready}`)
+    assert.deepEqual(state.errors, [], `page errors at scrollY=${y}`)
+    assert.deepEqual(state.fallbacks, [], `scene fallback at scrollY=${y}`)
+  }
+  evaluate('scrollTo(0, document.documentElement.scrollHeight)')
+  await wait(350)
+  const pinned = evaluate(`(() => {
+    const sidebar = document.querySelector('.kit-sidebar').getBoundingClientRect()
+    const brand = document.querySelector('.kit-sidebar__brand').getBoundingClientRect()
+    return { top: Math.round(sidebar.top), left: Math.round(sidebar.left), brandTop: Math.round(brand.top) }
+  })()`)
+  assert.deepEqual(
+    pinned,
+    { top: 110, left: top.layoutBoxes.sidebar.left, brandTop: 120 },
+    'fixed sidebar stays pinned at the bottom of the page'
+  )
+  const pageEdgesAtBottom = evaluate(
+    `[...document.querySelectorAll('.page-scroll-edge')].map((el) => ({ edge: el.dataset.edge, opacity: Number(getComputedStyle(el).opacity) }))`
+  )
+  assert.deepEqual(
+    pageEdgesAtBottom,
+    [
+      { edge: 'top', opacity: 1 },
+      { edge: 'bottom', opacity: 0 },
+    ],
+    'body scroll edge flips at the bottom of the page'
+  )
+  assert.equal(
+    evaluate(`Number(getComputedStyle(document.querySelector('.kit-top-nav-edge')).opacity)`),
+    1,
+    'top nav scroll edge shows after scrolling down'
+  )
+  evaluate('scrollTo(0, 0)')
+  await wait(300)
+
+  for (const [slug, name] of KIT_ENTRIES) {
+    await selectDesktop(slug, name)
+    await wait(350)
+    await waitForSceneReady(name)
+    const detail = await readDetail()
+    assert.equal(detail.title, name, `title switches to ${name}`)
+    assert.equal(detail.hash, '#' + slug, `hash reflects ${slug}`)
+    assert.equal(detail.active, name, `sidebar marks ${name} active`)
+    assert.equal(detail.activeItems, 1, `single active item for ${name}`)
+    assert.equal(detail.stages, 1, `one stage for ${name}`)
+    assert.equal(detail.ready, true, `scene ready for ${name}`)
+    assert.equal(detail.position, 'absolute', `contained canvas for ${name}`)
+    assert.ok(
+      Math.abs(parseFloat(detail.canvasWidth) - (detail.hostWidth - 2)) <= 1.5 ||
+        Math.abs(parseFloat(detail.canvasWidth) - detail.hostWidth) <= 1.5,
+      `contained canvas width for ${name}: ${JSON.stringify(detail)}`
+    )
+    assert.ok(
+      Math.abs(parseFloat(detail.canvasHeight) - (detail.hostHeight - 2)) <= 1.5 ||
+        Math.abs(parseFloat(detail.canvasHeight) - detail.hostHeight) <= 1.5,
+      `contained canvas height for ${name}: ${JSON.stringify(detail)}`
+    )
+
+    if (slug === 'liquid-glass') {
+      const demo = evaluate(`({
+        text: document.querySelector('.kit-demo-panel__title')?.textContent,
+        color: getComputedStyle(document.querySelector('.kit-demo-panel__title')).color,
+      })`)
+      assert.equal(demo.text, 'Liquid Glass', 'liquid glass preview text')
+      assert.equal(demo.color, 'rgb(255, 255, 255)', 'liquid glass preview text is white')
+    }
+    if (slug === 'button') {
+      const color = evaluate(`getComputedStyle(document.querySelector('.kit-demo-copy__hit')).color`)
+      assert.equal(color, 'rgb(255, 255, 255)', 'glass button preview text is white')
+      assert.equal(
+        evaluate(`document.querySelector('.kit-demo-copy__label')?.textContent`),
+        'Button',
+        'glass button preview is labelled Button'
+      )
+      browser(['click', '.kit-demo-copy__hit'])
+      await wait(350)
+      const copy = evaluate(`({
+        label: document.querySelector('.kit-demo-copy__label')?.textContent,
+        aria: document.querySelector('.kit-demo-copy__hit')?.getAttribute('aria-label'),
+      })`)
+      assert.equal(copy.label, 'Button', 'glass button label stays Button after a click')
+      assert.equal(copy.aria, 'install command copied', 'glass button announces the copy')
+    }
+    if (slug === 'icon-button') {
+      assert.equal(
+        evaluate(`document.querySelector('.kit-demo-icon__button')?.getAttribute('aria-pressed')`),
+        'false'
+      )
+      evaluate(`document.querySelector('.kit-demo-icon__button').click()`)
+      await wait(250)
+      assert.equal(
+        evaluate(`document.querySelector('.kit-demo-icon__button')?.getAttribute('aria-pressed')`),
+        'true',
+        'icon button toggles aria-pressed'
+      )
+    }
+    if (slug === 'switch') {
+      assert.equal(
+        evaluate(`document.querySelector('.kit-demo-switch__hit')?.getAttribute('aria-checked')`),
+        'true'
+      )
+      assert.equal(
+        evaluate(`document.querySelector('.kit-demo-switch__hit')?.getAttribute('aria-label')`),
+        'Toggle',
+        'switch exposes the Toggle label'
+      )
+      evaluate(`document.querySelector('.kit-demo-switch__hit').click()`)
+      await wait(250)
+      assert.equal(
+        evaluate(`document.querySelector('.kit-demo-switch__hit')?.getAttribute('aria-checked')`),
+        'false',
+        'switch turns off on click'
+      )
+      evaluate(`document.querySelector('.kit-demo-switch__hit').click()`)
+      await wait(250)
+      assert.equal(
+        evaluate(`document.querySelector('.kit-demo-switch__hit')?.getAttribute('aria-checked')`),
+        'true',
+        'switch turns back on'
+      )
+    }
+    if (slug === 'segmented-control') {
+      assert.equal(
+        evaluate(
+          `document.querySelector('.kit-demo-segmented__control [role="radiogroup"]')?.getAttribute('aria-label')`
+        ),
+        '',
+        'tabs preview carries an empty aria-label'
+      )
+      evaluate(
+        `document.querySelector('.kit-demo-segmented__control [data-segment-value="max"]').click()`
+      )
+      await wait(350)
+      assert.equal(
+        evaluate(
+          `document.querySelector('.kit-demo-segmented__control [data-segment-value="max"]')?.getAttribute('aria-checked')`
+        ),
+        'true',
+        'segmented control selects Max'
+      )
+    }
+    if (slug === 'navbar') {
+      const navbarPreview = evaluate(`(() => {
+        const preview = document.querySelector('.kit-demo-navbar .navbar')
+        if (!preview) return null
+        const toggle = preview.querySelector('.navbar__toggle')
+        const links = [...preview.querySelectorAll('.navbar__links .navbar__link')]
+        return {
+          position: getComputedStyle(preview).position,
+          bottomBars: preview.parentElement.querySelectorAll('.bottom-tab__bar').length,
+          links: links.map((a) => a.textContent),
+          linksVisible: links.every((a) => Boolean(a.getClientRects().length)),
+          toggle: toggle ? getComputedStyle(toggle).display : null,
+          ariaLabel: preview.getAttribute('aria-label'),
+        }
+      })()`)
+      assert.ok(navbarPreview, 'navbar preview present')
+      assert.equal(navbarPreview.position, 'relative', 'navbar preview is inline')
+      assert.equal(navbarPreview.bottomBars, 0, 'navbar preview skips the compact bottom bar')
+      assert.deepEqual(navbarPreview.links, ['Showcase', 'Components', 'GitHub'], 'navbar preview links')
+      assert.equal(navbarPreview.linksVisible, true, 'navbar preview links visible at desktop width')
+      assert.equal(navbarPreview.toggle, 'none', 'navbar preview hides the menu button at desktop width')
+      assert.equal(
+        navbarPreview.ariaLabel,
+        'Main navigation preview',
+        'navbar preview landmark is distinct'
+      )
+    }
+    if (slug === 'tab-bar') {
+      evaluate(`document.querySelector('.kit-demo-tabbar [data-segment-value="demo"]').click()`)
+      await wait(350)
+      assert.equal(
+        evaluate(
+          `document.querySelector('.kit-demo-tabbar [data-segment-value="demo"]')?.getAttribute('aria-selected')`
+        ),
+        'true',
+        'tab bar selects Demo'
+      )
+    }
+  }
+
+  assert.deepEqual(evaluate('window.__pageErrors'), [], 'no page errors after component interactions')
+
+  // Pager wraps from TabBar back to Liquid Glass.
+  evaluate(`document.querySelector('.kit-pager__link--next').click()`)
+  await wait(400)
+  await waitForSceneReady('pager')
+  assert.equal(evaluate(`document.querySelector('.kit-detail__title').textContent`), 'Liquid Glass')
+  assert.equal(evaluate('location.hash'), '#liquid-glass', 'pager updates the hash')
+
+  // Related cards and keyboard shortcuts navigate the kit.
+  assert.deepEqual(
+    evaluate(`[...document.querySelectorAll('.kit-related__card')].map((el) => el.textContent.trim())`),
+    ['Glass button', 'Icon button', 'Switch'],
+    'related cards follow the current component'
+  )
+  evaluate(`document.querySelector('.kit-related__card').click()`)
+  await wait(400)
+  await waitForSceneReady('related card')
+  assert.equal(
+    evaluate(`document.querySelector('.kit-detail__title').textContent`),
+    'Glass button',
+    'related card selects the next component'
+  )
+  evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ']', bubbles: true }))`)
+  await wait(400)
+  await waitForSceneReady('shortcut next')
+  assert.equal(
+    evaluate(`document.querySelector('.kit-detail__title').textContent`),
+    'Icon button',
+    '] key moves to the next component'
+  )
+  evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '[', bubbles: true }))`)
+  await wait(400)
+  await waitForSceneReady('shortcut previous')
+  assert.equal(
+    evaluate(`document.querySelector('.kit-detail__title').textContent`),
+    'Glass button',
+    '[ key moves to the previous component'
+  )
+
+  // Code view on the Glass button entry.
+  await selectDesktop('button', 'Glass button')
+  await wait(400)
+  await waitForSceneReady('button code prep')
+  evaluate(`document.getElementById('kit-tab-code').click()`)
+  await wait(500)
+  const codeState = evaluate(`(() => {
+    const pre = document.querySelector('.kit-code__pre')
+    const style = getComputedStyle(pre)
+    const baseColor = style.color
+    const coloredTokens = [...pre.querySelectorAll('span')].filter((span) => {
+      const color = getComputedStyle(span).color
+      return color && color !== baseColor && color !== 'rgba(0, 0, 0, 0)'
+    }).length
+    const edge = document.querySelector('.kit-code__edge')
+    const scroller = edge?.querySelector('.scroll-edge__scrollable')
+    const scrollerStyle = scroller ? getComputedStyle(scroller) : null
+    const verticalMask = edge?.querySelector('.scroll-edge__mask-vertical')
+    const pill = document.querySelector('.kit-tabs__pill')
+    const codeTab = document.getElementById('kit-tab-code')
+    const iconCopy = document.querySelector('.kit-copy--icon')
+    const iconCopyRect = iconCopy?.getBoundingClientRect()
+    return {
+      codeTabSelected: codeTab?.getAttribute('aria-selected'),
+      pillWidth: pill ? parseFloat(pill.style.width) : 0,
+      codeTabWidth: codeTab ? codeTab.getBoundingClientRect().width : 0,
+      previewPanels: document.querySelectorAll('.kit-panel--preview').length,
+      stages: document.querySelectorAll('.kit-stage').length,
+      panelRole: document.getElementById('kit-panel-code')?.getAttribute('role'),
+      panelLabelledBy: document.getElementById('kit-panel-code')?.getAttribute('aria-labelledby'),
+      codeTitle: document.querySelector('.kit-code__title')?.textContent,
+      isScrollEdge: Boolean(edge && edge.classList.contains('scroll-edge')),
+      maskBefore: verticalMask ? getComputedStyle(verticalMask).maskImage : null,
+      maxHeight: scrollerStyle?.maxHeight,
+      overflowY: scrollerStyle?.overflowY,
+      overscroll: scrollerStyle?.overscrollBehavior,
+      scrollClientHeight: scroller ? Math.round(scroller.clientHeight) : 0,
+      scrollHeight: scroller ? Math.round(scroller.scrollHeight) : 0,
+      preOverflowY: style.overflowY,
+      fontFamily: style.fontFamily,
+      fontSize: style.fontSize,
+      lineHeight: style.lineHeight,
+      scrollable: scroller ? scroller.scrollHeight > scroller.clientHeight + 1 : false,
+      coloredTokens,
+      lines: pre.querySelectorAll('.kit-code__line').length,
+      lineNumbers: pre.querySelectorAll('.kit-code__line-number').length,
+      copyButtons: document.querySelectorAll('.kit-copy').length,
+      iconCopy: iconCopy ? { aria: iconCopy.getAttribute('aria-label'), title: iconCopy.getAttribute('title'), width: Math.round(iconCopyRect.width), height: Math.round(iconCopyRect.height) } : null,
+    }
+  })()`)
+  assert.equal(codeState.codeTabSelected, 'true', 'code tab selected')
+  assert.ok(
+    Math.abs(codeState.pillWidth - codeState.codeTabWidth) <= 1,
+    `tabs pill tracks the selected tab: ${JSON.stringify(codeState)}`
+  )
+  assert.equal(codeState.panelRole, 'tabpanel', 'code panel role')
+  assert.equal(codeState.panelLabelledBy, 'kit-tab-code', 'code panel labelled by tab')
+  assert.equal(codeState.previewPanels, 0, 'preview unmounts when viewing code')
+  assert.equal(codeState.stages, 0, 'no active scene while viewing code')
+  assert.equal(codeState.codeTitle, 'Usage', 'code panel title')
+  assert.equal(codeState.isScrollEdge, true, 'code block is wrapped in ScrollEdge')
+  assert.equal(codeState.maxHeight, '320px', 'ScrollEdge caps the code viewport height')
+  assert.ok(codeState.scrollClientHeight <= 321, 'code viewport stays within the max height')
+  assert.equal(codeState.overflowY, 'auto', 'ScrollEdge scrollable scrolls vertically')
+  assert.equal(codeState.overscroll, 'auto', 'code block lets page scroll chain past its edges')
+  assert.equal(codeState.preOverflowY, 'visible', 'code pre delegates scrolling to ScrollEdge')
+  assert.ok(codeState.scrollable, 'long code blocks scroll inside the cap')
+  assert.ok(
+    codeState.maskBefore && codeState.maskBefore.includes('gradient'),
+    `ScrollEdge fades the overflowing edge: ${codeState.maskBefore}`
+  )
+  assert.ok(
+    codeState.fontFamily.includes('Google_Sans_Code') || codeState.fontFamily.includes('Google Sans Code'),
+    `code block uses Google Sans Code: ${codeState.fontFamily}`
+  )
+  assert.equal(codeState.fontSize, '14px', 'code block font size')
+  assert.ok(Math.abs(parseFloat(codeState.lineHeight) - 21.7) <= 0.3, 'code block line height')
+  assert.ok(codeState.coloredTokens > 0, 'code block applies syntax colors')
+  assert.ok(codeState.lines > 5, 'code block renders lines')
+  assert.equal(codeState.lineNumbers, codeState.lines, 'code block numbers every line')
+  assert.equal(codeState.copyButtons, 2, 'toolbar and code header copy buttons')
+  assert.deepEqual(
+    codeState.iconCopy,
+    { aria: 'Copy code to clipboard', title: 'Copy to clipboard', width: 36, height: 36 },
+    'code header copy icon matches reactbits'
+  )
+
+  // ScrollEdge mask flips to the top edge after scrolling the code to the bottom.
+  evaluate(`(() => {
+    const scroller = document.querySelector('.kit-code__edge .scroll-edge__scrollable')
+    scroller.scrollTop = scroller.scrollHeight
+    scroller.dispatchEvent(new Event('scroll'))
+    return true
+  })()`)
+  await wait(300)
+  const maskAfter = evaluate(
+    `getComputedStyle(document.querySelector('.kit-code__edge .scroll-edge__mask-vertical')).maskImage`
+  )
+  assert.notEqual(maskAfter, codeState.maskBefore, 'ScrollEdge mask updates while scrolling')
+  assert.ok(
+    maskAfter &&
+      maskAfter.includes('gradient') &&
+      (maskAfter.includes('rgba(0, 0, 0, 0) 0px') || maskAfter.includes('transparent 0px')),
+    `ScrollEdge fades the top edge after scrolling: ${maskAfter}`
+  )
+
+  browser(['click', '.kit-copy'])
+  await wait(350)
+  assert.equal(evaluate(`document.querySelector('.kit-copy')?.textContent`), 'Copied', 'copy code button answers a click')
+  assert.equal(
+    evaluate(`document.querySelector('.kit-copy + [role="status"]')?.textContent`),
+    'Code copied to clipboard',
+    'copy code button announces the copy'
+  )
+
+  // Keyboard tabs: ArrowLeft on the Code tab returns to Preview and the stage wakes up.
+  evaluate(`(() => {
+    const codeTab = document.getElementById('kit-tab-code')
+    codeTab.focus()
+    codeTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+  })()`)
+  await wait(400)
+  await waitForSceneReady('keyboard back to preview')
+  assert.equal(
+    evaluate(`document.getElementById('kit-tab-preview')?.getAttribute('aria-selected')`),
+    'true',
+    'arrow keys move between preview and code tabs'
+  )
+  assert.equal(evaluate('document.activeElement?.id'), 'kit-tab-preview', 'tab focus follows selection')
+
+  // Sidebar filter + category picker.
+  await selectDesktop('switch', 'Switch')
+  await wait(350)
+  assert.equal(evaluate(`document.querySelectorAll('.kit-props__table tbody tr').length`), 6, 'switch props rows')
+  evaluate(`(() => {
+    const input = document.querySelector('.kit-sidebar__filter-input')
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+    setter.call(input, 'switch')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await wait(200)
+  assert.deepEqual(
+    evaluate(`[...document.querySelectorAll('.kit-sidebar__item')].map((el) => el.textContent.trim())`),
+    ['Switch'],
+    'sidebar filter narrows the list'
+  )
+  evaluate(`(() => {
+    const input = document.querySelector('.kit-sidebar__filter-input')
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+    setter.call(input, 'zzz')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await wait(200)
+  assert.equal(evaluate(`document.querySelectorAll('.kit-sidebar__item').length`), 0, 'filter can empty the list')
+  assert.equal(
+    evaluate(`document.querySelector('.kit-sidebar__empty')?.textContent`),
+    'No matching components.',
+    'empty filter state'
+  )
+  evaluate(`(() => {
+    const input = document.querySelector('.kit-sidebar__filter-input')
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+    setter.call(input, '')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await wait(200)
+  assert.equal(evaluate(`document.querySelectorAll('.kit-sidebar__item').length`), 7, 'clearing the filter restores seven items')
+  evaluate(`document.querySelector('.kit-sidebar__picker-item[aria-label="Controls"]').click()`)
+  await wait(200)
+  assert.deepEqual(
+    evaluate(`[...document.querySelectorAll('.kit-sidebar__item')].map((el) => el.textContent.trim())`),
+    ['Switch', 'Tabs'],
+    'category picker filters to Controls'
+  )
+  assert.equal(
+    evaluate(`document.querySelector('.kit-sidebar__picker-item[aria-label="Controls"]')?.getAttribute('aria-pressed')`),
+    'true',
+    'category picker exposes pressed state'
+  )
+  evaluate(`document.querySelector('.kit-sidebar__picker-item[aria-label="All components"]').click()`)
+  await wait(200)
+  assert.equal(evaluate(`document.querySelectorAll('.kit-sidebar__item').length`), 7, 'category picker restores all items')
+
+  // Deep link selects the component on load.
+  browser(['open', new URL('/components#tab-bar', base).href])
+  await settle(2200)
+  await waitForSceneReady('deep link')
+  const deep = evaluate(`({
+    title: document.querySelector('.kit-detail__title')?.textContent,
+    active: document.querySelector('.kit-sidebar__item--active')?.textContent?.trim(),
+    hash: location.hash,
+    ready: document.querySelector('.kit-stage')?.dataset.liquidGlassSceneReady,
+  })`)
+  assert.equal(deep.title, 'TabBar', 'deep link selects TabBar')
+  assert.equal(deep.active, 'TabBar', 'deep link marks the sidebar item active')
+  assert.equal(deep.hash, '#tab-bar', 'deep link hash stays')
+  assert.equal(deep.ready, 'true', 'deep-linked scene ready')
+
+  // Responsive widths.
+  for (const [width, heightPx] of [
+    [320, 568],
+    [390, 844],
+    [768, 1024],
+    [1024, 768],
+  ]) {
+    browser(['set', 'viewport', String(width), String(heightPx)])
+    browser(['open', new URL('/components', base).href])
+    await settle(2000)
+    await waitForSceneReady(`responsive ${width}`)
+    evaluate(`document.querySelector('.kit-stage').scrollIntoView({ block: 'center' })`)
+    await wait(900)
+    const state = evaluate(`(() => {
+      const navbar = document.querySelector('.navbar:not(.navbar--preview)')
+      const bar = document.querySelector('.bottom-tab__bar')
+      const barRect = bar?.getBoundingClientRect()
+      const stage = document.querySelector('.kit-stage')
+      const preview = document.querySelector('.kit-preview')?.getBoundingClientRect()
+      const canvas = stage?.querySelector('.liquid-glass-scene__canvas')
+      const box = (sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); return { left: Math.round(r.left), right: Math.round(r.right) } }
+      return {
+        width: innerWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+        navbarBox: navbar && navbar.getClientRects().length > 0 ? box('.navbar:not(.navbar--preview)') : null,
+        sidebarBox: getComputedStyle(document.querySelector('.kit-sidebar')).display !== 'none' ? box('.kit-sidebar') : null,
+        detailBox: box('.kit-detail'),
+        stages: document.querySelectorAll('.kit-stage').length,
+        ready: stage?.dataset.liquidGlassSceneReady === 'true',
+        sidebar: getComputedStyle(document.querySelector('.kit-sidebar')).display,
+        mobileIndex: getComputedStyle(document.querySelector('.kit-mobile-index')).display,
+        toolbarGap: (() => {
+          const index = document.querySelector('.kit-mobile-index')?.getBoundingClientRect()
+          const toolbar = document.querySelector('.kit-toolbar')?.getBoundingClientRect()
+          return index && toolbar ? Math.round(toolbar.top - index.bottom) : null
+        })(),
+        previewHeight: preview ? Math.round(preview.height) : 0,
+        canvasWidth: canvas?.style.width ?? null,
+        previewWidth: preview?.width ?? 0,
+        navVisible: Boolean(navbar && navbar.getClientRects().length > 0 && getComputedStyle(navbar).display !== 'none'),
+        bottomVisible: Boolean(bar && bar.getClientRects().length > 0),
+        bottomFits: barRect ? barRect.left >= 0 && barRect.right <= innerWidth + 1 && barRect.bottom <= innerHeight + 1 : null,
+        bottomNavEdgeDisplay: getComputedStyle(document.querySelector('.kit-bottom-nav-edge')).display,
+        topNavEdgeDisplay: getComputedStyle(document.querySelector('.kit-top-nav-edge')).display,
+        navSceneReady: document.querySelector('.kit-nav-scene')?.getAttribute('data-liquid-glass-scene-ready'),
+        navStandalonePanes: [...document.querySelectorAll('.kit-nav-scene .liquid-glass')].filter((pane) => !pane.classList.contains('liquid-glass--managed') || pane.classList.contains('liquid-glass--svg')).length,
+        errors: window.__pageErrors,
+      }
+    })()`)
+    assert.ok(state.scrollWidth <= state.width + 1, `no horizontal overflow at ${width}px`)
+    assert.deepEqual(state.errors, [], `no page errors at ${width}px`)
+    assert.equal(state.stages, 1, `one stage at ${width}px`)
+    assert.equal(state.ready, true, `scene ready at ${width}px`)
+    assert.equal(state.navSceneReady, 'true', `page navbar scene ready at ${width}px`)
+    assert.equal(state.navStandalonePanes, 0, `page navbar has no standalone panes at ${width}px`)
+    assert.ok(
+      Math.abs(parseFloat(state.canvasWidth) - state.previewWidth) <= 1.5 ||
+        Math.abs(parseFloat(state.canvasWidth) - (state.previewWidth - 2)) <= 2.5,
+      `contained canvas at ${width}px: ${JSON.stringify(state)}`
+    )
+    if (width <= 900) {
+      assert.equal(state.sidebar, 'none', `sidebar hidden at ${width}px`)
+      assert.equal(state.mobileIndex, 'block', `mobile index shown at ${width}px`)
+      assert.ok(state.toolbarGap >= 6 && state.toolbarGap <= 8, `toolbar keeps a small gap from the mobile index at ${width}px`)
+    } else {
+      assert.notEqual(state.sidebar, 'none', `sidebar shown at ${width}px`)
+      assert.equal(state.mobileIndex, 'none', `mobile index hidden at ${width}px`)
+      assert.deepEqual(
+        [state.navbarBox?.left, state.navbarBox?.right],
+        [state.sidebarBox?.left, state.detailBox?.right],
+        `navbar matches the content block at ${width}px`
+      )
+    }
+    if (width > 700 && width <= 900) {
+      assert.deepEqual(
+        state.navbarBox,
+        state.detailBox,
+        `navbar matches the single-column content at ${width}px`
+      )
+    }
+    if (width <= 560) {
+      const edgeMasks = evaluate(`(() => {
+        const propsScroller = document.querySelector('.kit-props__scroll .scroll-edge__scrollable')
+        const propsMask = document.querySelector('.kit-props__scroll .scroll-edge__mask-horizontal')
+        const mobileScroller = document.querySelector('.kit-mobile-index .scroll-edge__scrollable')
+        const mobileMask = document.querySelector('.kit-mobile-index .scroll-edge__mask-horizontal')
+        return {
+          propsScrollable: propsScroller.scrollWidth > propsScroller.clientWidth + 4,
+          propsMask: propsMask ? getComputedStyle(propsMask).maskImage : null,
+          propsOverflowX: getComputedStyle(propsScroller).overflowX,
+          mobileScrollable: mobileScroller.scrollWidth > mobileScroller.clientWidth + 4,
+          mobileMask: mobileMask ? getComputedStyle(mobileMask).maskImage : null,
+          mobileOverflowX: getComputedStyle(mobileScroller).overflowX,
+        }
+      })()`)
+      assert.equal(edgeMasks.propsScrollable, true, `props table scrolls horizontally at ${width}px`)
+      assert.equal(edgeMasks.propsOverflowX, 'auto', `props table scroll container at ${width}px`)
+      assert.ok(
+        edgeMasks.propsMask && edgeMasks.propsMask.includes('gradient'),
+        `props table ScrollEdge mask at ${width}px: ${edgeMasks.propsMask}`
+      )
+      assert.equal(edgeMasks.mobileScrollable, true, `mobile index scrolls horizontally at ${width}px`)
+      assert.equal(edgeMasks.mobileOverflowX, 'auto', `mobile index scroll container at ${width}px`)
+      assert.ok(
+        edgeMasks.mobileMask && edgeMasks.mobileMask.includes('gradient'),
+        `mobile index ScrollEdge mask at ${width}px: ${edgeMasks.mobileMask}`
+      )
+    }
+    if (width <= 700) {
+      assert.equal(state.navVisible, false, `top navbar hidden at ${width}px`)
+      assert.equal(state.bottomVisible, true, `bottom tab bar visible at ${width}px`)
+      assert.equal(state.bottomFits, true, `bottom tab bar fits at ${width}px`)
+    } else {
+      assert.equal(state.navVisible, true, `top navbar visible at ${width}px`)
+    }
+    assert.equal(
+      state.bottomNavEdgeDisplay,
+      width > 700 ? 'none' : 'block',
+      `bottom nav scroll edge display at ${width}px`
+    )
+    assert.equal(
+      state.topNavEdgeDisplay,
+      width > 700 ? 'block' : 'none',
+      `top nav scroll edge display at ${width}px`
+    )
+    if (width === 390) {
+      evaluate('scrollTo(0, 0)')
+      await wait(400)
+      assert.equal(
+        evaluate(`Number(getComputedStyle(document.querySelector('.kit-bottom-nav-edge')).opacity)`),
+        0,
+        'bottom nav scroll edge hides at the top of the page'
+      )
+      evaluate('scrollTo(0, 420)')
+      await wait(400)
+      const navEdge = evaluate(`(() => {
+        const el = document.querySelector('.kit-bottom-nav-edge')
+        const overlay = el?.querySelector('.scroll-edge__overlay--shadow')
+        const shadow = overlay?.querySelector('.scroll-edge__shadow')
+        const style = overlay ? getComputedStyle(overlay) : null
+        return {
+          opacity: el ? Number(getComputedStyle(el).opacity) : null,
+          overlays: el ? el.querySelectorAll('.scroll-edge__overlay--shadow').length : 0,
+          position: style?.position,
+          height: style?.height,
+          bottom: style?.bottom,
+          z: style?.zIndex,
+          bg: shadow ? getComputedStyle(shadow).backgroundImage : null,
+        }
+      })()`)
+      assert.equal(navEdge.opacity, 1, 'bottom nav scroll edge shows once content scrolls down')
+      assert.equal(navEdge.overlays, 1, 'bottom nav scroll edge renders a ScrollEdge overlay')
+      assert.equal(navEdge.position, 'fixed', 'bottom nav scroll edge is fixed to the viewport')
+      assert.equal(navEdge.height, '160px', 'bottom nav scroll edge height')
+      assert.equal(navEdge.bottom, '0px', 'bottom nav scroll edge sits at the bottom')
+      assert.equal(navEdge.z, '90', 'bottom nav scroll edge stays under the tab bar')
+      assert.ok(
+        navEdge.bg && navEdge.bg.includes('gradient'),
+        `bottom nav scroll edge gradient: ${navEdge.bg}`
+      )
+      evaluate('scrollTo(0, 0)')
+      await wait(400)
+      assert.equal(
+        evaluate(`Number(getComputedStyle(document.querySelector('.kit-bottom-nav-edge')).opacity)`),
+        0,
+        'bottom nav scroll edge hides again at the top'
+      )
+    }
+
+    // Switch to the Navbar preview at mobile widths through the visible index.
+    if (width <= 900) {
+      evaluate(`(() => {
+        const item = [...document.querySelectorAll('.kit-mobile-index__item')].find((el) => el.textContent.trim() === 'Navbar')
+        item.click()
+      })()`)
+      await wait(350)
+      await waitForSceneReady(`navbar preview ${width}`)
+    }
+    const previewState = evaluate(`(() => {
+      const preview = document.querySelector('.kit-demo-navbar .navbar')
+      const previewToggle = preview?.querySelector('.navbar__toggle')
+      const previewLinks = preview?.querySelector('.navbar__links')
+      return {
+        title: document.querySelector('.kit-detail__title')?.textContent,
+        previewToggle: previewToggle ? getComputedStyle(previewToggle).display : null,
+        previewLinks: previewLinks ? getComputedStyle(previewLinks).display : null,
+      }
+    })()`)
+    if (width <= 900) {
+      assert.equal(previewState.title, 'Navbar', `mobile index selects Navbar at ${width}px`)
+    } else {
+      await selectDesktop('navbar', 'Navbar')
+      await wait(350)
+      await waitForSceneReady(`navbar preview ${width}`)
+      const desktopPreview = evaluate(`(() => {
+        const preview = document.querySelector('.kit-demo-navbar .navbar')
+        return {
+          title: document.querySelector('.kit-detail__title')?.textContent,
+          previewToggle: (() => { const t = preview?.querySelector('.navbar__toggle'); return t ? getComputedStyle(t).display : null })(),
+          previewLinks: (() => { const l = preview?.querySelector('.navbar__links'); return l ? getComputedStyle(l).display : null })(),
+        }
+      })()`)
+      assert.equal(desktopPreview.title, 'Navbar', `sidebar selects Navbar at ${width}px`)
+      assert.equal(desktopPreview.previewToggle, 'none', `preview menu hidden at ${width}px`)
+      assert.equal(desktopPreview.previewLinks, 'flex', `preview links visible at ${width}px`)
+      continue
+    }
+    if (width <= 700) {
+      assert.notEqual(previewState.previewToggle, 'none', `preview menu button shown at ${width}px`)
+      assert.equal(previewState.previewLinks, 'none', `preview links hidden at ${width}px`)
+    } else {
+      assert.equal(previewState.previewToggle, 'none', `preview menu hidden at ${width}px`)
+      assert.equal(previewState.previewLinks, 'flex', `preview links visible at ${width}px`)
+    }
+  }
+
+  console.log(
+    'PASS component kit: reactbits layout, sidebar filter, tabs, code scroll, props, interactions and responsive widths'
+  )
+} catch (error) {
+  try {
+    console.error(
+      JSON.stringify({
+        url: browser(['get', 'url']),
+        state: evaluate(`({ statuses: window.__sceneStatuses, errors: window.__pageErrors })`),
+      })
+    )
+  } catch {}
+  console.error(error instanceof Error ? error.message : error)
+  process.exitCode = 1
+} finally {
+  if (opened)
+    try {
+      browser(['close'])
+    } catch {}
+  unlinkSync(init)
+}
