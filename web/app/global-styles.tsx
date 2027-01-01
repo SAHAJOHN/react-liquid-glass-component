@@ -19,6 +19,7 @@ export const GlobalStyle = createGlobalStyle`
   html,
   body {
     min-height: 100dvh;
+    overscroll-behavior: none;
   }
 
   body {

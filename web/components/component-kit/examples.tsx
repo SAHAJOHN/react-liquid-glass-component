@@ -19,8 +19,6 @@ import {
 import { useSpring } from '@/lib/use-spring'
 import type { KitSlug } from './registry'
 
-const installCommand = 'npm install react-liquid-glass-component'
-
 type EdgeOption = 'light' | 'bold' | 'max'
 const edgeOptions: { value: EdgeOption; label: string }[] = [
   { value: 'light', label: 'Light' },
@@ -49,11 +47,9 @@ function LiquidGlassDemo() {
   )
 }
 
-function CopyButtonDemo() {
-  const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle')
+function GlassButtonDemo() {
   const [pressed, setPressed] = useState(false)
   const paneRef = useRef<HTMLDivElement>(null)
-  const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useSpring(
     pressed ? 1.15 : 1,
@@ -66,26 +62,6 @@ function CopyButtonDemo() {
     },
     true
   )
-
-  useEffect(
-    () => () => {
-      if (resetTimer.current !== null) clearTimeout(resetTimer.current)
-    },
-    []
-  )
-
-  const label = 'install command'
-
-  const copy = async () => {
-    if (resetTimer.current !== null) clearTimeout(resetTimer.current)
-    try {
-      await navigator.clipboard.writeText(installCommand)
-      setStatus('copied')
-    } catch {
-      setStatus('failed')
-    }
-    resetTimer.current = setTimeout(() => setStatus('idle'), 2500)
-  }
 
   return (
     <LiquidGlass
@@ -109,15 +85,6 @@ function CopyButtonDemo() {
         onPointerUp={() => setPressed(false)}
         onPointerLeave={() => setPressed(false)}
         onPointerCancel={() => setPressed(false)}
-        onClick={copy}
-        aria-label={
-          status === 'copied'
-            ? `${label} copied`
-            : status === 'failed'
-              ? `Copy failed. Retry ${label}`
-              : `Copy ${label}`
-        }
-        aria-live="polite"
       >
         <span className="kit-demo-copy__highlight" aria-hidden="true" />
         <span className="kit-demo-copy__label">Button</span>
@@ -426,7 +393,7 @@ function TabBarDemo() {
 
 export const LIVE_EXAMPLES: Record<KitSlug, ComponentType> = {
   'liquid-glass': LiquidGlassDemo,
-  button: CopyButtonDemo,
+  button: GlassButtonDemo,
   'icon-button': IconButtonDemo,
   switch: SwitchDemo,
   'segmented-control': SegmentedDemo,

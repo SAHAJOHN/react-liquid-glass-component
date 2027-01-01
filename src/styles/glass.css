@@ -408,7 +408,7 @@
   border: 0;
   border-radius: var(--liquid-glass-radius, 9999px);
   background: transparent;
-  color: rgba(255, 255, 255, 0.65);
+  color: rgb(171, 171, 171);
   font: inherit;
   cursor: pointer;
   text-decoration: none;
@@ -429,6 +429,20 @@
   justify-content: center;
   gap: 2px;
   width: 100%;
+}
+
+.liquid-glass-tab-bar__item .liquid-glass-tab-bar__stack {
+  transition: opacity 0.14s ease;
+}
+
+.liquid-glass-tab-bar[data-tint-settled] .liquid-glass-tab-bar__item[aria-selected='true'] .liquid-glass-tab-bar__stack,
+.liquid-glass-tab-bar[data-tint-settled] .liquid-glass-tab-bar__item[aria-current='page'] .liquid-glass-tab-bar__stack {
+  opacity: 0;
+}
+
+.liquid-glass-tab-bar[data-minimized] .liquid-glass-tab-bar__item[aria-selected='true'] .liquid-glass-tab-bar__stack,
+.liquid-glass-tab-bar[data-minimized] .liquid-glass-tab-bar__item[aria-current='page'] .liquid-glass-tab-bar__stack {
+  opacity: 1;
 }
 
 .liquid-glass-tab-bar__icon {

@@ -17,20 +17,20 @@ import {
   Search,
   Shapes,
   SlidersHorizontal,
+  X,
 } from 'lucide-react'
 import { Highlight, type PrismTheme } from 'prism-react-renderer'
 import styled from 'styled-components'
-import Navbar from '@/components/navbar'
+import { useNavbarShell } from '@/components/app-shell'
 import { ScrollEdge } from '@/components/scroll-edge-client'
 import {
   GLASS_STUDIO_DEFAULTS,
-  LiquidGlassScene,
-  type GlassStudioProps,
+  LiquidGlass,
 } from '@/components/liquid-glass-client'
 import { colors, fontWeight } from '@/lib/responsive'
 import { LIVE_EXAMPLES } from './examples'
 import KitStage from './kit-stage'
-import { KIT_ENTRIES, type KitCategoryId, type KitSlug } from './registry'
+import { KIT_CATEGORIES, KIT_ENTRIES, type KitCategoryId, type KitSlug } from './registry'
 
 type KitView = 'preview' | 'code'
 
@@ -167,25 +167,11 @@ const KitPageStyled = styled.div`
     top: 12px;
   }
 
-  .kit-nav-scene {
-    position: fixed;
-    inset: 0;
-    z-index: 100;
-    width: 100%;
-    min-height: 0 !important;
-    pointer-events: none;
-  }
-
-  .kit-nav-scene .navbar.navbar {
-    left: max(var(--kit-gutter), env(safe-area-inset-left));
-    right: max(var(--kit-gutter), env(safe-area-inset-right));
-    max-width: var(--kit-content-width);
-  }
-
-  .kit-nav-scene .navbar,
-  .kit-nav-scene .bottom-tab__scale,
-  .kit-nav-scene .bottom-tab__search {
-    pointer-events: auto;
+  @media (max-width: 900px) {
+    .kit-demo-navbar .navbar__inner {
+      padding-left: 12px;
+      padding-right: 12px;
+    }
   }
 
   .kit-top-nav-edge {
@@ -492,55 +478,6 @@ const KitPageStyled = styled.div`
     text-wrap: pretty;
   }
 
-  .kit-mobile-index {
-    display: none;
-    margin-top: 16px;
-  }
-
-  .kit-mobile-index .scroll-edge__mask-vertical,
-  .kit-mobile-index .scroll-edge__mask-horizontal {
-    width: 100%;
-    height: auto;
-  }
-
-  .kit-mobile-index .scroll-edge__scrollable {
-    display: flex;
-    gap: 6px;
-    width: 100%;
-    height: auto;
-    overflow-x: auto;
-    overflow-y: hidden;
-    padding-bottom: 4px;
-    scrollbar-width: thin;
-  }
-
-  .kit-mobile-index .scroll-edge__scrollable::-webkit-scrollbar {
-    display: none;
-  }
-
-  .kit-mobile-index__item {
-    flex: none;
-    height: 34px;
-    padding: 0 12px;
-    display: inline-flex;
-    align-items: center;
-    border-radius: 10px;
-    background: #151517;
-    color: #a4a4ab;
-    font-size: 13px;
-    font-weight: 500;
-    text-decoration: none;
-    white-space: nowrap;
-    transition:
-      background-color 0.15s var(--kit-ease),
-      color 0.15s var(--kit-ease);
-  }
-
-  .kit-mobile-index__item--active {
-    background: #252528;
-    color: #fafafa;
-  }
-
   .kit-toolbar {
     display: flex;
     align-items: center;
@@ -548,6 +485,233 @@ const KitPageStyled = styled.div`
     flex-wrap: wrap;
     gap: 8px;
     margin-top: 0;
+  }
+
+  .kit-menu-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 120;
+    padding: 0;
+    border: 0;
+    background: rgba(0, 0, 0, 0.5);
+    cursor: pointer;
+  }
+
+  .kit-menu-panel {
+    position: fixed;
+    inset: auto 16px max(16px, env(safe-area-inset-bottom));
+    z-index: 121;
+    display: flex;
+    flex-direction: column;
+    max-height: 85dvh;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 20px;
+    background: rgba(11, 11, 12, 0.95);
+    backdrop-filter: blur(32px) saturate(1.3);
+    -webkit-backdrop-filter: blur(32px) saturate(1.3);
+    animation: kit-menu-in-bottom 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  @keyframes kit-menu-in-bottom {
+    from {
+      opacity: 0;
+      transform: translateY(32px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes kit-menu-in-right {
+    from {
+      opacity: 0;
+      transform: translateX(24px);
+    }
+    to {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+
+  .kit-menu__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: none;
+    height: 56px;
+    padding: 0 14px 0 20px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  }
+
+  .kit-menu__title {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: #fafafa;
+  }
+
+  .kit-menu__close-pane {
+    width: 36px;
+    height: 36px;
+    flex: none;
+    padding: 0;
+    border-radius: 50%;
+  }
+
+  .kit-menu__close-pane > .liquid-glass__content {
+    display: block;
+    height: 100%;
+  }
+
+  .kit-menu__close {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 1px solid rgba(147, 197, 253, 0.45);
+    border-radius: 50%;
+    background: linear-gradient(
+      160deg,
+      rgba(255, 255, 255, 0.22) 0%,
+      rgba(92, 170, 255, 0.28) 45%,
+      rgba(30, 100, 220, 0.35) 100%
+    );
+    backdrop-filter: blur(8px) saturate(1.4);
+    -webkit-backdrop-filter: blur(8px) saturate(1.4);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.35),
+      inset 0 -8px 16px rgba(37, 99, 235, 0.25),
+      0 6px 16px rgba(0, 0, 0, 0.35);
+    color: #fafafa;
+    cursor: pointer;
+    transition: transform 0.15s var(--kit-ease);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .kit-menu__close:active {
+    transform: scale(0.96);
+  }
+
+  .kit-menu__scroll {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .kit-menu__scroll .scroll-edge__mask-vertical,
+  .kit-menu__scroll .scroll-edge__mask-horizontal {
+    width: 100%;
+    height: 100%;
+  }
+
+  .kit-menu__scroll .scroll-edge__scrollable {
+    height: 100%;
+    padding: 16px 20px 28px;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  .kit-menu__scroll .scroll-edge__scrollable::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  .kit-menu__scroll .scroll-edge__scrollable::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  .kit-menu__scroll .scroll-edge__scrollable::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .kit-menu__filter {
+    height: 38px;
+    padding: 0 10px;
+    margin-bottom: 18px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.04);
+    color: #a1a1aa;
+  }
+
+  .kit-menu__filter svg {
+    flex: none;
+  }
+
+  .kit-menu__filter-input {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: #fafafa;
+    font: inherit;
+    font-size: 13px;
+  }
+
+  .kit-menu__filter-input::placeholder {
+    color: #a1a1aa;
+  }
+
+  .kit-menu__section {
+    margin-top: 18px;
+  }
+
+  .kit-menu__section:first-of-type {
+    margin-top: 0;
+  }
+
+  .kit-menu__label {
+    display: block;
+    padding: 0 2px;
+    margin-bottom: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.055em;
+    color: #8e8e96;
+  }
+
+  .kit-menu__group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .kit-menu__item {
+    display: flex;
+    align-items: center;
+    min-height: 34px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    color: #a4a4ab;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.4;
+    text-decoration: none;
+    transition:
+      background-color 0.15s var(--kit-ease),
+      color 0.15s var(--kit-ease);
+  }
+
+  .kit-menu__item:hover {
+    background: rgba(255, 255, 255, 0.045);
+    color: #fafafa;
+  }
+
+  .kit-menu__item--active {
+    background: rgba(255, 255, 255, 0.08);
+    color: #fafafa;
+  }
+
+  .kit-menu__empty {
+    margin: 0;
+    padding: 12px 2px;
+    font-size: 13px;
+    color: #a1a1aa;
   }
 
   .kit-tabs {
@@ -728,6 +892,10 @@ const KitPageStyled = styled.div`
     line-height: 1.5;
     letter-spacing: -0.02em;
     color: #f4f4f5;
+  }
+
+  .kit-code__head--css {
+    margin-top: 22px;
   }
 
   .kit-code__edge {
@@ -997,7 +1165,6 @@ const KitPageStyled = styled.div`
   .kit-pager__text {
     display: flex;
     flex-direction: column;
-    gap: 4px;
   }
 
   .kit-pager__label {
@@ -1172,8 +1339,8 @@ const KitPageStyled = styled.div`
   }
 
   .kit-demo-icon__pane {
-    width: 44px;
-    height: 44px;
+    width: 40px;
+    height: 40px;
     padding: 0;
     border-radius: 50%;
   }
@@ -1347,15 +1514,16 @@ const KitPageStyled = styled.div`
     .kit-pager__link,
     .kit-preview__reset,
     .kit-related__card,
-    .kit-mobile-index__item,
     .kit-skip,
     .kit-top-nav-edge,
     .kit-bottom-nav-edge,
+    .kit-menu__item,
     .kit-demo-switch__track {
       transition: none;
     }
 
-    .kit-stage__grid {
+    .kit-stage__grid,
+    .kit-menu-panel {
       animation: none;
     }
   }
@@ -1381,14 +1549,6 @@ const KitPageStyled = styled.div`
       display: none;
     }
 
-    .kit-mobile-index {
-      display: block;
-    }
-
-    .kit-toolbar {
-      margin-top: 6px;
-    }
-
     .kit-detail {
       max-width: none;
       padding-top: 0;
@@ -1396,6 +1556,29 @@ const KitPageStyled = styled.div`
 
     .kit-preview {
       height: 480px;
+    }
+  }
+
+  @media (min-width: 701px) and (max-width: 900px) {
+    .kit-menu-backdrop {
+      top: 94px;
+    }
+
+    .kit-menu-panel {
+      inset: auto 0 0 auto;
+      top: 94px;
+      width: 340px;
+      max-height: none;
+      border-top: 0;
+      border-right: 0;
+      border-bottom: 0;
+      border-left: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 0;
+      animation-name: kit-menu-in-right;
+    }
+
+    .kit-menu__head {
+      display: none;
     }
   }
 
@@ -1445,7 +1628,7 @@ const KitPageStyled = styled.div`
     }
 
     .kit-copy:not(.kit-copy--icon) {
-      min-height: 44px;
+      min-height: 40px;
     }
 
     .kit-tab {
@@ -1541,9 +1724,54 @@ function CopyCodeButton({
   )
 }
 
-const KIT_NAV_SETTINGS: GlassStudioProps = { ...GLASS_STUDIO_DEFAULTS, shadowFactor: 0 }
+function CodeBlock({
+  code,
+  language,
+  label,
+  dependencies,
+}: {
+  code: string
+  language: 'tsx' | 'css'
+  label: string
+  dependencies: unknown[]
+}) {
+  return (
+    <div className="kit-code">
+      <ScrollEdge
+        className="kit-code__edge"
+        edges={['top', 'bottom', 'left', 'right']}
+        shadowSize={28}
+        dependencies={dependencies}
+      >
+        <Highlight code={code} language={language} theme={KIT_CODE_THEME}>
+          {({ className, style, tokens, getLineProps, getTokenProps }) => (
+            <pre
+              className={'kit-code__pre ' + className}
+              style={{ ...style, background: 'transparent' }}
+              tabIndex={0}
+              role="region"
+              aria-label={label}
+            >
+              {tokens.map((line, index) => (
+                <div key={index} {...getLineProps({ line, className: 'kit-code__line' })}>
+                  <span className="kit-code__line-number" aria-hidden="true">
+                    {index + 1}
+                  </span>
+                  {line.map((token, key) => (
+                    <span key={key} {...getTokenProps({ token })} />
+                  ))}
+                </div>
+              ))}
+            </pre>
+          )}
+        </Highlight>
+      </ScrollEdge>
+    </div>
+  )
+}
 
-export default function ComponentKitPage({ fontClassName = '' }: { fontClassName?: string }) {
+export default function ComponentKitPage() {
+  const { menuOpen, setMenuOpen } = useNavbarShell()
   const [selected, setSelected] = useState<KitSlug>('liquid-glass')
   const [view, setView] = useState<KitView>('preview')
   const [category, setCategory] = useState<KitCategoryFilter>('all')
@@ -1572,6 +1800,30 @@ export default function ComponentKitPage({ fontClassName = '' }: { fontClassName
       window.removeEventListener('resize', schedule)
     }
   }, [selected, view])
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      setMenuOpen(false)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.body.style.overflow = previousOverflow
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [menuOpen, setMenuOpen])
+
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 901px)')
+    const onChange = () => {
+      if (desktop.matches) setMenuOpen(false)
+    }
+    desktop.addEventListener('change', onChange)
+    return () => desktop.removeEventListener('change', onChange)
+  }, [setMenuOpen])
 
   useEffect(() => {
     const syncFromHash = () => {
@@ -1610,7 +1862,7 @@ export default function ComponentKitPage({ fontClassName = '' }: { fontClassName
       cancelAnimationFrame(frame)
       window.removeEventListener('resize', measure)
     }
-  }, [view, fontClassName])
+  }, [view])
 
   const selectComponent = useCallback((slug: KitSlug) => {
     setSelected(slug)
@@ -1683,39 +1935,31 @@ export default function ComponentKitPage({ fontClassName = '' }: { fontClassName
   }
 
   return (
-    <KitPageStyled className={fontClassName}>
+    <KitPageStyled>
       <a className="kit-skip" href="#kit-detail">
         Skip to component
       </a>
-      <LiquidGlassScene
-        className="kit-nav-scene"
-        presentation="glass-only"
-        background="#0b0b0c"
-      >
-        <ScrollEdge
-          className="kit-top-nav-edge"
-          target="page"
-          edges={['top']}
-          shadowSize={160}
-          shadowColor="#0b0b0c"
-          zIndex={90}
-          includeStyles={false}
-          style={{ opacity: navScrolled ? 1 : 0 }}
-          aria-hidden="true"
-        />
-        <ScrollEdge
-          className="kit-bottom-nav-edge"
-          target="page"
-          edges={['bottom']}
-          shadowSize={160}
-          shadowColor="rgba(11, 11, 12, 0.97)"
-          zIndex={90}
-          includeStyles={false}
-          style={{ opacity: navScrolled ? 1 : 0 }}
-          aria-hidden="true"
-        />
-        <Navbar current="components" settings={KIT_NAV_SETTINGS} glareAngleMode="interactive" />
-      </LiquidGlassScene>
+      <ScrollEdge
+        className="kit-top-nav-edge"
+        target="page"
+        edges={['top']}
+        shadowSize={160}
+        shadowColor="#0b0b0c"
+        zIndex={90}
+        includeStyles={false}
+        style={{ opacity: navScrolled ? 1 : 0 }}
+        aria-hidden="true"
+      />
+      <ScrollEdge
+        className="kit-bottom-nav-edge"
+        target="page"
+        edges={['bottom']}
+        shadowSize={160}
+        shadowColor="rgba(11, 11, 12, 0.97)"
+        zIndex={90}
+        includeStyles={false}
+        aria-hidden="true"
+      />
       <div className="kit-shell">
         <nav className="kit-sidebar" aria-label="Component index">
           <Link href="/components" className="kit-sidebar__brand">
@@ -1758,6 +2002,7 @@ export default function ComponentKitPage({ fontClassName = '' }: { fontClassName
               aria-label="Filter components"
               autoComplete="off"
               spellCheck={false}
+              suppressHydrationWarning
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
@@ -1801,35 +2046,6 @@ export default function ComponentKitPage({ fontClassName = '' }: { fontClassName
             <h1 className="kit-detail__title">{selectedEntry.name}</h1>
             <p className="kit-detail__subtitle">{selectedEntry.description}</p>
           </header>
-
-          <ScrollEdge
-            className="kit-mobile-index"
-            edges={['left', 'right']}
-            shadowSize={18}
-            role="navigation"
-            aria-label="Kit components"
-          >
-            {KIT_ENTRIES.map((entry) => {
-              const isSelected = entry.slug === selectedEntry.slug
-              return (
-                <a
-                  key={entry.slug}
-                  className={
-                    'kit-mobile-index__item' +
-                    (isSelected ? ' kit-mobile-index__item--active' : '')
-                  }
-                  href={'#' + entry.slug}
-                  aria-current={isSelected ? 'true' : undefined}
-                  onClick={(event) => {
-                    event.preventDefault()
-                    selectComponent(entry.slug)
-                  }}
-                >
-                  {entry.name}
-                </a>
-              )
-            })}
-          </ScrollEdge>
 
           <div className="kit-toolbar">
             <div
@@ -1879,6 +2095,109 @@ export default function ComponentKitPage({ fontClassName = '' }: { fontClassName
             <CopyCodeButton code={selectedEntry.code} title={selectedEntry.name} />
           </div>
 
+          {menuOpen ? (
+            <>
+              <button
+                type="button"
+                className="kit-menu-backdrop"
+                aria-label="Close menu"
+                onClick={() => setMenuOpen(false)}
+              />
+              <div className="kit-menu-panel" id="kit-menu-panel" role="dialog" aria-label="Component menu">
+                <div className="kit-menu__head">
+                  <span className="kit-menu__title">Components</span>
+                  <LiquidGlass
+                    {...GLASS_STUDIO_DEFAULTS}
+                    tint={{ r: 92, g: 170, b: 255, a: 0.85 }}
+                    shapeRadius={100}
+                    shapeRoundness={2}
+                    glareAngleMode="interactive"
+                    className="kit-menu__close-pane"
+                  >
+                    <button
+                      type="button"
+                      className="kit-menu__close"
+                      aria-label="Close menu"
+                      onClick={() => setMenuOpen(false)}
+                    >
+                      <X size={16} strokeWidth={1.8} aria-hidden="true" />
+                    </button>
+                  </LiquidGlass>
+                </div>
+                <ScrollEdge
+                  className="kit-menu__scroll"
+                  edges={['top', 'bottom']}
+                  shadowSize={24}
+                  shadowColor="#0b0b0c"
+                  dependencies={[normalizedQuery, visibleEntries.length]}
+                >
+                  <label className="kit-menu__filter">
+                    <Search size={14} aria-hidden="true" />
+                    <input
+                      className="kit-menu__filter-input"
+                      type="text"
+                      placeholder={`Filter ${KIT_ENTRIES.length} components...`}
+                      aria-label="Filter navigation"
+                      autoComplete="off"
+                      spellCheck={false}
+                      suppressHydrationWarning
+                      value={query}
+                      onChange={(event) => setQuery(event.target.value)}
+                    />
+                  </label>
+                  {visibleEntries.length > 0 ? (
+                    KIT_CATEGORIES.map((category) => {
+                      const items = visibleEntries.filter((entry) => entry.category === category.id)
+                      if (items.length === 0) return null
+                      return (
+                        <div className="kit-menu__section" key={category.id}>
+                          <span className="kit-menu__label">{category.label}</span>
+                          <div className="kit-menu__group">
+                            {items.map((entry) => {
+                              const isSelected = entry.slug === selectedEntry.slug
+                              return (
+                                <a
+                                  key={entry.slug}
+                                  className={
+                                    'kit-menu__item' + (isSelected ? ' kit-menu__item--active' : '')
+                                  }
+                                  href={'#' + entry.slug}
+                                  aria-current={isSelected ? 'true' : undefined}
+                                  onClick={(event) => {
+                                    event.preventDefault()
+                                    selectComponent(entry.slug)
+                                    setMenuOpen(false)
+                                  }}
+                                >
+                                  {entry.name}
+                                </a>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      )
+                    })
+                  ) : (
+                    <p className="kit-menu__empty">No components match your filter.</p>
+                  )}
+                  <div className="kit-menu__section">
+                    <span className="kit-menu__label">More</span>
+                    <div className="kit-menu__group">
+                      <a
+                        className="kit-menu__item"
+                        href="https://github.com/SAHAJOHN/react-liquid-glass-component"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        GitHub
+                      </a>
+                    </div>
+                  </div>
+                </ScrollEdge>
+              </div>
+            </>
+          ) : null}
+
           {view === 'preview' ? (
             <section
               className="kit-panel kit-panel--preview"
@@ -1915,40 +2234,30 @@ export default function ComponentKitPage({ fontClassName = '' }: { fontClassName
                 <h2 className="kit-code__title">Usage</h2>
                 <CopyCodeButton code={selectedEntry.code} title={selectedEntry.name} variant="icon" />
               </header>
-              <div className="kit-code">
-                <ScrollEdge
-                  className="kit-code__edge"
-                  edges={['top', 'bottom']}
-                  shadowSize={28}
-                  dependencies={[selectedEntry.slug]}
-                >
-                  <Highlight code={selectedEntry.code} language="tsx" theme={KIT_CODE_THEME}>
-                    {({ className, style, tokens, getLineProps, getTokenProps }) => (
-                      <pre
-                        className={'kit-code__pre ' + className}
-                        style={{ ...style, background: 'transparent' }}
-                        tabIndex={0}
-                        role="region"
-                        aria-label={selectedEntry.name + ' usage code'}
-                      >
-                        {tokens.map((line, index) => (
-                          <div
-                            key={index}
-                            {...getLineProps({ line, className: 'kit-code__line' })}
-                          >
-                            <span className="kit-code__line-number" aria-hidden="true">
-                              {index + 1}
-                            </span>
-                            {line.map((token, key) => (
-                              <span key={key} {...getTokenProps({ token })} />
-                            ))}
-                          </div>
-                        ))}
-                      </pre>
-                    )}
-                  </Highlight>
-                </ScrollEdge>
-              </div>
+              <CodeBlock
+                code={selectedEntry.code}
+                language="tsx"
+                label={selectedEntry.name + ' usage code'}
+                dependencies={[selectedEntry.slug]}
+              />
+              {selectedEntry.css ? (
+                <>
+                  <header className="kit-code__head kit-code__head--css">
+                    <h2 className="kit-code__title">Component.css</h2>
+                    <CopyCodeButton
+                      code={selectedEntry.css}
+                      title={selectedEntry.name + ' styles'}
+                      variant="icon"
+                    />
+                  </header>
+                  <CodeBlock
+                    code={selectedEntry.css}
+                    language="css"
+                    label={selectedEntry.name + ' styles'}
+                    dependencies={[selectedEntry.slug]}
+                  />
+                </>
+              ) : null}
             </section>
           )}
 

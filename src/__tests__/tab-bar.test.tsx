@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabBar, type TabBarItem } from '../tab-bar'
 
@@ -137,5 +137,54 @@ describe('TabBar', () => {
     expect(screen.getByRole('tab', { name: 'Demo' })).toHaveAttribute('aria-selected', 'true')
     expect(container.querySelector('.liquid-glass-tab-bar__lens')).toBeNull()
     expect(container.querySelector('.liquid-glass-tab-bar__label')).toBeNull()
+  })
+
+  it('clears the settled tint while dragging and restores it after alignment', () => {
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal(
+      'requestAnimationFrame',
+      vi.fn((callback: FrameRequestCallback) => {
+        frames.push(callback)
+        return frames.length
+      })
+    )
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+    const { container } = render(
+      <TabBar items={items} defaultValue="showcase" aria-label="Main" />
+    )
+    const root = container.querySelector<HTMLElement>('.liquid-glass-tab-bar')
+    const row = screen.getByRole('tablist')
+    const selected = screen.getByRole('tab', { name: 'Showcase' })
+    const tint = container.querySelector<HTMLElement>('.liquid-glass-tab-bar__tint-window')
+    if (!root || !tint) throw new Error('TabBar elements missing')
+    vi.spyOn(selected, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 62))
+    vi.spyOn(tint, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 62))
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 274, 62))
+    const flushFrame = () => {
+      act(() => {
+        const pending = frames.splice(0)
+        for (const frame of pending) frame(16)
+      })
+    }
+    flushFrame()
+    expect(root).toHaveAttribute('data-tint-settled')
+
+    fireEvent.pointerDown(row, {
+      clientX: 20,
+      clientY: 30,
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+    })
+    expect(root).not.toHaveAttribute('data-tint-settled')
+
+    fireEvent.pointerUp(row, {
+      clientX: 20,
+      clientY: 30,
+      pointerId: 1,
+      pointerType: 'mouse',
+    })
+    flushFrame()
+    expect(root).toHaveAttribute('data-tint-settled')
   })
 })

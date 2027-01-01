@@ -23,7 +23,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${plusJakartaSans.variable} antialiased`}>
+    <html lang="en" className={`${plusJakartaSans.variable} antialiased`} suppressHydrationWarning>
       <body className={plusJakartaSans.className}>
         <StyledComponentsRegistry>
           <GlobalStyle />

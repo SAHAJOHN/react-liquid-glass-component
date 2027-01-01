@@ -35,6 +35,7 @@ export interface KitEntry {
   category: KitCategoryId
   props: KitPropRow[]
   code: string
+  css?: string
 }
 
 export const KIT_CATEGORIES: KitCategory[] = [
@@ -134,35 +135,59 @@ export const KIT_ENTRIES: KitEntry[] = [
     ],
     code: `import { GLASS_STUDIO_DEFAULTS, LiquidGlass } from 'react-liquid-glass-component'
 
-export function HeroPanel() {
+export function LiquidGlassDemo() {
   return (
     <LiquidGlass
       {...GLASS_STUDIO_DEFAULTS}
       refThickness={20}
+      shapeRadius={100}
+      shapeRoundness={2}
       glareAngleMode="interactive"
-      className="hero-panel"
+      className="kit-demo-panel"
     >
-      <h1>Liquid Glass</h1>
+      <p className="kit-demo-panel__title">Liquid Glass</p>
     </LiquidGlass>
   )
+}`,
+    css: `  .kit-demo-panel {
+    width: min(430px, 100%);
+    padding: 24px 32px;
+  }
+
+  .kit-demo-panel > .liquid-glass__content {
+    display: block;
+    text-align: center;
+  }
+
+  .kit-demo-panel__title {
+    margin: 0;
+    color: #fff;
+    font-size: 1.34rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+  }
+
+@media (max-width: 560px) {
+    .kit-demo-panel {
+    padding: 20px;
+  }
+
+  .kit-demo-panel__title {
+    font-size: 1.16rem;
+  }
 }`,
   },
   {
     slug: 'button',
     name: 'Glass button',
-    description: 'A capsule glass button that copies the install command with a soft press spring.',
+    description: 'A capsule glass button with a soft press spring.',
     category: 'actions',
     props: [
       {
-        name: 'text',
+        name: 'children',
         type: 'string',
-        description: 'Command written to the clipboard with navigator.clipboard.writeText.',
-      },
-      {
-        name: 'label',
-        type: 'string',
-        description:
-          'Accessible name of the copied thing, used in aria-label, for example "install command".',
+        description: 'Button label rendered inside the glass pill.',
       },
       {
         name: 'glareAngleMode',
@@ -187,21 +212,123 @@ export function HeroPanel() {
         description: 'Drive the press highlight and the spring scale inside the native button.',
       },
       {
-        name: 'onClick, aria-label, aria-live',
-        type: 'native button attributes',
-        description: 'The inner button keeps its native semantics and announces status changes.',
+        name: 'type',
+        type: 'string',
+        defaultValue: "'button'",
+        description: 'Native type of the inner button.',
       },
     ],
-    code: `import { GLASS_STUDIO_DEFAULTS, LiquidGlass } from 'react-liquid-glass-component'
+    code: `import { useEffect, useRef, useState } from 'react'
+import { GLASS_STUDIO_DEFAULTS, LiquidGlass } from 'react-liquid-glass-component'
 
-export function CopyCommandButton({ command }: { command: string }) {
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(command)
-    } catch {
-      // clipboard unavailable
+export function useSpring(
+  targetValue: number,
+  response: number,
+  dampingRatio: number,
+  initialValue = targetValue,
+  onValue?: (value: number) => void,
+  refOnly = false
+) {
+  const [value, setValue] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? targetValue
+      : initialValue
+  )
+  const springRef = useRef({
+    value: initialValue,
+    velocity: 0,
+    target: targetValue,
+    response,
+    dampingRatio,
+  })
+  const frameRef = useRef<number | null>(null)
+  const onValueRef = useRef(onValue)
+  const refOnlyRef = useRef(refOnly)
+
+  useEffect(() => {
+    onValueRef.current = onValue
+    refOnlyRef.current = refOnly
+  }, [onValue, refOnly])
+
+  useEffect(
+    () => () => {
+      if (frameRef.current !== null) {
+        cancelAnimationFrame(frameRef.current)
+        frameRef.current = null
+      }
+    },
+    []
+  )
+
+  useEffect(() => {
+    const spring = springRef.current
+    spring.target = targetValue
+    spring.response = response
+    spring.dampingRatio = dampingRatio
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      spring.value = targetValue
+      spring.velocity = 0
+      if (frameRef.current === null) {
+        frameRef.current = requestAnimationFrame(() => {
+          frameRef.current = null
+          onValueRef.current?.(springRef.current.target)
+          setValue(springRef.current.target)
+        })
+      }
+      return
     }
-  }
+    if (frameRef.current !== null) return
+    let last = performance.now()
+    const tick = (now: number) => {
+      const current = springRef.current
+      const dt = Math.min((now - last) / 1000, 0.032)
+      last = now
+      const omega = (2 * Math.PI) / current.response
+      const steps = Math.max(1, Math.ceil(dt / 0.004))
+      const stepDt = dt / steps
+      for (let i = 0; i < steps; i += 1) {
+        const acceleration =
+          -omega * omega * (current.value - current.target) -
+          2 * current.dampingRatio * omega * current.velocity
+        current.velocity += acceleration * stepDt
+        current.value += current.velocity * stepDt
+      }
+      if (
+        Math.abs(current.value - current.target) < 0.0005 &&
+        Math.abs(current.velocity) < 0.0005
+      ) {
+        current.value = current.target
+        current.velocity = 0
+        frameRef.current = null
+        onValueRef.current?.(current.target)
+        setValue(current.target)
+        return
+      }
+      if (onValueRef.current) onValueRef.current(current.value)
+      if (!refOnlyRef.current) setValue(current.value)
+      frameRef.current = requestAnimationFrame(tick)
+    }
+    frameRef.current = requestAnimationFrame(tick)
+  }, [targetValue, response, dampingRatio])
+
+  return value
+}
+
+export function GlassButtonDemo() {
+  const [pressed, setPressed] = useState(false)
+  const paneRef = useRef<HTMLDivElement>(null)
+
+  useSpring(
+    pressed ? 1.15 : 1,
+    pressed ? 0.25 : 0.45,
+    pressed ? 0.7 : 0.4,
+    1,
+    (value) => {
+      const el = paneRef.current
+      if (el) el.style.transform = \`scale(\${value})\`
+    },
+    true
+  )
 
   return (
     <LiquidGlass
@@ -210,13 +337,81 @@ export function CopyCommandButton({ command }: { command: string }) {
       shapeRadius={100}
       shapeRoundness={2}
       glareAngleMode="interactive"
+      ref={paneRef}
+      className="kit-demo-copy__pane"
     >
-      <button type="button" onClick={copy}>
-        Button
+      <button
+        type="button"
+        className="kit-demo-copy__hit"
+        onPointerDown={() => setPressed(true)}
+        onPointerMove={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect()
+          event.currentTarget.style.setProperty('--press-x', \`\${event.clientX - rect.left}px\`)
+          event.currentTarget.style.setProperty('--press-y', \`\${event.clientY - rect.top}px\`)
+        }}
+        onPointerUp={() => setPressed(false)}
+        onPointerLeave={() => setPressed(false)}
+        onPointerCancel={() => setPressed(false)}
+      >
+        <span className="kit-demo-copy__highlight" aria-hidden="true" />
+        <span className="kit-demo-copy__label">Button</span>
       </button>
     </LiquidGlass>
   )
 }`,
+    css: `  .kit-demo-copy__pane {
+    padding: 0;
+  }
+
+  .kit-demo-copy__pane > .liquid-glass__content {
+    display: block;
+    height: 100%;
+  }
+
+  .kit-demo-copy__hit {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    min-height: 48px;
+    padding: 12px 28px;
+    border: 0;
+    border-radius: 9999px;
+    background: transparent;
+    color: #fff;
+    font-family: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    line-height: 1.4;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+
+  }
+
+  .kit-demo-copy__highlight {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: radial-gradient(
+      circle at var(--press-x, 50%) var(--press-y, 50%),
+      rgba(255, 255, 255, 0.45),
+      transparent 65%
+    );
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.06s linear;
+  }
+
+  .kit-demo-copy__hit:active .kit-demo-copy__highlight {
+    opacity: 1;
+    transition-duration: 0.15s;
+  }
+
+  .kit-demo-copy__label {
+    display: inline-flex;
+  }`,
   },
   {
     slug: 'icon-button',
@@ -258,12 +453,119 @@ export function CopyCommandButton({ command }: { command: string }) {
         description: 'Circle geometry.',
       },
     ],
-    code: `import { useState } from 'react'
+    code: `import { useRef, useState } from 'react'
 import { Pause, Play } from 'lucide-react'
 import { GLASS_STUDIO_DEFAULTS, LiquidGlass } from 'react-liquid-glass-component'
 
-export function MotionButton() {
+export function useSpring(
+  targetValue: number,
+  response: number,
+  dampingRatio: number,
+  initialValue = targetValue,
+  onValue?: (value: number) => void,
+  refOnly = false
+) {
+  const [value, setValue] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? targetValue
+      : initialValue
+  )
+  const springRef = useRef({
+    value: initialValue,
+    velocity: 0,
+    target: targetValue,
+    response,
+    dampingRatio,
+  })
+  const frameRef = useRef<number | null>(null)
+  const onValueRef = useRef(onValue)
+  const refOnlyRef = useRef(refOnly)
+
+  useEffect(() => {
+    onValueRef.current = onValue
+    refOnlyRef.current = refOnly
+  }, [onValue, refOnly])
+
+  useEffect(
+    () => () => {
+      if (frameRef.current !== null) {
+        cancelAnimationFrame(frameRef.current)
+        frameRef.current = null
+      }
+    },
+    []
+  )
+
+  useEffect(() => {
+    const spring = springRef.current
+    spring.target = targetValue
+    spring.response = response
+    spring.dampingRatio = dampingRatio
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      spring.value = targetValue
+      spring.velocity = 0
+      if (frameRef.current === null) {
+        frameRef.current = requestAnimationFrame(() => {
+          frameRef.current = null
+          onValueRef.current?.(springRef.current.target)
+          setValue(springRef.current.target)
+        })
+      }
+      return
+    }
+    if (frameRef.current !== null) return
+    let last = performance.now()
+    const tick = (now: number) => {
+      const current = springRef.current
+      const dt = Math.min((now - last) / 1000, 0.032)
+      last = now
+      const omega = (2 * Math.PI) / current.response
+      const steps = Math.max(1, Math.ceil(dt / 0.004))
+      const stepDt = dt / steps
+      for (let i = 0; i < steps; i += 1) {
+        const acceleration =
+          -omega * omega * (current.value - current.target) -
+          2 * current.dampingRatio * omega * current.velocity
+        current.velocity += acceleration * stepDt
+        current.value += current.velocity * stepDt
+      }
+      if (
+        Math.abs(current.value - current.target) < 0.0005 &&
+        Math.abs(current.velocity) < 0.0005
+      ) {
+        current.value = current.target
+        current.velocity = 0
+        frameRef.current = null
+        onValueRef.current?.(current.target)
+        setValue(current.target)
+        return
+      }
+      if (onValueRef.current) onValueRef.current(current.value)
+      if (!refOnlyRef.current) setValue(current.value)
+      frameRef.current = requestAnimationFrame(tick)
+    }
+    frameRef.current = requestAnimationFrame(tick)
+  }, [targetValue, response, dampingRatio])
+
+  return value
+}
+
+export function IconButtonDemo() {
   const [paused, setPaused] = useState(false)
+  const [pressed, setPressed] = useState(false)
+  const paneRef = useRef<HTMLDivElement>(null)
+
+  useSpring(
+    pressed ? 1.386 : 1,
+    pressed ? 0.25 : 0.45,
+    pressed ? 0.7 : 0.4,
+    1,
+    (value) => {
+      const el = paneRef.current
+      if (el) el.style.transform = \`scale(\${value})\`
+    },
+    true
+  )
 
   return (
     <LiquidGlass
@@ -272,19 +574,83 @@ export function MotionButton() {
       shapeRadius={100}
       shapeRoundness={2}
       glareAngleMode="interactive"
-      className="motion-pane"
+      ref={paneRef}
+      className="kit-demo-icon__pane"
     >
       <button
         type="button"
-        aria-label="Background motion"
         aria-pressed={paused}
+        aria-label="Background motion"
+        className="kit-demo-icon__button"
+        onPointerDown={() => setPressed(true)}
+        onPointerMove={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect()
+          event.currentTarget.style.setProperty('--press-x', \`\${event.clientX - rect.left}px\`)
+          event.currentTarget.style.setProperty('--press-y', \`\${event.clientY - rect.top}px\`)
+        }}
+        onPointerUp={() => setPressed(false)}
+        onPointerLeave={() => setPressed(false)}
+        onPointerCancel={() => setPressed(false)}
         onClick={() => setPaused((value) => !value)}
       >
-        {paused ? <Play size={18} /> : <Pause size={18} />}
+        <span className="kit-demo-icon__highlight" aria-hidden="true" />
+        <span className="kit-demo-icon__glyph" aria-hidden="true">
+          {paused ? <Play size={18} /> : <Pause size={18} />}
+        </span>
       </button>
     </LiquidGlass>
   )
 }`,
+    css: `  .kit-demo-icon__highlight {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: radial-gradient(
+      circle at var(--press-x, 50%) var(--press-y, 50%),
+      rgba(255, 255, 255, 0.45),
+      transparent 65%
+    );
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.06s linear;
+  }
+
+  .kit-demo-icon__button:active .kit-demo-icon__highlight {
+    opacity: 1;
+    transition-duration: 0.15s;
+  }
+
+  .kit-demo-icon__pane {
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border-radius: 50%;
+  }
+
+  .kit-demo-icon__pane > .liquid-glass__content {
+    display: block;
+    height: 100%;
+  }
+
+  .kit-demo-icon__button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: #fff;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+
+  }
+
+  .kit-demo-icon__glyph {
+    display: inline-flex;
+  }`,
   },
   {
     slug: 'switch',
@@ -326,42 +692,418 @@ export function MotionButton() {
         description: 'Pill track and knob geometry.',
       },
     ],
-    code: `import { useState } from 'react'
+    code: `import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { GLASS_STUDIO_DEFAULTS, LiquidGlass } from 'react-liquid-glass-component'
 
-export function GlareSwitch() {
-  const [on, setOn] = useState(true)
+export function useSpring(
+  targetValue: number,
+  response: number,
+  dampingRatio: number,
+  initialValue = targetValue,
+  onValue?: (value: number) => void,
+  refOnly = false
+) {
+  const [value, setValue] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? targetValue
+      : initialValue
+  )
+  const springRef = useRef({
+    value: initialValue,
+    velocity: 0,
+    target: targetValue,
+    response,
+    dampingRatio,
+  })
+  const frameRef = useRef<number | null>(null)
+  const onValueRef = useRef(onValue)
+  const refOnlyRef = useRef(refOnly)
+
+  useEffect(() => {
+    onValueRef.current = onValue
+    refOnlyRef.current = refOnly
+  }, [onValue, refOnly])
+
+  useEffect(
+    () => () => {
+      if (frameRef.current !== null) {
+        cancelAnimationFrame(frameRef.current)
+        frameRef.current = null
+      }
+    },
+    []
+  )
+
+  useEffect(() => {
+    const spring = springRef.current
+    spring.target = targetValue
+    spring.response = response
+    spring.dampingRatio = dampingRatio
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      spring.value = targetValue
+      spring.velocity = 0
+      if (frameRef.current === null) {
+        frameRef.current = requestAnimationFrame(() => {
+          frameRef.current = null
+          onValueRef.current?.(springRef.current.target)
+          setValue(springRef.current.target)
+        })
+      }
+      return
+    }
+    if (frameRef.current !== null) return
+    let last = performance.now()
+    const tick = (now: number) => {
+      const current = springRef.current
+      const dt = Math.min((now - last) / 1000, 0.032)
+      last = now
+      const omega = (2 * Math.PI) / current.response
+      const steps = Math.max(1, Math.ceil(dt / 0.004))
+      const stepDt = dt / steps
+      for (let i = 0; i < steps; i += 1) {
+        const acceleration =
+          -omega * omega * (current.value - current.target) -
+          2 * current.dampingRatio * omega * current.velocity
+        current.velocity += acceleration * stepDt
+        current.value += current.velocity * stepDt
+      }
+      if (
+        Math.abs(current.value - current.target) < 0.0005 &&
+        Math.abs(current.velocity) < 0.0005
+      ) {
+        current.value = current.target
+        current.velocity = 0
+        frameRef.current = null
+        onValueRef.current?.(current.target)
+        setValue(current.target)
+        return
+      }
+      if (onValueRef.current) onValueRef.current(current.value)
+      if (!refOnlyRef.current) setValue(current.value)
+      frameRef.current = requestAnimationFrame(tick)
+    }
+    frameRef.current = requestAnimationFrame(tick)
+  }, [targetValue, response, dampingRatio])
+
+  return value
+}
+
+export function SwitchDemo() {
+  const [checked, setChecked] = useState(true)
+  const [knobDragX, setKnobDragX] = useState<number | null>(null)
+  const [lensOn, setLensOn] = useState(false)
+  const [visualOn, setVisualOn] = useState(true)
+  const switchDragRef = useRef<{
+    startX: number
+    startChecked: boolean
+    armed: boolean
+    didFlip: boolean
+  } | null>(null)
+  const switchDraggedRef = useRef(false)
+  const liftStartRef = useRef(0)
+  const liftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingDragXRef = useRef<number | null>(null)
+  const dragFrameRef = useRef<number | null>(null)
+  const knobPaneRef = useRef<HTMLDivElement>(null)
+  const knobXRef = useRef(22)
+  const knobLiftRef = useRef(0)
+
+  const writeKnobStyle = () => {
+    const el = knobPaneRef.current
+    if (!el) return
+    const lift = knobLiftRef.current
+    el.style.transform = \`translateX(\${knobXRef.current}px) scale(\${1 + 0.5 * lift}, \${1 + 0.64 * lift})\`
+    el.style.boxShadow = \`0 \${1 + 6 * lift}px \${3 + 3 * lift}px rgba(0, 0, 0, \${0.25 - 0.13 * lift})\`
+  }
+
+  useSpring(
+    knobDragX ?? (visualOn ? 22 : 0),
+    knobDragX !== null ? 0.36 : 0.3,
+    1,
+    22,
+    (value) => {
+      knobXRef.current = value
+      writeKnobStyle()
+    },
+    true
+  )
+  const knobLift = useSpring(
+    lensOn ? 1 : 0,
+    lensOn ? 0.23 : 0.5,
+    lensOn ? 0.55 : 0.7,
+    0,
+    (value) => {
+      knobLiftRef.current = value
+      writeKnobStyle()
+    }
+  )
+
+  useEffect(
+    () => () => {
+      if (liftTimerRef.current !== null) clearTimeout(liftTimerRef.current)
+      if (dragFrameRef.current !== null) cancelAnimationFrame(dragFrameRef.current)
+    },
+    []
+  )
+
+  const rubberBand = (raw: number) => {
+    const d = 12
+    const c = 0.55
+    if (raw < 0) return -d * (1 - 1 / ((-raw * c) / d + 1))
+    if (raw > 22) return 22 + d * (1 - 1 / (((raw - 22) * c) / d + 1))
+    return raw
+  }
+
+  const cancelPendingDrag = () => {
+    if (dragFrameRef.current !== null) {
+      cancelAnimationFrame(dragFrameRef.current)
+      dragFrameRef.current = null
+    }
+    pendingDragXRef.current = null
+  }
+
+  const onSwitchPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    if (liftTimerRef.current !== null) clearTimeout(liftTimerRef.current)
+    liftStartRef.current = performance.now()
+    setLensOn(true)
+    setVisualOn(checked)
+    switchDragRef.current = {
+      startX: event.clientX,
+      startChecked: checked,
+      armed: false,
+      didFlip: false,
+    }
+    cancelPendingDrag()
+    setKnobDragX(checked ? 22 : 0)
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // Synthetic or already-released pointers have nothing to capture.
+    }
+  }
+
+  const onSwitchPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = switchDragRef.current
+    if (!drag) return
+    const dx = event.clientX - drag.startX
+    pendingDragXRef.current = rubberBand((drag.startChecked ? 22 : 0) + dx)
+    if (dragFrameRef.current === null) {
+      dragFrameRef.current = requestAnimationFrame(() => {
+        dragFrameRef.current = null
+        if (pendingDragXRef.current !== null) setKnobDragX(pendingDragXRef.current)
+      })
+    }
+    const toward = drag.startChecked ? -dx : dx
+    if (toward < 0) {
+      drag.armed = false
+      if (visualOn !== drag.startChecked) setVisualOn(drag.startChecked)
+    } else if (toward >= 26) {
+      if (!drag.armed) drag.armed = true
+      else if (visualOn === drag.startChecked) {
+        setVisualOn(!drag.startChecked)
+        drag.didFlip = true
+      }
+    }
+  }
+
+  const endSwitchDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = switchDragRef.current
+    if (!drag) return
+    cancelPendingDrag()
+    const dx = event.clientX - drag.startX
+    const toward = drag.startChecked ? -dx : dx
+    let visual = visualOn
+    if (toward >= 26 && drag.armed && visual === drag.startChecked) {
+      visual = !drag.startChecked
+      drag.didFlip = true
+    }
+    const committed =
+      event.type === 'pointercancel'
+        ? drag.startChecked
+        : drag.didFlip
+          ? visual
+          : !drag.startChecked
+    switchDraggedRef.current = true
+    switchDragRef.current = null
+    setVisualOn(committed)
+    setChecked(committed)
+    setKnobDragX(null)
+    if (liftTimerRef.current !== null) clearTimeout(liftTimerRef.current)
+    const remaining = Math.max(0, liftStartRef.current + 235 - performance.now())
+    liftTimerRef.current = setTimeout(() => setLensOn(false), remaining)
+  }
+
+  const onSwitchClick = () => {
+    if (switchDraggedRef.current) {
+      switchDraggedRef.current = false
+      return
+    }
+    const next = !checked
+    setVisualOn(next)
+    setChecked(next)
+  }
 
   return (
-    <span className="glare-switch" data-on={on}>
-      <LiquidGlass
-        {...GLASS_STUDIO_DEFAULTS}
-        refThickness={6}
-        shapeRadius={100}
-        shapeRoundness={2}
-        className="glare-switch__track"
+    <div
+      className="kit-demo-switch"
+      style={{ touchAction: 'none' }}
+      onPointerDown={onSwitchPointerDown}
+      onPointerMove={onSwitchPointerMove}
+      onPointerUp={endSwitchDrag}
+      onPointerCancel={endSwitchDrag}
+    >
+      <span
+        className={\`kit-demo-switch__wrap \${visualOn ? 'kit-demo-switch__wrap--on' : ''}\`}
       >
-        <span className="glare-switch__fill" aria-hidden="true" />
-      </LiquidGlass>
-      <LiquidGlass
-        {...GLASS_STUDIO_DEFAULTS}
-        tint={{ r: 255, g: 255, b: 255, a: 0.92 }}
-        shapeRadius={100}
-        shapeRoundness={2}
-        className="glare-switch__knob"
-      >
-        <span aria-hidden="true" />
-      </LiquidGlass>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={on}
-        aria-label="Toggle"
-        onClick={() => setOn((value) => !value)}
-      />
-    </span>
+        <LiquidGlass
+          {...GLASS_STUDIO_DEFAULTS}
+          refThickness={6}
+          shapeRadius={100}
+          shapeRoundness={2}
+          glareAngleMode="interactive"
+          className="kit-demo-switch__pane"
+        >
+          <span className="kit-demo-switch__track" aria-hidden="true" />
+          <span className="kit-demo-switch__off-dot" aria-hidden="true" />
+          <span className="kit-demo-switch__on-dash" aria-hidden="true" />
+        </LiquidGlass>
+        <LiquidGlass
+          {...GLASS_STUDIO_DEFAULTS}
+          tint={{ r: 255, g: 255, b: 255, a: 0.92 - 0.74 * knobLift }}
+          refThickness={Math.max(8, 10 - 2 * knobLift)}
+          refFresnelRange={30 + 5 * knobLift}
+          refFresnelFactor={20 - 14 * knobLift}
+          glareFactor={90 - 75 * knobLift}
+          magnification={1 - 0.22 * knobLift}
+          shapeRadius={100}
+          shapeRoundness={2}
+          glareAngleMode="interactive"
+          ref={knobPaneRef}
+          className="kit-demo-switch__knob-pane"
+        >
+          <span aria-hidden="true" />
+        </LiquidGlass>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={checked}
+          aria-label="Toggle"
+          className="kit-demo-switch__hit"
+          onClick={onSwitchClick}
+        />
+      </span>
+    </div>
   )
 }`,
+    css: `  .kit-demo-switch {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    min-height: 44px;
+  }
+
+  .kit-demo-switch__wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .kit-demo-switch__pane {
+    width: 63px;
+    height: 28px;
+    padding: 0;
+  }
+
+  .kit-demo-switch__track {
+    position: absolute;
+    inset: 0;
+    border-radius: 9999px;
+    background: #5a5a5e;
+    transition: background-color 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .kit-demo-switch__wrap--on .kit-demo-switch__track {
+    background: #30d158;
+    transition-duration: 0.68s;
+  }
+
+  .kit-demo-switch__pane > .liquid-glass__content {
+    position: relative;
+    display: block;
+    height: 100%;
+  }
+
+  .kit-demo-switch__hit {
+    position: absolute;
+    inset: -8px 0;
+    width: 100%;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 9999px;
+    background: transparent;
+    cursor: pointer;
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+
+  }
+
+  .kit-demo-switch__off-dot {
+    position: absolute;
+    right: 8.5px;
+    top: 50%;
+    width: 9px;
+    height: 9px;
+    border: 1.5px solid rgba(255, 255, 255, 0.55);
+    border-radius: 50%;
+    transform: translateY(-50%);
+    transition: opacity 0.2s ease;
+  }
+
+  .kit-demo-switch__wrap--on .kit-demo-switch__off-dot {
+    opacity: 0;
+  }
+
+  .kit-demo-switch__on-dash {
+    position: absolute;
+    left: 13px;
+    top: 50%;
+    width: 3px;
+    height: 13px;
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.9);
+    transform: translate(-50%, -50%);
+    opacity: 0;
+    transition: opacity 0.2s ease;
+  }
+
+  .kit-demo-switch__wrap--on .kit-demo-switch__on-dash {
+    opacity: 1;
+  }
+
+  .kit-demo-switch__knob-pane {
+    position: absolute;
+    left: 2px;
+    top: 10px;
+    width: 37px;
+    height: 24px;
+    padding: 0;
+    transform: translateX(22px);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  }
+
+  .kit-demo-switch__knob-pane > .liquid-glass__content {
+    display: block;
+    height: 100%;
+  }
+
+  .kit-demo-switch__wrap:has(.kit-demo-switch__hit:active) .kit-demo-switch__knob-pane {
+    box-shadow: 0 7px 6px rgba(0, 0, 0, 0.18);
+  }`,
   },
   {
     slug: 'segmented-control',
@@ -404,25 +1146,31 @@ export function GlareSwitch() {
     code: `import { useState } from 'react'
 import { SegmentedControl } from 'react-liquid-glass-component'
 
-const tabs = [
+type EdgeOption = 'light' | 'bold' | 'max'
+const edgeOptions: { value: EdgeOption; label: string }[] = [
   { value: 'light', label: 'Light' },
   { value: 'bold', label: 'Bold' },
   { value: 'max', label: 'Max' },
 ]
 
-export function TabsExample() {
-  const [tab, setTab] = useState('bold')
+export function SegmentedDemo() {
+  const [edge, setEdge] = useState<EdgeOption>('bold')
 
   return (
     <SegmentedControl
-      items={tabs}
-      value={tab}
-      onValueChange={setTab}
+      items={edgeOptions.map((option) => ({ value: option.value, label: option.label }))}
+      value={edge}
+      onValueChange={(value) => setEdge(value as EdgeOption)}
       aria-label=""
       glassProps={{ glareAngleMode: 'interactive' }}
+      className="kit-demo-segmented__control"
     />
   )
 }`,
+    css: `  .kit-demo-segmented__control {
+    width: 180px;
+    max-width: 100%;
+  }`,
   },
   {
     slug: 'navbar',
@@ -478,16 +1226,705 @@ export function TabsExample() {
           'Renders the bar inline without the fixed positioning or compact bottom tab bar, for embedding in the kit preview.',
       },
     ],
-    code: `import { LiquidGlassScene } from 'react-liquid-glass-component'
-import Navbar from '@/components/navbar'
+    code: `'use client'
 
-export function Page() {
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import styled from 'styled-components'
+import { CodeXml, Eye, LayoutGrid } from 'lucide-react'
+import {
+  GLASS_STUDIO_DEFAULTS,
+  LiquidGlass,
+  TabBar,
+  type GlassStudioProps,
+  type TabBarItem,
+} from 'react-liquid-glass-component'
+
+const colors = { foreground: '#fff' } as const
+const fontSize = { sm: '0.72rem', lg: '0.9rem', '2xl': '1rem' } as const
+const fontWeight = { medium: 500, bold: 700 } as const
+
+const NavbarStyled = styled(LiquidGlass)\`
+  &.navbar {
+    top: max(16px, env(safe-area-inset-top));
+    left: max(16px, env(safe-area-inset-left));
+    right: max(16px, env(safe-area-inset-right));
+    max-width: 960px;
+    margin-inline: auto;
+    z-index: 100;
+    min-width: 0;
+  }
+
+  & > .liquid-glass__content {
+    display: block;
+  }
+
+  .navbar__inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    height: 62px;
+    max-width: 1600px;
+    margin: 0 auto;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+
+  .navbar__logo {
+    flex-shrink: 0;
+    color: \${colors.foreground};
+    font-size: \${fontSize['2xl']};
+    font-weight: \${fontWeight.bold};
+    letter-spacing: -0.02em;
+    line-height: 1.5;
+    white-space: nowrap;
+    padding: 4px 6px;
+    margin-inline: -6px;
+    border-radius: 6px;
+  }
+
+  .navbar__links {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .navbar__link,
+  .navbar__toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: \${colors.foreground};
+    font: inherit;
+    font-size: \${fontSize.sm};
+    font-weight: \${fontWeight.medium};
+    line-height: 1.5;
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+
+    &:hover {
+      color: \${colors.foreground};
+    }
+
+  }
+
+  .navbar__link[aria-current='page'] {
+    color: \${colors.foreground};
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+
+  .navbar__toggle {
+    display: none;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    width: 40px;
+    height: 40px;
+    min-width: 0;
+    min-height: 0;
+    padding: 11px;
+    border: 0;
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.08);
+    color: \${colors.foreground};
+    transition: background-color 0.15s ease;
+
+    &:hover {
+      background: rgba(255, 255, 255, 0.14);
+      color: \${colors.foreground};
+    }
+  }
+
+  .navbar__toggle span {
+    display: block;
+    width: 100%;
+    height: 1.5px;
+    background: currentColor;
+    transition:
+      transform 0.2s ease,
+      opacity 0.15s linear;
+  }
+
+  .navbar__toggle--open span:nth-child(1) {
+    transform: translateY(5.5px) rotate(45deg);
+  }
+
+  .navbar__toggle--open span:nth-child(2) {
+    opacity: 0;
+  }
+
+  .navbar__toggle--open span:nth-child(3) {
+    transform: translateY(-5.5px) rotate(-45deg);
+  }
+
+  .navbar__mobile {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 16px 16px;
+  }
+
+  .navbar__mobile .navbar__link {
+    justify-content: flex-start;
+    width: 100%;
+    font-size: \${fontSize.lg};
+  }
+
+  @media (min-width: 421px) and (max-width: 600px) {
+    .navbar__inner {
+      gap: 8px;
+      padding-left: 12px;
+      padding-right: 12px;
+    }
+
+    .navbar__link {
+      padding-left: 8px;
+      padding-right: 8px;
+    }
+  }
+
+  @media (min-width: 421px) {
+    .navbar__mobile {
+      display: none;
+    }
+  }
+
+  @media (max-width: 700px) {
+    &.navbar {
+      display: none;
+    }
+  }
+
+  .navbar__toggle-pane {
+    display: none;
+    width: 40px;
+    height: 40px;
+    flex: none;
+    padding: 0;
+  }
+
+  .navbar__toggle-pane > .liquid-glass__content {
+    display: block;
+    height: 100%;
+  }
+
+  .navbar__toggle-pane .navbar__toggle {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    &:hover {
+      background: transparent;
+    }
+  }
+
+  @media (max-width: 900px) {
+    &.navbar--external-menu .navbar__toggle-pane,
+    &.navbar--preview .navbar__toggle-pane {
+      display: block;
+    }
+
+    &.navbar--external-menu .navbar__links,
+    &.navbar--preview .navbar__links {
+      display: none;
+    }
+  }
+
+  @media (max-width: 420px) {
+    .navbar__links {
+      display: none;
+    }
+
+    .navbar__toggle {
+      display: flex;
+    }
+  }
+
+  &.navbar--preview {
+    position: relative;
+    top: auto;
+    left: auto;
+    right: auto;
+    z-index: auto;
+    display: flex;
+    width: 100%;
+    max-width: 100%;
+    margin-inline: 0;
+  }
+\`
+
+const pages = [
+  { id: 'showcase', href: '/', label: 'Showcase' },
+  { id: 'components', href: '/components', label: 'Components' },
+] as const
+
+export type NavbarPage = 'showcase' | 'demo' | 'scroll-edge' | 'components'
+
+interface NavbarProps {
+  current: NavbarPage
+  settings?: GlassStudioProps
+  convexity?: number
+  glareAngleMode?: 'manual' | 'interactive'
+  lensProfile?: 'studio' | 'ios'
+  lensMaterial?: 'regular' | 'clear'
+  standaloneBorderRadius?: number
+  onMenuOpenChange?: (open: boolean) => void
+  /** Controlled menu state shared by the top toggle and the bottom menu button. */
+  menuOpen?: boolean
+  /** Swap the bottom bar GitHub button for a hamburger menu button. */
+  bottomMenuButton?: boolean
+  /** Keep the mobile bottom bar at full width instead of minimizing on scroll. */
+  disableBottomMinimize?: boolean
+  /** Render the bar inline without the fixed layout or compact bottom tabs. */
+  preview?: boolean
+}
+
+/** Render inside the page's LiquidGlassScene so navigation shares its renderer. */
+const BottomNavStyled = styled.div\`
+  display: none;
+
+  @media (max-width: 700px) {
+    display: flex;
+    position: fixed;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: max(21px, env(safe-area-inset-bottom));
+    z-index: 100;
+    gap: 8px;
+    align-items: center;
+    justify-content: center;
+    max-width: calc(100vw - 42px);
+  }
+
+  .bottom-tab__bar {
+    width: min(274px, calc(100vw - 112px));
+    touch-action: none;
+
+    &[data-minimized] {
+      width: 62px;
+    }
+  }
+
+  .bottom-tab__scale {
+    position: relative;
+  }
+
+  .bottom-tab__search {
+    width: 62px;
+    height: 62px;
+    padding: 0;
+    flex: none;
+  }
+
+  .bottom-tab__search > .liquid-glass__content {
+    display: block;
+    height: 100%;
+  }
+
+  .bottom-tab__search-link {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    color: \${colors.foreground};
+    -webkit-tap-highlight-color: transparent;
+
+  }
+
+  .bottom-tab__menu-button {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 5px;
+    width: 100%;
+    height: 100%;
+    padding: 0 21px;
+    border: 0;
+    background: transparent;
+    color: \${colors.foreground};
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .bottom-tab__menu-button span {
+    display: block;
+    width: 100%;
+    height: 1.5px;
+    background: currentColor;
+    transition:
+      transform 0.2s ease,
+      opacity 0.15s linear;
+  }
+
+  .bottom-tab__menu-button--open span:nth-child(1) {
+    transform: translateY(6.5px) rotate(45deg);
+  }
+
+  .bottom-tab__menu-button--open span:nth-child(2) {
+    opacity: 0;
+  }
+
+  .bottom-tab__menu-button--open span:nth-child(3) {
+    transform: translateY(-6.5px) rotate(-45deg);
+  }
+\`
+
+const bottomTabs = [
+  { id: 'showcase', href: '/', label: 'Showcase', Icon: Eye },
+  { id: 'components', href: '/components', label: 'Components', Icon: LayoutGrid },
+] as const
+
+function BottomTabBar({
+  current,
+  settings,
+  glareAngleMode,
+  lensProfile,
+  lensMaterial,
+  standaloneBorderRadius,
+  menuOpen,
+  onMenuToggle,
+  disableMinimize,
+}: {
+  current: NavbarPage
+  settings: GlassStudioProps
+  glareAngleMode: 'manual' | 'interactive'
+  lensProfile: 'studio' | 'ios'
+  lensMaterial: 'regular' | 'clear'
+  standaloneBorderRadius?: number
+  menuOpen?: boolean
+  onMenuToggle?: () => void
+  disableMinimize?: boolean
+}) {
+  const router = useRouter()
+  const [minimized, setMinimized] = useState(false)
+  const [pendingTab, setPendingTab] = useState<(typeof bottomTabs)[number]['id'] | null>(null)
+  const [routeTab, setRouteTab] = useState<NavbarPage>(current)
+  const lastScrollYRef = useRef(0)
+  const lastNavigationRef = useRef<{ value: string; at: number } | null>(null)
+  const selectedTab = bottomTabs.some((tab) => tab.id === current) ? current : 'showcase'
+  const activeTab = pendingTab ?? selectedTab
+  const items: TabBarItem[] = bottomTabs.map((page) => ({
+    value: page.id,
+    label: page.label,
+    icon: <page.Icon size={26} strokeWidth={2} />,
+  }))
+
+  if (routeTab !== current) {
+    setRouteTab(current)
+    if (pendingTab !== null) setPendingTab(null)
+  }
+
+  useEffect(() => {
+    if (disableMinimize) return
+    const onScroll = () => {
+      const y = window.scrollY
+      const lastY = lastScrollYRef.current
+      if (y === 0) setMinimized(false)
+      else if (y > lastY + 24) setMinimized(true)
+      else if (y < lastY - 24) setMinimized(false)
+      lastScrollYRef.current = y
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [disableMinimize])
+
   return (
-    <LiquidGlassScene background="#101c2b">
-      <Navbar current="showcase" />
-      <main>Page content</main>
-    </LiquidGlassScene>
+    <BottomNavStyled>
+      <div className="bottom-tab__scale">
+        <TabBar
+          items={items}
+          value={activeTab}
+          onValueChange={(value) => {
+            const tab = bottomTabs.find((item) => item.id === value)
+            if (!tab) return
+            const now = performance.now()
+            const last = lastNavigationRef.current
+            if (last && last.value === value && now - last.at < 500) return
+            lastNavigationRef.current = { value, at: now }
+            setPendingTab(tab.id)
+            router.push(tab.href)
+          }}
+          minimized={disableMinimize ? false : minimized}
+          glassProps={{
+            ...settings,
+            lensProfile,
+            lensMaterial,
+            glareAngleMode,
+            ...(standaloneBorderRadius ? { borderRadius: standaloneBorderRadius } : {}),
+          }}
+          className="bottom-tab__bar"
+          aria-label="Main navigation"
+        />
+      </div>
+      <LiquidGlass
+        {...settings}
+        lensProfile={lensProfile}
+        lensMaterial={lensMaterial}
+        shapeRadius={100}
+        shapeRoundness={2}
+        glareAngleMode={glareAngleMode}
+        borderRadius={standaloneBorderRadius}
+        {...(onMenuToggle ? { tint: { r: 92, g: 170, b: 255, a: 0.5 } } : {})}
+        className="bottom-tab__search"
+      >
+        {onMenuToggle ? (
+          <button
+            type="button"
+            className={
+              'bottom-tab__menu-button' + (menuOpen ? ' bottom-tab__menu-button--open' : '')
+            }
+            aria-label={menuOpen ? 'Close menu' : 'Menu'}
+            aria-expanded={menuOpen}
+            aria-controls="kit-menu-panel"
+            onClick={onMenuToggle}
+          >
+            <span aria-hidden="true" />
+            <span aria-hidden="true" />
+            <span aria-hidden="true" />
+          </button>
+        ) : (
+          <a
+            className="bottom-tab__search-link"
+            href="https://github.com/SAHAJOHN/react-liquid-glass-component"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="GitHub"
+          >
+            <CodeXml size={26} strokeWidth={2} />
+          </a>
+        )}
+      </LiquidGlass>
+    </BottomNavStyled>
   )
+}
+
+export default function Navbar({
+  current,
+  settings = GLASS_STUDIO_DEFAULTS,
+  convexity = 0,
+  glareAngleMode = 'manual',
+  lensProfile = 'studio',
+  lensMaterial = 'regular',
+  standaloneBorderRadius,
+  onMenuOpenChange,
+  menuOpen: controlledMenuOpen,
+  bottomMenuButton = false,
+  disableBottomMinimize = false,
+  preview = false,
+}: NavbarProps) {
+  const rootRef = useRef<HTMLDivElement>(null)
+  const menuButtonRef = useRef<HTMLButtonElement>(null)
+  const menuId = useId()
+  const [internalMenuOpen, setInternalMenuOpen] = useState(false)
+  const menuOpen = controlledMenuOpen ?? internalMenuOpen
+  const closeMenu = useCallback(() => {
+    setInternalMenuOpen(false)
+    onMenuOpenChange?.(false)
+  }, [onMenuOpenChange])
+  const toggleMenu = useCallback(() => {
+    const next = !menuOpen
+    if (controlledMenuOpen === undefined) setInternalMenuOpen(next)
+    onMenuOpenChange?.(next)
+  }, [controlledMenuOpen, menuOpen, onMenuOpenChange])
+
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 421px)')
+    const onChange = () => {
+      if (desktop.matches) closeMenu()
+    }
+    desktop.addEventListener('change', onChange)
+    return () => desktop.removeEventListener('change', onChange)
+  }, [closeMenu])
+
+  useEffect(() => {
+    if (!menuOpen || controlledMenuOpen !== undefined) return
+    const onPointer = (event: PointerEvent) => {
+      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) closeMenu()
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      closeMenu()
+      menuButtonRef.current?.focus({ preventScroll: true })
+    }
+    document.addEventListener('pointerdown', onPointer)
+    document.addEventListener('keydown', onKey)
+    window.addEventListener('scroll', closeMenu, { capture: true, passive: true })
+    return () => {
+      document.removeEventListener('pointerdown', onPointer)
+      document.removeEventListener('keydown', onKey)
+      window.removeEventListener('scroll', closeMenu, true)
+    }
+  }, [menuOpen, controlledMenuOpen, closeMenu])
+
+  const links = () =>
+    preview ? (
+      <>
+        {pages.map((page) => (
+          <span
+            key={page.id}
+            className="navbar__link"
+            aria-current={page.id === current ? 'page' : undefined}
+          >
+            {page.label}
+          </span>
+        ))}
+        <span className="navbar__link">GitHub</span>
+      </>
+    ) : (
+      <>
+        {pages.map((page) => (
+          <Link
+            key={page.id}
+            href={page.href}
+            className="navbar__link"
+            aria-current={page.id === current ? 'page' : undefined}
+            onClick={closeMenu}
+          >
+            {page.label}
+          </Link>
+        ))}
+        <a
+          className="navbar__link"
+          href="https://github.com/SAHAJOHN/react-liquid-glass-component"
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={closeMenu}
+        >
+          GitHub
+        </a>
+      </>
+    )
+
+  return (
+    <>
+    <NavbarStyled
+      {...settings}
+      lensProfile={lensProfile}
+      lensMaterial={lensMaterial}
+      shapeRadius={100}
+      shapeRoundness={2}
+      convexity={convexity}
+      glareAngleMode={glareAngleMode}
+      borderRadius={standaloneBorderRadius}
+      ref={rootRef}
+      className={
+        preview
+          ? 'navbar navbar--preview'
+          : 'navbar' + (bottomMenuButton ? ' navbar--external-menu' : '')
+      }
+      role="navigation"
+      aria-label={preview ? 'Main navigation preview' : 'Main navigation'}
+      style={preview ? undefined : { position: 'fixed' }}
+    >
+      <div className="navbar__inner">
+        <span className="navbar__logo">Liquid Glass</span>
+        <div className="navbar__links">{links()}</div>
+        {bottomMenuButton || preview ? (
+          <LiquidGlass
+            {...settings}
+            lensProfile={lensProfile}
+            lensMaterial={lensMaterial}
+            shapeRadius={100}
+            shapeRoundness={2}
+            glareAngleMode={glareAngleMode}
+            tint={{ r: 92, g: 170, b: 255, a: 0.5 }}
+            className="navbar__toggle-pane"
+          >
+            {preview ? (
+              <span className="navbar__toggle" aria-hidden="true">
+                <span aria-hidden="true" />
+                <span aria-hidden="true" />
+                <span aria-hidden="true" />
+              </span>
+            ) : (
+              <button
+                ref={menuButtonRef}
+                type="button"
+                className={'navbar__toggle' + (menuOpen ? ' navbar__toggle--open' : '')}
+                aria-expanded={menuOpen}
+                aria-controls={bottomMenuButton ? 'kit-menu-panel' : menuId}
+                aria-label={menuOpen ? 'Close menu' : 'Menu'}
+                onClick={toggleMenu}
+              >
+                <span aria-hidden="true" />
+                <span aria-hidden="true" />
+                <span aria-hidden="true" />
+              </button>
+            )}
+          </LiquidGlass>
+        ) : (
+          <button
+            ref={menuButtonRef}
+            type="button"
+            className={'navbar__toggle' + (menuOpen ? ' navbar__toggle--open' : '')}
+            aria-expanded={menuOpen}
+            aria-controls={menuId}
+            aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+            onClick={toggleMenu}
+          >
+            <span aria-hidden="true" />
+            <span aria-hidden="true" />
+            <span aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      {menuOpen && (
+        <div className="navbar__mobile" id={menuId}>
+          {links()}
+        </div>
+      )}
+    </NavbarStyled>
+    {preview ? null : (
+      <BottomTabBar
+        current={current}
+        settings={settings}
+        glareAngleMode={glareAngleMode}
+        lensProfile={lensProfile}
+        lensMaterial={lensMaterial}
+        standaloneBorderRadius={standaloneBorderRadius}
+        menuOpen={menuOpen}
+        onMenuToggle={bottomMenuButton ? toggleMenu : undefined}
+        disableMinimize={disableBottomMinimize}
+      />
+    )}
+    </>
+  )
+}
+
+export function NavbarDemo() {
+  return (
+    <div className="kit-demo-navbar">
+      <Navbar current="showcase" preview glareAngleMode="interactive" />
+    </div>
+  )
+}`,
+    css: `  .kit-demo-navbar {
+    display: flex;
+    justify-content: center;
+    width: 100%;
+    max-width: 640px;
+    min-width: 0;
+  }
+
+@media (max-width: 900px) {
+  .kit-demo-navbar .navbar__inner {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
 }`,
   },
   {
@@ -536,20 +1973,36 @@ export function Page() {
       },
     ],
     code: `import { ArrowUpDown, Eye, Play } from 'lucide-react'
-import { TabBar } from 'react-liquid-glass-component'
+import { TabBar, type TabBarItem } from 'react-liquid-glass-component'
 
-const items = [
+const kitTabItems: TabBarItem[] = [
   { value: 'showcase', label: 'Showcase', icon: <Eye size={26} strokeWidth={2} /> },
   { value: 'demo', label: 'Demo', icon: <Play size={26} strokeWidth={2} /> },
-  {
-    value: 'scroll-edge',
-    label: 'ScrollEdge',
-    icon: <ArrowUpDown size={26} strokeWidth={2} />,
-  },
+  { value: 'scroll-edge', label: 'ScrollEdge', icon: <ArrowUpDown size={26} strokeWidth={2} /> },
 ]
 
-export function BottomNavigation() {
-  return <TabBar items={items} defaultValue="showcase" aria-label="Main navigation" />
+export function TabBarDemo() {
+  return (
+    <div className="kit-demo-tabbar">
+      <TabBar
+        items={kitTabItems}
+        defaultValue="showcase"
+        aria-label="Kit preview tabs"
+        glassProps={{ glareAngleMode: 'interactive' }}
+        className="kit-demo-tabbar__bar"
+      />
+    </div>
+  )
 }`,
+    css: `  .kit-demo-tabbar {
+    display: flex;
+    justify-content: center;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .kit-demo-tabbar__bar {
+    width: min(274px, 100%);
+  }`,
   },
 ]

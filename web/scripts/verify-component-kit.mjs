@@ -121,7 +121,7 @@ try {
       sidebarDisplay: sidebarStyle.display,
       sidebarPosition: sidebarStyle.position,
       sidebarTop: sidebarStyle.top,
-      mobileIndexDisplay: getComputedStyle(document.querySelector('.kit-mobile-index')).display,
+      mobileIndexDisplay: document.querySelector('.kit-mobile-index') ? 'present' : 'none',
       sidebarItems: [...document.querySelectorAll('.kit-sidebar__item')].map((el) => el.textContent.trim()),
       sidebarGroupLabels: document.querySelectorAll('.kit-sidebar__group-label, .kit-sidebar__group').length,
       pickerPill: document.querySelectorAll('.kit-sidebar__picker-pill').length,
@@ -299,7 +299,7 @@ try {
   )
   assert.equal(top.sidebarScrollEdge, 1, 'sidebar list is wrapped in ScrollEdge')
   assert.equal(top.propsScrollEdge, 1, 'props table is wrapped in ScrollEdge')
-  assert.equal(top.mobileIndexScrollEdge, 1, 'mobile index is wrapped in ScrollEdge')
+  assert.equal(top.mobileIndexScrollEdge, 0, 'mobile index carries no ScrollEdge')
   assert.deepEqual(
     top.pageEdges,
     [
@@ -458,7 +458,7 @@ try {
         aria: document.querySelector('.kit-demo-copy__hit')?.getAttribute('aria-label'),
       })`)
       assert.equal(copy.label, 'Button', 'glass button label stays Button after a click')
-      assert.equal(copy.aria, 'install command copied', 'glass button announces the copy')
+      assert.equal(copy.aria, null, 'glass button carries no copy announcement')
     }
     if (slug === 'icon-button') {
       assert.equal(
@@ -529,7 +529,9 @@ try {
           bottomBars: preview.parentElement.querySelectorAll('.bottom-tab__bar').length,
           links: links.map((a) => a.textContent),
           linksVisible: links.every((a) => Boolean(a.getClientRects().length)),
-          toggle: toggle ? getComputedStyle(toggle).display : null,
+          toggle: toggle ? (toggle.getClientRects().length > 0 ? 'flex' : 'none') : null,
+          linkAnchors: preview.querySelectorAll('.navbar__links a').length,
+          toggleTag: toggle?.tagName,
           ariaLabel: preview.getAttribute('aria-label'),
         }
       })()`)
@@ -539,6 +541,8 @@ try {
       assert.deepEqual(navbarPreview.links, ['Showcase', 'Components', 'GitHub'], 'navbar preview links')
       assert.equal(navbarPreview.linksVisible, true, 'navbar preview links visible at desktop width')
       assert.equal(navbarPreview.toggle, 'none', 'navbar preview hides the menu button at desktop width')
+      assert.equal(navbarPreview.linkAnchors, 0, 'navbar preview links carry no navigation action')
+      assert.equal(navbarPreview.toggleTag, 'SPAN', 'navbar preview menu button is inert')
       assert.equal(
         navbarPreview.ariaLabel,
         'Main navigation preview',
@@ -678,7 +682,7 @@ try {
   assert.ok(codeState.coloredTokens > 0, 'code block applies syntax colors')
   assert.ok(codeState.lines > 5, 'code block renders lines')
   assert.equal(codeState.lineNumbers, codeState.lines, 'code block numbers every line')
-  assert.equal(codeState.copyButtons, 2, 'toolbar and code header copy buttons')
+  assert.equal(codeState.copyButtons, 3, 'toolbar, code and css header copy buttons')
   assert.deepEqual(
     codeState.iconCopy,
     { aria: 'Copy code to clipboard', title: 'Copy to clipboard', width: 36, height: 36 },
@@ -826,11 +830,14 @@ try {
         stages: document.querySelectorAll('.kit-stage').length,
         ready: stage?.dataset.liquidGlassSceneReady === 'true',
         sidebar: getComputedStyle(document.querySelector('.kit-sidebar')).display,
-        mobileIndex: getComputedStyle(document.querySelector('.kit-mobile-index')).display,
-        toolbarGap: (() => {
-          const index = document.querySelector('.kit-mobile-index')?.getBoundingClientRect()
-          const toolbar = document.querySelector('.kit-toolbar')?.getBoundingClientRect()
-          return index && toolbar ? Math.round(toolbar.top - index.bottom) : null
+        mobileIndex: document.querySelector('.kit-mobile-index') ? 'present' : 'none',
+        topToggleVisible: (() => {
+          const el = document.querySelector('.kit-nav-scene .navbar__toggle')
+          return el ? el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none' : false
+        })(),
+        bottomMenuVisible: (() => {
+          const el = document.querySelector('.bottom-tab__menu-button')
+          return el ? el.getClientRects().length > 0 : false
         })(),
         previewHeight: preview ? Math.round(preview.height) : 0,
         canvasWidth: canvas?.style.width ?? null,
@@ -858,8 +865,7 @@ try {
     )
     if (width <= 900) {
       assert.equal(state.sidebar, 'none', `sidebar hidden at ${width}px`)
-      assert.equal(state.mobileIndex, 'block', `mobile index shown at ${width}px`)
-      assert.ok(state.toolbarGap >= 6 && state.toolbarGap <= 8, `toolbar keeps a small gap from the mobile index at ${width}px`)
+      assert.equal(state.mobileIndex, 'none', `mobile index removed at ${width}px`)
     } else {
       assert.notEqual(state.sidebar, 'none', `sidebar shown at ${width}px`)
       assert.equal(state.mobileIndex, 'none', `mobile index hidden at ${width}px`)
@@ -869,6 +875,16 @@ try {
         `navbar matches the content block at ${width}px`
       )
     }
+    assert.equal(
+      state.topToggleVisible,
+      width > 700 && width <= 900,
+      `hamburger sits in the top nav bar on tablet widths at ${width}px`
+    )
+    assert.equal(
+      state.bottomMenuVisible,
+      width <= 700,
+      `hamburger sits in the bottom nav bar on phone widths at ${width}px`
+    )
     if (width > 700 && width <= 900) {
       assert.deepEqual(
         state.navbarBox,
@@ -880,15 +896,10 @@ try {
       const edgeMasks = evaluate(`(() => {
         const propsScroller = document.querySelector('.kit-props__scroll .scroll-edge__scrollable')
         const propsMask = document.querySelector('.kit-props__scroll .scroll-edge__mask-horizontal')
-        const mobileScroller = document.querySelector('.kit-mobile-index .scroll-edge__scrollable')
-        const mobileMask = document.querySelector('.kit-mobile-index .scroll-edge__mask-horizontal')
         return {
           propsScrollable: propsScroller.scrollWidth > propsScroller.clientWidth + 4,
           propsMask: propsMask ? getComputedStyle(propsMask).maskImage : null,
           propsOverflowX: getComputedStyle(propsScroller).overflowX,
-          mobileScrollable: mobileScroller.scrollWidth > mobileScroller.clientWidth + 4,
-          mobileMask: mobileMask ? getComputedStyle(mobileMask).maskImage : null,
-          mobileOverflowX: getComputedStyle(mobileScroller).overflowX,
         }
       })()`)
       assert.equal(edgeMasks.propsScrollable, true, `props table scrolls horizontally at ${width}px`)
@@ -896,12 +907,6 @@ try {
       assert.ok(
         edgeMasks.propsMask && edgeMasks.propsMask.includes('gradient'),
         `props table ScrollEdge mask at ${width}px: ${edgeMasks.propsMask}`
-      )
-      assert.equal(edgeMasks.mobileScrollable, true, `mobile index scrolls horizontally at ${width}px`)
-      assert.equal(edgeMasks.mobileOverflowX, 'auto', `mobile index scroll container at ${width}px`)
-      assert.ok(
-        edgeMasks.mobileMask && edgeMasks.mobileMask.includes('gradient'),
-        `mobile index ScrollEdge mask at ${width}px: ${edgeMasks.mobileMask}`
       )
     }
     if (width <= 700) {
@@ -926,8 +931,8 @@ try {
       await wait(400)
       assert.equal(
         evaluate(`Number(getComputedStyle(document.querySelector('.kit-bottom-nav-edge')).opacity)`),
-        0,
-        'bottom nav scroll edge hides at the top of the page'
+        1,
+        'bottom nav scroll edge stays visible at the top of the page'
       )
       evaluate('scrollTo(0, 420)')
       await wait(400)
@@ -960,17 +965,74 @@ try {
       await wait(400)
       assert.equal(
         evaluate(`Number(getComputedStyle(document.querySelector('.kit-bottom-nav-edge')).opacity)`),
-        0,
-        'bottom nav scroll edge hides again at the top'
+        1,
+        'bottom nav scroll edge stays visible again at the top'
       )
+      evaluate(`document.querySelector('.bottom-tab__menu-button').click()`)
+      await wait(400)
+      const menu = evaluate(`(() => {
+        const panel = document.querySelector('.kit-menu-panel')
+        const rect = panel?.getBoundingClientRect()
+        return {
+          rect: rect ? [Math.round(rect.left), Math.round(rect.top), Math.round(rect.width), Math.round(rect.height)] : null,
+          expanded: document.querySelector('.bottom-tab__menu-button')?.getAttribute('aria-expanded'),
+          labels: panel ? [...panel.querySelectorAll('.kit-menu__label')].map((el) => el.textContent.trim()) : [],
+          items: panel ? [...panel.querySelectorAll('.kit-menu__item')].map((el) => el.textContent.trim()) : [],
+          placeholder: panel ? panel.querySelector('.kit-menu__filter-input')?.placeholder : null,
+          overflow: document.body.style.overflow,
+        }
+      })()`)
+      assert.equal(menu.rect[0], 16, 'hamburger menu sheet matches the content inset on a phone')
+      assert.equal(menu.rect[2], 358, 'hamburger menu sheet matches the content width on a phone')
+      assert.ok(menu.rect[1] > 0 && menu.rect[1] + menu.rect[3] === 828, 'hamburger menu sheet floats above the bottom edge on a phone')
+      assert.equal(menu.expanded, 'true', 'hamburger button reports the open menu')
+      assert.deepEqual(menu.labels, ['Surface', 'Actions', 'Controls', 'Navigation', 'More'], 'hamburger menu groups components by category')
+      assert.deepEqual(
+        menu.items,
+        ['Liquid Glass', 'Glass button', 'Icon button', 'Switch', 'Tabs', 'Navbar', 'TabBar', 'GitHub'],
+        'hamburger menu lists every component'
+      )
+      assert.equal(menu.placeholder, 'Filter 7 components...', 'hamburger menu carries the component filter')
+      assert.equal(menu.overflow, 'hidden', 'hamburger menu locks page scroll while open')
+      evaluate(`[...document.querySelectorAll('.kit-menu__item')].find((el) => el.textContent.trim() === 'Tabs').click()`)
+      await wait(500)
+      assert.equal(evaluate(`document.querySelector('.kit-detail__title')?.textContent`), 'Tabs', 'hamburger menu selects a component')
+      assert.equal(evaluate(`Boolean(document.querySelector('.kit-menu-panel'))`), false, 'hamburger menu closes after selecting')
+      assert.equal(evaluate(`document.body.style.overflow`), '', 'hamburger menu restores page scroll after selecting')
+      evaluate(`document.querySelector('.bottom-tab__menu-button').click()`)
+      await wait(300)
+      evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+      await wait(300)
+      assert.equal(evaluate(`Boolean(document.querySelector('.kit-menu-panel'))`), false, 'Escape closes the hamburger menu')
     }
 
-    // Switch to the Navbar preview at mobile widths through the visible index.
-    if (width <= 900) {
-      evaluate(`(() => {
-        const item = [...document.querySelectorAll('.kit-mobile-index__item')].find((el) => el.textContent.trim() === 'Navbar')
-        item.click()
+    if (width === 800) {
+      evaluate(`document.querySelector('.kit-nav-scene .navbar__toggle').click()`)
+      await wait(400)
+      const tabletMenu = evaluate(`(() => {
+        const panel = document.querySelector('.kit-menu-panel')
+        const rect = panel?.getBoundingClientRect()
+        return {
+          rect: rect ? [Math.round(rect.left), Math.round(rect.top), Math.round(rect.width)] : null,
+          expanded: document.querySelector('.kit-nav-scene .navbar__toggle')?.getAttribute('aria-expanded'),
+          items: panel ? panel.querySelectorAll('.kit-menu__item').length : 0,
+        }
       })()`)
+      assert.deepEqual(tabletMenu.rect, [460, 94, 340], 'top nav hamburger opens the side panel on a tablet')
+      assert.equal(tabletMenu.expanded, 'true', 'top nav hamburger reports the open menu')
+      assert.equal(tabletMenu.items, 8, 'top nav hamburger lists every component')
+      evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+      await wait(300)
+      assert.equal(evaluate(`Boolean(document.querySelector('.kit-menu-panel'))`), false, 'Escape closes the tablet hamburger menu')
+    }
+
+    // Switch to the Navbar preview at mobile widths through the hamburger menu.
+    if (width <= 900) {
+      evaluate(
+        `document.querySelector(${width <= 700 ? "'.bottom-tab__menu-button'" : "'.kit-nav-scene .navbar__toggle'"})?.click()`
+      )
+      await wait(350)
+      evaluate(`[...document.querySelectorAll('.kit-menu__item')].find((el) => el.textContent.trim() === 'Navbar')?.click()`)
       await wait(350)
       await waitForSceneReady(`navbar preview ${width}`)
     }
@@ -980,12 +1042,12 @@ try {
       const previewLinks = preview?.querySelector('.navbar__links')
       return {
         title: document.querySelector('.kit-detail__title')?.textContent,
-        previewToggle: previewToggle ? getComputedStyle(previewToggle).display : null,
+        previewToggle: previewToggle ? (previewToggle.getClientRects().length > 0 ? 'flex' : 'none') : null,
         previewLinks: previewLinks ? getComputedStyle(previewLinks).display : null,
       }
     })()`)
     if (width <= 900) {
-      assert.equal(previewState.title, 'Navbar', `mobile index selects Navbar at ${width}px`)
+      assert.equal(previewState.title, 'Navbar', `hamburger selects Navbar at ${width}px`)
     } else {
       await selectDesktop('navbar', 'Navbar')
       await wait(350)
@@ -994,7 +1056,7 @@ try {
         const preview = document.querySelector('.kit-demo-navbar .navbar')
         return {
           title: document.querySelector('.kit-detail__title')?.textContent,
-          previewToggle: (() => { const t = preview?.querySelector('.navbar__toggle'); return t ? getComputedStyle(t).display : null })(),
+          previewToggle: (() => { const t = preview?.querySelector('.navbar__toggle'); return t ? (t.getClientRects().length > 0 ? 'flex' : 'none') : null })(),
           previewLinks: (() => { const l = preview?.querySelector('.navbar__links'); return l ? getComputedStyle(l).display : null })(),
         }
       })()`)
@@ -1007,8 +1069,8 @@ try {
       assert.notEqual(previewState.previewToggle, 'none', `preview menu button shown at ${width}px`)
       assert.equal(previewState.previewLinks, 'none', `preview links hidden at ${width}px`)
     } else {
-      assert.equal(previewState.previewToggle, 'none', `preview menu hidden at ${width}px`)
-      assert.equal(previewState.previewLinks, 'flex', `preview links visible at ${width}px`)
+      assert.equal(previewState.previewToggle, 'flex', `preview menu shown on tablet at ${width}px`)
+      assert.equal(previewState.previewLinks, 'none', `preview links hidden on tablet at ${width}px`)
     }
   }
 

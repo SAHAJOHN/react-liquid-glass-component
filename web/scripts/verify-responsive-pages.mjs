@@ -71,8 +71,7 @@ function checkLayout(data, route) {
   assert.ok(data.panes > 0 && data.panes === data.managed, 'Every glass pane is managed')
   assert.equal(data.inputsInScene, 0, 'Native controls remain outside the scene')
   assert.ok(data.scrollWidth <= data.width + 1, `Horizontal overflow: ${JSON.stringify(data)}`)
-  const expectedTab =
-    route === '/' ? 'showcase' : route === '/demo' ? 'demo' : 'scroll-edge'
+  const expectedTab = route === '/components' ? 'components' : 'showcase'
   if (data.width <= 700) {
     assert.equal(data.navVisible, false, 'Top navbar hides on compact viewports')
     assert.equal(data.bottomBarVisible, true, 'Bottom tab bar is visible on compact viewports')
@@ -108,6 +107,12 @@ function checkLayout(data, route) {
       data.controls.top >= navBottom + 15 && data.controls.bottom <= data.height + 1,
       'Controls remain below navigation and inside viewport'
     )
+    if (data.bottomBarVisible) {
+      assert.ok(
+        data.controls.bottom <= data.bottomBar.top + 1,
+        'Controls clear the bottom tab bar'
+      )
+    }
   }
   assert.equal(
     data.videos.length,
@@ -153,26 +158,75 @@ try {
 
   browser(['set', 'viewport', '390', '844'])
   open('/')
+  const waitForPath = async (path) => {
+    for (let i = 0; i < 100 && evaluate(`location.pathname`) !== path; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+  }
   evaluate(
-    `document.querySelector('.bottom-tab__bar [role="tab"][data-segment-value="demo"]').click()`
+    `(()=>{window.__persistentBar=document.querySelector('.bottom-tab__bar');window.__persistentNavbar=document.querySelector('.navbar:not(.navbar--preview)');window.__persistentScene=document.querySelector('[data-liquid-glass-scene]')})()`
   )
+  evaluate(
+    `(()=>{window.__readyDrops=0;window.__sceneFrames=0;const scene=document.querySelector('[data-liquid-glass-scene]');new MutationObserver(()=>{if(scene.getAttribute('data-liquid-glass-scene-ready')!=='true')window.__readyDrops++}).observe(scene,{attributes:true,attributeFilter:['data-liquid-glass-scene-ready','data-liquid-glass-scene-pending']});document.addEventListener('liquid-glass:scene-frame',()=>window.__sceneFrames++,true)})()`
+  )
+  evaluate(
+    `document.querySelector('.bottom-tab__bar [role="tab"][data-segment-value="components"]').click()`
+  )
+  await waitForPath('/components')
   settle()
   assert.equal(
     evaluate(
       `document.querySelector('.bottom-tab__bar [role="tab"][aria-selected="true"]')?.getAttribute('data-segment-value')`
     ),
-    'demo',
+    'components',
     'Bottom tab selection responds to click'
+  )
+  assert.equal(
+    evaluate(`window.__readyDrops`),
+    0,
+    'Shared scene never drops ready during route change'
+  )
+  assert.ok(
+    evaluate(`window.__sceneFrames`) > 0,
+    'Shared scene renders a new frame for the new route'
+  )
+  assert.equal(
+    evaluate(`window.__persistentBar === document.querySelector('.bottom-tab__bar')`),
+    true,
+    'Bottom tab bar persists across route changes'
+  )
+  assert.equal(
+    evaluate(
+      `window.__persistentNavbar === document.querySelector('.navbar:not(.navbar--preview)')`
+    ),
+    true,
+    'Navbar persists across route changes'
+  )
+  assert.equal(
+    evaluate(`window.__persistentScene === document.querySelector('[data-liquid-glass-scene]')`),
+    true,
+    'Shared scene persists across route changes'
   )
   evaluate(
     `document.querySelector('.bottom-tab__bar [role="tab"][data-segment-value="showcase"]').click()`
   )
+  await waitForPath('/')
   settle()
   assert.equal(
     evaluate(
       `document.querySelector('.bottom-tab__bar [role="tab"][aria-selected="true"]')?.getAttribute('data-segment-value')`
     ),
     'showcase'
+  )
+  assert.equal(
+    evaluate(`window.__persistentBar === document.querySelector('.bottom-tab__bar')`),
+    true,
+    'Bottom tab bar survives returning to Showcase'
+  )
+  assert.equal(
+    evaluate(`window.__readyDrops`),
+    0,
+    'Shared scene stays ready while returning to Showcase'
   )
 
   open('/scroll-edge')

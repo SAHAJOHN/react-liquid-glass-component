@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import styled from 'styled-components'
-import { ArrowUpDown, CodeXml, Eye, Play } from 'lucide-react'
+import { CodeXml, Eye, LayoutGrid } from 'lucide-react'
 import {
   GLASS_STUDIO_DEFAULTS,
   LiquidGlass,
@@ -94,11 +95,46 @@ const NavbarStyled = styled(LiquidGlass)`
 
   .navbar__toggle {
     display: none;
-    min-width: 60px;
-    border: 1px solid rgba(255, 255, 255, 0.5);
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    width: 40px;
+    height: 40px;
+    min-width: 0;
+    min-height: 0;
+    padding: 11px;
+    border: 0;
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.08);
     color: ${colors.foreground};
-    font-size: ${fontSize.base};
+    transition: background-color 0.15s ease;
 
+    &:hover {
+      background: rgba(255, 255, 255, 0.14);
+      color: ${colors.foreground};
+    }
+  }
+
+  .navbar__toggle span {
+    display: block;
+    width: 100%;
+    height: 1.5px;
+    background: currentColor;
+    transition:
+      transform 0.2s ease,
+      opacity 0.15s linear;
+  }
+
+  .navbar__toggle--open span:nth-child(1) {
+    transform: translateY(5.5px) rotate(45deg);
+  }
+
+  .navbar__toggle--open span:nth-child(2) {
+    opacity: 0;
+  }
+
+  .navbar__toggle--open span:nth-child(3) {
+    transform: translateY(-5.5px) rotate(-45deg);
   }
 
   .navbar__mobile {
@@ -139,13 +175,49 @@ const NavbarStyled = styled(LiquidGlass)`
     }
   }
 
+  .navbar__toggle-pane {
+    display: none;
+    width: 40px;
+    height: 40px;
+    flex: none;
+    padding: 0;
+  }
+
+  .navbar__toggle-pane > .liquid-glass__content {
+    display: block;
+    height: 100%;
+  }
+
+  .navbar__toggle-pane .navbar__toggle {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+
+    &:hover {
+      background: transparent;
+    }
+  }
+
+  @media (max-width: 900px) {
+    &.navbar--external-menu .navbar__toggle-pane,
+    &.navbar--preview .navbar__toggle-pane {
+      display: block;
+    }
+
+    &.navbar--external-menu .navbar__links,
+    &.navbar--preview .navbar__links {
+      display: none;
+    }
+  }
+
   @media (max-width: 420px) {
     .navbar__links {
       display: none;
     }
 
     .navbar__toggle {
-      display: inline-flex;
+      display: flex;
     }
   }
 
@@ -178,6 +250,12 @@ interface NavbarProps {
   lensMaterial?: 'regular' | 'clear'
   standaloneBorderRadius?: number
   onMenuOpenChange?: (open: boolean) => void
+  /** Controlled menu state shared by the top toggle and the bottom menu button. */
+  menuOpen?: boolean
+  /** Swap the bottom bar GitHub button for a hamburger menu button. */
+  bottomMenuButton?: boolean
+  /** Keep the mobile bottom bar at full width instead of minimizing on scroll. */
+  disableBottomMinimize?: boolean
   /** Render the bar inline without the fixed layout or compact bottom tabs. */
   preview?: boolean
 }
@@ -234,12 +312,48 @@ const BottomNavStyled = styled.div`
     -webkit-tap-highlight-color: transparent;
 
   }
+
+  .bottom-tab__menu-button {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 5px;
+    width: 100%;
+    height: 100%;
+    padding: 0 21px;
+    border: 0;
+    background: transparent;
+    color: ${colors.foreground};
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .bottom-tab__menu-button span {
+    display: block;
+    width: 100%;
+    height: 1.5px;
+    background: currentColor;
+    transition:
+      transform 0.2s ease,
+      opacity 0.15s linear;
+  }
+
+  .bottom-tab__menu-button--open span:nth-child(1) {
+    transform: translateY(6.5px) rotate(45deg);
+  }
+
+  .bottom-tab__menu-button--open span:nth-child(2) {
+    opacity: 0;
+  }
+
+  .bottom-tab__menu-button--open span:nth-child(3) {
+    transform: translateY(-6.5px) rotate(-45deg);
+  }
 `
 
 const bottomTabs = [
-  { id: 'showcase', label: 'Showcase', Icon: Eye },
-  { id: 'demo', label: 'Demo', Icon: Play },
-  { id: 'scroll-edge', label: 'ScrollEdge', Icon: ArrowUpDown },
+  { id: 'showcase', href: '/', label: 'Showcase', Icon: Eye },
+  { id: 'components', href: '/components', label: 'Components', Icon: LayoutGrid },
 ] as const
 
 function BottomTabBar({
@@ -249,6 +363,9 @@ function BottomTabBar({
   lensProfile,
   lensMaterial,
   standaloneBorderRadius,
+  menuOpen,
+  onMenuToggle,
+  disableMinimize,
 }: {
   current: NavbarPage
   settings: GlassStudioProps
@@ -256,17 +373,31 @@ function BottomTabBar({
   lensProfile: 'studio' | 'ios'
   lensMaterial: 'regular' | 'clear'
   standaloneBorderRadius?: number
+  menuOpen?: boolean
+  onMenuToggle?: () => void
+  disableMinimize?: boolean
 }) {
+  const router = useRouter()
   const [minimized, setMinimized] = useState(false)
+  const [pendingTab, setPendingTab] = useState<(typeof bottomTabs)[number]['id'] | null>(null)
+  const [routeTab, setRouteTab] = useState<NavbarPage>(current)
   const lastScrollYRef = useRef(0)
+  const lastNavigationRef = useRef<{ value: string; at: number } | null>(null)
   const selectedTab = bottomTabs.some((tab) => tab.id === current) ? current : 'showcase'
+  const activeTab = pendingTab ?? selectedTab
   const items: TabBarItem[] = bottomTabs.map((page) => ({
     value: page.id,
     label: page.label,
     icon: <page.Icon size={26} strokeWidth={2} />,
   }))
 
+  if (routeTab !== current) {
+    setRouteTab(current)
+    if (pendingTab !== null) setPendingTab(null)
+  }
+
   useEffect(() => {
+    if (disableMinimize) return
     const onScroll = () => {
       const y = window.scrollY
       const lastY = lastScrollYRef.current
@@ -277,15 +408,25 @@ function BottomTabBar({
     }
     window.addEventListener('scroll', onScroll, { passive: true })
     return () => window.removeEventListener('scroll', onScroll)
-  }, [])
+  }, [disableMinimize])
 
   return (
     <BottomNavStyled>
       <div className="bottom-tab__scale">
         <TabBar
           items={items}
-          defaultValue={selectedTab}
-          minimized={minimized}
+          value={activeTab}
+          onValueChange={(value) => {
+            const tab = bottomTabs.find((item) => item.id === value)
+            if (!tab) return
+            const now = performance.now()
+            const last = lastNavigationRef.current
+            if (last && last.value === value && now - last.at < 500) return
+            lastNavigationRef.current = { value, at: now }
+            setPendingTab(tab.id)
+            router.push(tab.href)
+          }}
+          minimized={disableMinimize ? false : minimized}
           glassProps={{
             ...settings,
             lensProfile,
@@ -305,17 +446,35 @@ function BottomTabBar({
         shapeRoundness={2}
         glareAngleMode={glareAngleMode}
         borderRadius={standaloneBorderRadius}
+        {...(onMenuToggle ? { tint: { r: 92, g: 170, b: 255, a: 0.5 } } : {})}
         className="bottom-tab__search"
       >
-        <a
-          className="bottom-tab__search-link"
-          href="https://github.com/SAHAJOHN/react-liquid-glass-component"
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="GitHub"
-        >
-          <CodeXml size={26} strokeWidth={2} />
-        </a>
+        {onMenuToggle ? (
+          <button
+            type="button"
+            className={
+              'bottom-tab__menu-button' + (menuOpen ? ' bottom-tab__menu-button--open' : '')
+            }
+            aria-label={menuOpen ? 'Close menu' : 'Menu'}
+            aria-expanded={menuOpen}
+            aria-controls="kit-menu-panel"
+            onClick={onMenuToggle}
+          >
+            <span aria-hidden="true" />
+            <span aria-hidden="true" />
+            <span aria-hidden="true" />
+          </button>
+        ) : (
+          <a
+            className="bottom-tab__search-link"
+            href="https://github.com/SAHAJOHN/react-liquid-glass-component"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="GitHub"
+          >
+            <CodeXml size={26} strokeWidth={2} />
+          </a>
+        )}
       </LiquidGlass>
     </BottomNavStyled>
   )
@@ -330,17 +489,25 @@ export default function Navbar({
   lensMaterial = 'regular',
   standaloneBorderRadius,
   onMenuOpenChange,
+  menuOpen: controlledMenuOpen,
+  bottomMenuButton = false,
+  disableBottomMinimize = false,
   preview = false,
 }: NavbarProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const menuId = useId()
-  const [menuOpen, setMenuOpen] = useState(false)
-  const closeMenu = useCallback(() => setMenuOpen(false), [])
-
-  useEffect(() => {
-    onMenuOpenChange?.(menuOpen)
-  }, [menuOpen, onMenuOpenChange])
+  const [internalMenuOpen, setInternalMenuOpen] = useState(false)
+  const menuOpen = controlledMenuOpen ?? internalMenuOpen
+  const closeMenu = useCallback(() => {
+    setInternalMenuOpen(false)
+    onMenuOpenChange?.(false)
+  }, [onMenuOpenChange])
+  const toggleMenu = useCallback(() => {
+    const next = !menuOpen
+    if (controlledMenuOpen === undefined) setInternalMenuOpen(next)
+    onMenuOpenChange?.(next)
+  }, [controlledMenuOpen, menuOpen, onMenuOpenChange])
 
   useEffect(() => {
     const desktop = window.matchMedia('(min-width: 421px)')
@@ -352,7 +519,7 @@ export default function Navbar({
   }, [closeMenu])
 
   useEffect(() => {
-    if (!menuOpen) return
+    if (!menuOpen || controlledMenuOpen !== undefined) return
     const onPointer = (event: PointerEvent) => {
       if (event.target instanceof Node && !rootRef.current?.contains(event.target)) closeMenu()
     }
@@ -370,32 +537,46 @@ export default function Navbar({
       document.removeEventListener('keydown', onKey)
       window.removeEventListener('scroll', closeMenu, true)
     }
-  }, [menuOpen, closeMenu])
+  }, [menuOpen, controlledMenuOpen, closeMenu])
 
-  const links = () => (
-    <>
-      {pages.map((page) => (
-        <Link
-          key={page.id}
-          href={page.href}
+  const links = () =>
+    preview ? (
+      <>
+        {pages.map((page) => (
+          <span
+            key={page.id}
+            className="navbar__link"
+            aria-current={page.id === current ? 'page' : undefined}
+          >
+            {page.label}
+          </span>
+        ))}
+        <span className="navbar__link">GitHub</span>
+      </>
+    ) : (
+      <>
+        {pages.map((page) => (
+          <Link
+            key={page.id}
+            href={page.href}
+            className="navbar__link"
+            aria-current={page.id === current ? 'page' : undefined}
+            onClick={closeMenu}
+          >
+            {page.label}
+          </Link>
+        ))}
+        <a
           className="navbar__link"
-          aria-current={page.id === current ? 'page' : undefined}
+          href="https://github.com/SAHAJOHN/react-liquid-glass-component"
+          target="_blank"
+          rel="noopener noreferrer"
           onClick={closeMenu}
         >
-          {page.label}
-        </Link>
-      ))}
-      <a
-        className="navbar__link"
-        href="https://github.com/SAHAJOHN/react-liquid-glass-component"
-        target="_blank"
-        rel="noopener noreferrer"
-        onClick={closeMenu}
-      >
-        GitHub
-      </a>
-    </>
-  )
+          GitHub
+        </a>
+      </>
+    )
 
   return (
     <>
@@ -409,7 +590,11 @@ export default function Navbar({
       glareAngleMode={glareAngleMode}
       borderRadius={standaloneBorderRadius}
       ref={rootRef}
-      className={preview ? 'navbar navbar--preview' : 'navbar'}
+      className={
+        preview
+          ? 'navbar navbar--preview'
+          : 'navbar' + (bottomMenuButton ? ' navbar--external-menu' : '')
+      }
       role="navigation"
       aria-label={preview ? 'Main navigation preview' : 'Main navigation'}
       style={preview ? undefined : { position: 'fixed' }}
@@ -417,17 +602,54 @@ export default function Navbar({
       <div className="navbar__inner">
         <span className="navbar__logo">Liquid Glass</span>
         <div className="navbar__links">{links()}</div>
-        <button
-          ref={menuButtonRef}
-          type="button"
-          className="navbar__toggle"
-          aria-expanded={menuOpen}
-          aria-controls={menuId}
-          aria-label={menuOpen ? 'Close menu' : 'Open menu'}
-          onClick={() => setMenuOpen((open) => !open)}
-        >
-          {menuOpen ? 'Close' : 'Menu'}
-        </button>
+        {bottomMenuButton || preview ? (
+          <LiquidGlass
+            {...settings}
+            lensProfile={lensProfile}
+            lensMaterial={lensMaterial}
+            shapeRadius={100}
+            shapeRoundness={2}
+            glareAngleMode={glareAngleMode}
+            tint={{ r: 92, g: 170, b: 255, a: 0.5 }}
+            className="navbar__toggle-pane"
+          >
+            {preview ? (
+              <span className="navbar__toggle" aria-hidden="true">
+                <span aria-hidden="true" />
+                <span aria-hidden="true" />
+                <span aria-hidden="true" />
+              </span>
+            ) : (
+              <button
+                ref={menuButtonRef}
+                type="button"
+                className={'navbar__toggle' + (menuOpen ? ' navbar__toggle--open' : '')}
+                aria-expanded={menuOpen}
+                aria-controls={bottomMenuButton ? 'kit-menu-panel' : menuId}
+                aria-label={menuOpen ? 'Close menu' : 'Menu'}
+                onClick={toggleMenu}
+              >
+                <span aria-hidden="true" />
+                <span aria-hidden="true" />
+                <span aria-hidden="true" />
+              </button>
+            )}
+          </LiquidGlass>
+        ) : (
+          <button
+            ref={menuButtonRef}
+            type="button"
+            className={'navbar__toggle' + (menuOpen ? ' navbar__toggle--open' : '')}
+            aria-expanded={menuOpen}
+            aria-controls={menuId}
+            aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+            onClick={toggleMenu}
+          >
+            <span aria-hidden="true" />
+            <span aria-hidden="true" />
+            <span aria-hidden="true" />
+          </button>
+        )}
       </div>
       {menuOpen && (
         <div className="navbar__mobile" id={menuId}>
@@ -443,6 +665,9 @@ export default function Navbar({
         lensProfile={lensProfile}
         lensMaterial={lensMaterial}
         standaloneBorderRadius={standaloneBorderRadius}
+        menuOpen={menuOpen}
+        onMenuToggle={bottomMenuButton ? toggleMenu : undefined}
+        disableMinimize={disableBottomMinimize}
       />
     )}
     </>

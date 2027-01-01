@@ -67,6 +67,23 @@ export const TabBar = forwardRef<HTMLDivElement, TabBarProps>((props, forwardedR
     onValueChange,
     paddingPx: ROW_PADDING,
   })
+  const [settledValue, setSettledValue] = useState<string | null>(null)
+  const [lastSelectedValue, setLastSelectedValue] = useState<string | null>(
+    engine.selectedValue
+  )
+  const [lastMinimized, setLastMinimized] = useState(minimized)
+  const [dragging, setDragging] = useState(false)
+  const selectedValue = engine.selectedValue
+  if (lastSelectedValue !== selectedValue) {
+    setLastSelectedValue(selectedValue)
+    if (settledValue !== null) setSettledValue(null)
+  }
+  if (lastMinimized !== minimized) {
+    setLastMinimized(minimized)
+    if (settledValue !== null) setSettledValue(null)
+  }
+  const tintSettled =
+    !minimized && !dragging && selectedValue !== null && settledValue === selectedValue
   const {
     'aria-label': ariaLabel,
     'aria-labelledby': ariaLabelledBy,
@@ -106,6 +123,37 @@ export const TabBar = forwardRef<HTMLDivElement, TabBarProps>((props, forwardedR
     if (scene && element) scene.refresh?.(element)
   }, [scene, engine.ratio, engine.lift, items.length, minimized, slotWidth])
 
+  useEffect(() => {
+    const root = rootRef.current
+    if (!root || minimized || dragging || selectedValue === null) return
+    let cancelled = false
+    let frame = 0
+    const poll = () => {
+      if (cancelled) return
+      const selected = root.querySelector<HTMLElement>(
+        '.liquid-glass-tab-bar__item[aria-selected="true"], .liquid-glass-tab-bar__item[aria-current="page"]'
+      )
+      const tint = root.querySelector<HTMLElement>('.liquid-glass-tab-bar__tint-window')
+      if (!selected || !tint) {
+        frame = requestAnimationFrame(poll)
+        return
+      }
+      const delta = Math.abs(
+        tint.getBoundingClientRect().left - selected.getBoundingClientRect().left
+      )
+      if (delta <= 2) {
+        setSettledValue(selectedValue)
+        return
+      }
+      frame = requestAnimationFrame(poll)
+    }
+    frame = requestAnimationFrame(poll)
+    return () => {
+      cancelled = true
+      cancelAnimationFrame(frame)
+    }
+  }, [selectedValue, minimized, dragging])
+
   const lift = engine.lift
   const pillOffset = (engine.ratio / 100) * slotWidth
   const lensColor = `rgb(${Math.round(tint.r)}, ${Math.round(tint.g)}, ${Math.round(tint.b)})`
@@ -141,6 +189,7 @@ export const TabBar = forwardRef<HTMLDivElement, TabBarProps>((props, forwardedR
       className={`liquid-glass-tab-bar ${scene ? 'liquid-glass-tab-bar--managed' : ''} ${hasIcon ? 'liquid-glass-tab-bar--icons' : ''} ${className}`.trim()}
       style={style}
       data-minimized={minimized ? '' : undefined}
+      data-tint-settled={tintSettled ? '' : undefined}
     >
       <LiquidGlass
         {...GLASS_STUDIO_DEFAULTS}
@@ -158,6 +207,13 @@ export const TabBar = forwardRef<HTMLDivElement, TabBarProps>((props, forwardedR
         aria-describedby={ariaDescribedBy}
         onKeyDown={engine.onKeyDown}
         {...engine.handlers}
+        onPointerDownCapture={(event) => {
+          if (event.pointerType === 'mouse' && event.button !== 0) return
+          setDragging(true)
+          setSettledValue(null)
+        }}
+        onPointerUpCapture={() => setDragging(false)}
+        onPointerCancelCapture={() => setDragging(false)}
       >
         {items.map((item, position) => {
           const selected = position === engine.index

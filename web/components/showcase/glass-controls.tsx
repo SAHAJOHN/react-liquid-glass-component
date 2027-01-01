@@ -172,6 +172,10 @@ const GlassControlsStyled = styled.aside`
     width: auto;
     max-height: 40dvh;
   }
+
+  @media (max-width: 700px) {
+    bottom: calc(max(21px, env(safe-area-inset-bottom)) + 62px + 12px);
+  }
 `
 
 type NumericKey = keyof typeof GLASS_STUDIO_RANGES

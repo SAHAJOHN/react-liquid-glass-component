@@ -3,13 +3,12 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import styled, { css } from 'styled-components'
 import { Pause, Play } from 'lucide-react'
-import Navbar from '@/components/navbar'
+import { useNavbarShell } from '@/components/app-shell'
 import { useSpring } from '@/lib/use-spring'
 import { colors, fonts, fontSize, fontWeight, sectionPadding } from '@/lib/responsive'
 import {
   GLASS_STUDIO_DEFAULTS,
   LiquidGlass,
-  LiquidGlassScene,
   SegmentedControl,
 } from '@/components/liquid-glass-client'
 import ShowcaseBackdrop from './showcase-backdrop'
@@ -378,7 +377,7 @@ const showcaseStyles = css`
   }
 `
 
-const CanvasShowcaseStyled = styled(LiquidGlassScene)`
+const CanvasShowcaseStyled = styled.div`
   ${showcaseStyles}
 `
 
@@ -725,6 +724,7 @@ function SwitchControl({
 }
 
 export default function CanvasShowcase() {
+  const { setShowcaseGlareMode } = useNavbarShell()
   const [glareFollowsMouse, setGlareFollowsMouse] = useState(true)
   const [edge, setEdge] = useState<EdgeOption>('bold')
   const [motionPaused, setMotionPaused] = useState(false)
@@ -732,6 +732,11 @@ export default function CanvasShowcase() {
   const glareFollowsScene = useThrottledValue(glareFollowsMouse)
   const sceneEdge = useThrottledValue(edge)
   const glareAngleMode = glareFollowsScene ? 'interactive' : 'manual'
+
+  useEffect(() => {
+    setShowcaseGlareMode(glareAngleMode)
+  }, [glareAngleMode, setShowcaseGlareMode])
+
   const [iconPressed, setIconPressed] = useState(false)
   const iconPaneRef = useRef<HTMLDivElement>(null)
   useSpring(
@@ -842,12 +847,11 @@ export default function CanvasShowcase() {
           </div>
         </LiquidGlass>
       </main>
-      <Navbar current="showcase" settings={GLASS_STUDIO_DEFAULTS} glareAngleMode={glareAngleMode} />
     </>
   )
 
   return (
-    <CanvasShowcaseStyled background="#101c2b" maxPixelRatio={2} maxCanvasPixels={4_000_000}>
+    <CanvasShowcaseStyled>
       <ShowcaseBackdrop paused={sceneMotionPaused} />
       {content}
     </CanvasShowcaseStyled>
