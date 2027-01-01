@@ -127,7 +127,7 @@ function KitSlider({
     if (clamped !== value) onChange(clamped)
   }
 
-  const displayValue = formatSliderValue(value, step, unit)
+  const displayValue = formatSliderValue(value, step, unit, control.displayScale)
 
   return (
     <div
@@ -194,6 +194,7 @@ function KitToggle({
       type="button"
       role="switch"
       aria-checked={value}
+      data-kit-toggle={control.id}
       disabled={disabled}
       className={
         'kit-control kit-control--toggle' + (disabled ? ' kit-control--disabled' : '')
@@ -431,6 +432,7 @@ function KitText({
         disabled={disabled}
         autoComplete="off"
         spellCheck={false}
+        suppressHydrationWarning
         onChange={(event) => onChange(event.target.value)}
       />
     </div>
@@ -468,6 +470,7 @@ function KitColor({
           type="color"
           value={value}
           disabled={disabled}
+          suppressHydrationWarning
           onChange={(event) => onChange(event.target.value)}
         />
       </span>

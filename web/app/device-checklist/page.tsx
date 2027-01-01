@@ -1113,6 +1113,7 @@ export default function DeviceChecklistPage() {
                 onChange={(event) => setDevice({ ...device, model: event.target.value })}
                 placeholder="iPhone 15 Pro"
                 autoComplete="off"
+                suppressHydrationWarning
               />
             </label>
             <label>
@@ -1122,6 +1123,7 @@ export default function DeviceChecklistPage() {
                 onChange={(event) => setDevice({ ...device, ios: event.target.value })}
                 placeholder="iOS 19.2"
                 autoComplete="off"
+                suppressHydrationWarning
               />
             </label>
             <label>
@@ -1131,6 +1133,7 @@ export default function DeviceChecklistPage() {
                 onChange={(event) => setDevice({ ...device, browser: event.target.value })}
                 placeholder="Safari"
                 autoComplete="off"
+                suppressHydrationWarning
               />
             </label>
             <label>
@@ -1140,6 +1143,7 @@ export default function DeviceChecklistPage() {
                 onChange={(event) => setDevice({ ...device, buildId: event.target.value })}
                 placeholder="Commit or build identifier"
                 autoComplete="off"
+                suppressHydrationWarning
               />
             </label>
           </div>
@@ -1201,6 +1205,7 @@ export default function DeviceChecklistPage() {
                         updateItem(item.id, { status: event.target.value as CheckStatus })
                       }
                       aria-label={`${item.id} result`}
+                      suppressHydrationWarning
                     >
                       <option value="Unverified">Unverified</option>
                       <option value="Pass">Pass</option>
@@ -1214,6 +1219,7 @@ export default function DeviceChecklistPage() {
                       onChange={(event) => updateItem(item.id, { notes: event.target.value })}
                       placeholder="Observed result, frame drops, contrast issue, reproduction"
                       aria-label={`${item.id} notes`}
+                      suppressHydrationWarning
                     />
                   </label>
                 </div>
@@ -1232,6 +1238,7 @@ export default function DeviceChecklistPage() {
               placeholder="Safari version, thermal observations, history, screen recording notes"
               aria-label="General notes"
               style={{ minHeight: 110 }}
+              suppressHydrationWarning
             />
           </label>
         </section>
@@ -1269,6 +1276,7 @@ export default function DeviceChecklistPage() {
               value={log}
               readOnly
               aria-label="Generated device checklist log"
+              suppressHydrationWarning
               onFocus={(event) => event.currentTarget.select()}
             />
           </label>

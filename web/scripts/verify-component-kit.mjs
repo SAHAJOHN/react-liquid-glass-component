@@ -1,11 +1,152 @@
 // node scripts/verify-component-kit.mjs http://127.0.0.1:3101
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { unlinkSync, writeFileSync } from 'node:fs'
+import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import ts from 'typescript'
 
 const base = new URL(process.argv[2] ?? 'http://127.0.0.1:3101')
+
+async function loadKitModules() {
+  const dir = new URL('../components/component-kit/', import.meta.url)
+  const load = async (name) => {
+    const source = readFileSync(new URL(name, dir), 'utf8')
+    const js = ts.transpileModule(source, {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+    }).outputText
+    return import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'))
+  }
+  return { controls: await load('controls.ts'), registry: await load('registry.ts') }
+}
+
+function alternateControlValue(control) {
+  if (control.kind === 'slider') {
+    const span = control.max - control.min
+    for (const raw of [control.max, control.min, control.min + span * 0.5, control.min + span * 0.73]) {
+      const clamped = Math.min(control.max, Math.max(control.min, raw))
+      const stepped = Math.round((clamped - control.min) / control.step) * control.step + control.min
+      const decimals = Math.min(
+        4,
+        Math.max(
+          (String(control.step).split('.')[1]?.length ?? 0),
+          (String(control.min).split('.')[1]?.length ?? 0)
+        )
+      )
+      const value = Number(stepped.toFixed(decimals))
+      if (value !== control.defaultValue) return value
+    }
+    throw new Error(`no alternate value for slider ${control.id}`)
+  }
+  if (control.kind === 'toggle') return !control.defaultValue
+  if (control.kind === 'select') {
+    return control.options.find((option) => option.value !== control.defaultValue).value
+  }
+  if (control.kind === 'text') return `${control.defaultValue} 7`
+  if (control.kind === 'color') {
+    return control.defaultValue.toLowerCase() === '#ff0000' ? '#00ff00' : '#ff0000'
+  }
+  throw new Error(`unknown control kind for ${control.id}`)
+}
+
+function snippetSyntaxErrors(code) {
+  const result = ts.transpileModule(code, {
+    fileName: 'kit-snippet.tsx',
+    compilerOptions: {
+      jsx: ts.JsxEmit.ReactJSX,
+      module: ts.ModuleKind.ESNext,
+      target: ts.ScriptTarget.ES2022,
+    },
+    reportDiagnostics: true,
+  })
+  return (result.diagnostics ?? [])
+    .filter((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error)
+    .map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, ' '))
+}
+
+async function verifyCodeSync() {
+  const { controls, registry } = await loadKitModules()
+  for (const entry of registry.KIT_ENTRIES) {
+    const defaults = controls.getKitControlDefaults(entry.controls)
+    const baseCode = controls.renderKitCode(entry.code, entry.controls, defaults)
+    assert.equal(
+      /\{\{[A-Za-z0-9_]+\}\}/.test(baseCode),
+      false,
+      `${entry.slug} usage code has no unresolved prop tokens`
+    )
+    assert.deepEqual(snippetSyntaxErrors(baseCode), [], `${entry.slug} usage code parses as TSX`)
+    const directTokens = new Set(
+      [...entry.code.matchAll(/\{\{([A-Za-z0-9_]+)\}\}/g)].map((match) => match[1])
+    )
+    const alphaIds = new Set(
+      entry.controls
+        .filter((control) => control.kind === 'color' && control.alphaControlId)
+        .map((control) => control.alphaControlId)
+    )
+    for (const control of entry.controls) {
+      assert.ok(
+        directTokens.has(control.id) || alphaIds.has(control.id),
+        `${entry.slug} ${control.id} is referenced by the usage code`
+      )
+      const alternate = alternateControlValue(control)
+      const changed = {
+        ...defaults,
+        [control.id]: alternate,
+      }
+      const changedCode = controls.renderKitCode(entry.code, entry.controls, changed)
+      assert.notEqual(
+        changedCode,
+        baseCode,
+        `${entry.slug} ${control.id} updates the usage code`
+      )
+      if (control.kind === 'select') {
+        const rendered = new Set()
+        for (const option of control.options) {
+          const optionCode = controls.renderKitCode(entry.code, entry.controls, {
+            ...defaults,
+            [control.id]: option.value,
+          })
+          assert.equal(
+            rendered.has(optionCode),
+            false,
+            `${entry.slug} ${control.id} option ${option.value} has distinct usage code`
+          )
+          rendered.add(optionCode)
+        }
+      }
+      if (control.kind === 'text') {
+        const escaped = controls.renderKitCode(entry.code, entry.controls, {
+          ...defaults,
+          [control.id]: `A <B> & "C" 'D' {E}`,
+        })
+        assert.deepEqual(
+          snippetSyntaxErrors(escaped),
+          [],
+          `${entry.slug} ${control.id} escapes JSX characters in usage code`
+        )
+      }
+    }
+  }
+  const switchEntry = registry.KIT_ENTRIES.find((entry) => entry.slug === 'switch')
+  const switchDefaults = controls.getKitControlDefaults(switchEntry.controls)
+  const switchOff = controls.renderKitCode(switchEntry.code, switchEntry.controls, {
+    ...switchDefaults,
+    checked: false,
+  })
+  assert.ok(
+    switchOff.includes('const [checked, setChecked] = useState(false)'),
+    'switch usage code initialises checked state from its control'
+  )
+  assert.ok(
+    switchOff.includes('const [visualOn, setVisualOn] = useState(checked)'),
+    'switch usage code initialises visual track state from checked'
+  )
+  const iconEntry = registry.KIT_ENTRIES.find((entry) => entry.slug === 'icon-button')
+  assert.ok(
+    iconEntry.code.includes("import { useEffect, useRef, useState } from 'react'"),
+    'icon button usage code imports useEffect for its spring hook'
+  )
+}
 const session = `liquid-component-kit-${process.pid}`
 const init = join(tmpdir(), `${session}.js`)
 writeFileSync(
@@ -58,19 +199,19 @@ const KIT_ENTRIES = [
 ]
 
 const KIT_CONTROL_COUNTS = {
-  'liquid-glass': 6,
-  button: 5,
-  'icon-button': 4,
-  switch: 3,
-  'segmented-control': 3,
-  navbar: 4,
-  'tab-bar': 3,
+  'liquid-glass': 28,
+  button: 25,
+  'icon-button': 26,
+  switch: 24,
+  'segmented-control': 24,
+  navbar: 26,
+  'tab-bar': 25,
 }
 
 const KIT_SELECT_COUNTS = {
   'liquid-glass': 3,
   button: 1,
-  'icon-button': 0,
+  'icon-button': 1,
   switch: 1,
   'segmented-control': 2,
   navbar: 4,
@@ -112,6 +253,7 @@ const readDetail = () =>
 
 let opened = false
 try {
+  await verifyCodeSync()
   browser(['--init-script', init, 'open', 'about:blank'])
   opened = true
   browser(['set', 'viewport', '1440', '900'])
@@ -686,9 +828,37 @@ try {
       sliders: [...root.querySelectorAll('[role="slider"]')].map((el) => el.getAttribute('aria-valuetext')),
       selects: [...root.querySelectorAll('[data-kit-select]')].map((el) => ({ id: el.getAttribute('data-kit-select'), value: el.getAttribute('data-value'), disabled: el.disabled })),
       materialDisabled: root.querySelector('[data-kit-select="lensMaterial"]').disabled,
+      tintDisabled: root.querySelector('input[name="tint"]').disabled,
     }
   })()`)
-  assert.deepEqual(customDefaults.sliders, ['20px', '100%', '2'], 'liquid glass customize sliders start at defaults')
+  assert.deepEqual(
+    customDefaults.sliders,
+    [
+      '0%',
+      '0',
+      '20px',
+      '100%',
+      '2',
+      '0.05',
+      '1.4',
+      '0',
+      '30',
+      '20',
+      '20',
+      '30',
+      '20',
+      '90',
+      '50',
+      '80',
+      '-45°',
+      '1',
+      '25',
+      '15',
+      '0px',
+      '-10px',
+    ],
+    'liquid glass customize sliders start at defaults'
+  )
   assert.deepEqual(
     customDefaults.selects.map(({ id, value }) => ({ id, value })),
     [
@@ -699,6 +869,7 @@ try {
     'liquid glass customize comboboxes start at defaults'
   )
   assert.equal(customDefaults.materialDisabled, true, 'material is disabled while profile is studio')
+  assert.equal(customDefaults.tintDisabled, true, 'tint color is disabled while tint opacity is 0')
 
   evaluate(`(() => {
     const trigger = document.querySelector('.kit-customize [data-kit-select="glareAngleMode"]')
@@ -806,7 +977,34 @@ try {
       resetHidden: reset.getAttribute('aria-hidden'),
     }
   })()`)
-  assert.deepEqual(resetValues.sliders, ['20px', '100%', '2'], 'reset restores slider defaults')
+  assert.deepEqual(
+    resetValues.sliders,
+    [
+      '0%',
+      '0',
+      '20px',
+      '100%',
+      '2',
+      '0.05',
+      '1.4',
+      '0',
+      '30',
+      '20',
+      '20',
+      '30',
+      '20',
+      '90',
+      '50',
+      '80',
+      '-45°',
+      '1',
+      '25',
+      '15',
+      '0px',
+      '-10px',
+    ],
+    'reset restores slider defaults'
+  )
   assert.deepEqual(resetValues.selects, ['interactive', 'studio', 'regular'], 'reset restores combobox defaults')
   assert.equal(resetValues.materialDisabled, true, 'reset disables dependent material again')
   assert.equal(resetValues.resetDisabled, true, 'reset disables itself after restoring defaults')
@@ -823,7 +1021,7 @@ try {
     return true
   })()`)
   evaluate(`(() => {
-    const input = document.querySelector('.kit-customize input[type="color"]')
+    const input = document.querySelector('.kit-customize input[type="color"][name="tint"]')
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
     setter.call(input, '#ff3b30')
     input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -843,16 +1041,50 @@ try {
   assert.equal(/\{\{[A-Za-z0-9_]+\}\}/.test(buttonCode), false, 'button usage code has no tokens')
   await openPreviewTab('customize button round trip')
 
+  await selectDesktop('icon-button', 'Icon button')
+  await wait(350)
+  await waitForSceneReady('customize icon button')
+  await openCodeTab()
+  const iconCode = await readCodeText()
+  assert.ok(iconCode.includes('aria-label="Background motion"'), 'icon button code carries its label')
+  assert.ok(iconCode.includes('tint={{ r: 255, g: 255, b: 255, a: 0 }}'), 'icon button code carries tint')
+  assert.equal(/\{\{[A-Za-z0-9_]+\}\}/.test(iconCode), false, 'icon button usage code has no tokens')
+  await openPreviewTab('customize icon code round trip')
+
   await selectDesktop('switch', 'Switch')
   await wait(350)
   await waitForSceneReady('customize switch')
+  assert.equal(evaluate(`document.querySelector('.kit-customize input[name="offColor"]').disabled`), true, 'off color is disabled while switch is on')
   evaluate(`document.querySelector('.kit-demo-switch__hit').click()`)
   await wait(400)
   assert.equal(evaluate(`document.querySelector('.kit-customize [role="switch"]').getAttribute('aria-checked')`), 'false', 'preview interaction updates the On control')
   assert.equal(evaluate(`document.querySelector('.kit-demo-switch__hit').getAttribute('aria-checked')`), 'false', 'switch preview follows its control')
+  assert.equal(evaluate(`document.querySelector('.kit-customize input[name="offColor"]').disabled`), false, 'off color enables while switch is off')
+  assert.equal(evaluate(`document.querySelector('.kit-customize input[name="onColor"]').disabled`), true, 'on color disables while switch is off')
   evaluate(`document.querySelector('.kit-customize [role="switch"]').click()`)
   await wait(400)
   assert.equal(evaluate(`document.querySelector('.kit-demo-switch__hit').getAttribute('aria-checked')`), 'true', 'toggle control drives the switch preview')
+  assert.equal(evaluate(`document.querySelector('.kit-customize input[name="offColor"]').disabled`), true, 'off color disables again when switch is on')
+  evaluate(`(() => {
+    const input = document.querySelector('.kit-customize input[type="color"][name="tint"]')
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+    setter.call(input, '#ff3b30')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    return true
+  })()`)
+  await wait(300)
+  assert.ok(
+    evaluate(`document.querySelector('.kit-demo-switch__knob-pane')?.getAttribute('style') ?? ''`).includes('rgba(255, 59, 48'),
+    'tint control changes the knob glass tint'
+  )
+  await openCodeTab()
+  const switchCode = await readCodeText()
+  assert.ok(switchCode.includes('{ r: 255, g: 59, b: 48, a: 0.92 - 0.74 * knobLift }'), 'switch usage code reflects tint with dynamic alpha')
+  assert.ok(switchCode.includes("'#30d158'"), 'switch usage code reflects onColor')
+  assert.ok(switchCode.includes("'#5a5a5e'"), 'switch usage code reflects offColor')
+  assert.equal(/\{\{[A-Za-z0-9_]+\}\}/.test(switchCode), false, 'switch usage code has no tokens')
+  await openPreviewTab('customize switch code round trip')
 
   await selectDesktop('segmented-control', 'Tabs')
   await wait(350)
@@ -863,6 +1095,12 @@ try {
   evaluate(`document.querySelector('.kit-demo-segmented__control [data-segment-value="light"]').click()`)
   await wait(350)
   assert.equal(evaluate(`document.querySelector('.kit-customize [data-kit-select="value"]').getAttribute('data-value')`), 'light', 'segmented preview updates its combobox control')
+  await openCodeTab()
+  const tabsCode = await readCodeText()
+  assert.ok(tabsCode.includes("'--liquid-glass-accent': '#5ac8fa'"), 'tabs usage code reflects accent')
+  assert.ok(tabsCode.includes("'--liquid-glass-lens-tint': 'rgba(255, 255, 255, 0.35)'"), 'tabs usage code reflects lens tint')
+  assert.equal(/\{\{[A-Za-z0-9_]+\}\}/.test(tabsCode), false, 'tabs usage code has no tokens')
+  await openPreviewTab('customize tabs code round trip')
 
   await selectDesktop('navbar', 'Navbar')
   await wait(350)
@@ -880,6 +1118,13 @@ try {
     'current page control marks the matching navbar link'
   )
   assert.equal(evaluate(`document.querySelector('.kit-customize [data-kit-select="lensMaterial"]').disabled`), false, 'navbar material enables for iOS')
+  await openCodeTab()
+  const navbarCode = await readCodeText()
+  assert.ok(navbarCode.includes('convexity={0}'), 'navbar usage code carries convexity')
+  assert.ok(navbarCode.includes("const studioProps = {"), 'navbar usage code defines studio props')
+  assert.ok(navbarCode.includes('settings={{ ...GLASS_STUDIO_DEFAULTS, ...studioProps, refThickness: 15, tint: { r: 255, g: 255, b: 255, a: 0 } }}'), 'navbar usage code carries settings')
+  assert.equal(/\{\{[A-Za-z0-9_]+\}\}/.test(navbarCode), false, 'navbar usage code has no tokens')
+  await openPreviewTab('customize navbar code round trip')
 
   await selectDesktop('tab-bar', 'TabBar')
   await wait(350)
@@ -902,7 +1147,7 @@ try {
   await selectDesktop('liquid-glass', 'Liquid Glass')
   await wait(350)
   await waitForSceneReady('customize reset on switch')
-  assert.equal(evaluate(`document.querySelector('.kit-customize [role="slider"]').getAttribute('aria-valuenow')`), '20', 'switching components resets prop controls')
+  assert.equal(evaluate(`document.querySelector('.kit-customize [role="slider"][aria-label="Edge thickness"]').getAttribute('aria-valuenow')`), '20', 'switching components resets prop controls')
   await selectDesktop('tab-bar', 'TabBar')
   await wait(350)
   await waitForSceneReady('pager base')
@@ -1078,7 +1323,7 @@ try {
   // Sidebar filter + category picker.
   await selectDesktop('switch', 'Switch')
   await wait(350)
-  assert.equal(evaluate(`document.querySelectorAll('.kit-props__table tbody tr').length`), 6, 'switch props rows')
+  assert.equal(evaluate(`document.querySelectorAll('.kit-props__table tbody tr').length`), 8, 'switch props rows')
   evaluate(`(() => {
     const input = document.querySelector('.kit-sidebar__filter-input')
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
@@ -1418,7 +1663,7 @@ try {
   }
 
   console.log(
-    'PASS component kit: reactbits layout, sidebar filter, tabs, code scroll, props, interactions and responsive widths'
+    'PASS component kit: code sync, reactbits layout, sidebar filter, tabs, code scroll, props, interactions and responsive widths'
   )
 } catch (error) {
   try {

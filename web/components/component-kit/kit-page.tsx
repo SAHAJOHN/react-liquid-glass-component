@@ -1689,7 +1689,7 @@ const KitPageStyled = styled.div`
 
   .kit-demo-panel {
     width: min(430px, 100%);
-    padding: 24px 32px;
+    padding: 40px 32px;
   }
 
   .kit-demo-panel > .liquid-glass__content {
@@ -1820,12 +1820,10 @@ const KitPageStyled = styled.div`
     position: absolute;
     inset: 0;
     border-radius: 9999px;
-    background: #5a5a5e;
     transition: background-color 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
   .kit-demo-switch__wrap--on .kit-demo-switch__track {
-    background: #30d158;
     transition-duration: 0.68s;
   }
 
@@ -2045,7 +2043,7 @@ const KitPageStyled = styled.div`
     }
 
     .kit-demo-panel {
-      padding: 20px;
+      padding: 40px 20px;
     }
 
     .kit-demo-panel__title {

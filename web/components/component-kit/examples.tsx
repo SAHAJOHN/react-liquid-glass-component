@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type ComponentType,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { ArrowUpDown, Eye, Pause, Play } from 'lucide-react'
@@ -52,26 +53,96 @@ const kitTabItems: TabBarItem[] = [
   { value: 'scroll-edge', label: 'ScrollEdge', icon: <ArrowUpDown size={26} strokeWidth={2} /> },
 ]
 
+function readGlassStudioProps(values: KitControlValues) {
+  return {
+    refDistance: readNumber(values, 'refDistance', 0.05),
+    refFactor: readNumber(values, 'refFactor', 1.4),
+    refDispersion: readNumber(values, 'refDispersion', 0),
+    refFresnelRange: readNumber(values, 'refFresnelRange', 30),
+    refFresnelHardness: readNumber(values, 'refFresnelHardness', 20),
+    refFresnelFactor: readNumber(values, 'refFresnelFactor', 20),
+    glareRange: readNumber(values, 'glareRange', 30),
+    glareHardness: readNumber(values, 'glareHardness', 20),
+    glareFactor: readNumber(values, 'glareFactor', 90),
+    glareConvergence: readNumber(values, 'glareConvergence', 50),
+    glareOppositeFactor: readNumber(values, 'glareOppositeFactor', 80),
+    glareAngle: readNumber(values, 'glareAngle', -45),
+    blurRadius: readNumber(values, 'blurRadius', 1),
+    blurEdge: readBoolean(values, 'blurEdge', true),
+    shadowExpand: readNumber(values, 'shadowExpand', 25),
+    shadowFactor: readNumber(values, 'shadowFactor', 15),
+    shadowPosition: {
+      x: readNumber(values, 'shadowX', 0),
+      y: readNumber(values, 'shadowY', -10),
+    },
+  }
+}
+
 function LiquidGlassDemo({ values }: LiveExampleProps) {
+  const label = readString(values, 'label', 'Liquid Glass')
   const refThickness = readNumber(values, 'refThickness', 20)
+  const refDistance = readNumber(values, 'refDistance', 0.05)
+  const refFactor = readNumber(values, 'refFactor', 1.4)
+  const refDispersion = readNumber(values, 'refDispersion', 0)
+  const refFresnelRange = readNumber(values, 'refFresnelRange', 30)
+  const refFresnelHardness = readNumber(values, 'refFresnelHardness', 20)
+  const refFresnelFactor = readNumber(values, 'refFresnelFactor', 20)
+  const glareRange = readNumber(values, 'glareRange', 30)
+  const glareHardness = readNumber(values, 'glareHardness', 20)
+  const glareFactor = readNumber(values, 'glareFactor', 90)
+  const glareConvergence = readNumber(values, 'glareConvergence', 50)
+  const glareOppositeFactor = readNumber(values, 'glareOppositeFactor', 80)
+  const glareAngle = readNumber(values, 'glareAngle', -45)
+  const blurRadius = readNumber(values, 'blurRadius', 1)
+  const blurEdge = readBoolean(values, 'blurEdge', true)
+  const shadowExpand = readNumber(values, 'shadowExpand', 25)
+  const shadowFactor = readNumber(values, 'shadowFactor', 15)
+  const shadowX = readNumber(values, 'shadowX', 0)
+  const shadowY = readNumber(values, 'shadowY', -10)
   const shapeRadius = readNumber(values, 'shapeRadius', 100)
   const shapeRoundness = readNumber(values, 'shapeRoundness', 2)
   const glareAngleMode = readEnum(values, 'glareAngleMode', glareModes, 'interactive')
   const lensProfile = readEnum(values, 'lensProfile', lensProfiles, 'studio')
   const lensMaterial = readEnum(values, 'lensMaterial', lensMaterials, 'regular')
+  const convexity = readNumber(values, 'convexity', 0)
+  const tintOpacity = readNumber(values, 'tintOpacity', 0)
+  const tintRgb = parseHexColor(readString(values, 'tint', '#ffffff')) ?? {
+    r: 255,
+    g: 255,
+    b: 255,
+  }
 
   return (
     <LiquidGlass
       {...GLASS_STUDIO_DEFAULTS}
+      tint={{ ...tintRgb, a: tintOpacity }}
       refThickness={refThickness}
+      refDistance={refDistance}
+      refFactor={refFactor}
+      refDispersion={refDispersion}
+      refFresnelRange={refFresnelRange}
+      refFresnelHardness={refFresnelHardness}
+      refFresnelFactor={refFresnelFactor}
+      glareRange={glareRange}
+      glareHardness={glareHardness}
+      glareFactor={glareFactor}
+      glareConvergence={glareConvergence}
+      glareOppositeFactor={glareOppositeFactor}
+      glareAngle={glareAngle}
+      blurRadius={blurRadius}
+      blurEdge={blurEdge}
+      shadowExpand={shadowExpand}
+      shadowFactor={shadowFactor}
+      shadowPosition={{ x: shadowX, y: shadowY }}
       shapeRadius={shapeRadius}
       shapeRoundness={shapeRoundness}
       glareAngleMode={glareAngleMode}
       lensProfile={lensProfile}
       lensMaterial={lensMaterial}
+      convexity={convexity}
       className="kit-demo-panel"
     >
-      <p className="kit-demo-panel__title">Liquid Glass</p>
+      <p className="kit-demo-panel__title">{label}</p>
     </LiquidGlass>
   )
 }
@@ -88,7 +159,10 @@ function GlassButtonDemo({ values }: LiveExampleProps) {
     g: 170,
     b: 255,
   }
-  const tint = { ...tintRgb, a: 0.5 }
+  const tintOpacity = readNumber(values, 'tintOpacity', 0.5)
+  const refThickness = readNumber(values, 'refThickness', 12)
+  const tint = { ...tintRgb, a: tintOpacity }
+  const studioProps = readGlassStudioProps(values)
 
   useSpring(
     pressed ? 1.15 : 1,
@@ -105,7 +179,9 @@ function GlassButtonDemo({ values }: LiveExampleProps) {
   return (
     <LiquidGlass
       {...GLASS_STUDIO_DEFAULTS}
+      {...studioProps}
       tint={tint}
+      refThickness={refThickness}
       shapeRadius={shapeRadius}
       shapeRoundness={shapeRoundness}
       glareAngleMode={glareAngleMode}
@@ -134,9 +210,18 @@ function GlassButtonDemo({ values }: LiveExampleProps) {
 
 function IconButtonDemo({ values, onChange }: LiveExampleProps) {
   const paused = readBoolean(values, 'paused', false)
+  const label = readString(values, 'label', 'Background motion')
+  const glareAngleMode = readEnum(values, 'glareAngleMode', glareModes, 'interactive')
   const refThickness = readNumber(values, 'refThickness', 6)
   const shapeRadius = readNumber(values, 'shapeRadius', 100)
   const shapeRoundness = readNumber(values, 'shapeRoundness', 2)
+  const tintOpacity = readNumber(values, 'tintOpacity', 0)
+  const tintRgb = parseHexColor(readString(values, 'tint', '#ffffff')) ?? {
+    r: 255,
+    g: 255,
+    b: 255,
+  }
+  const studioProps = readGlassStudioProps(values)
   const [pressed, setPressed] = useState(false)
   const paneRef = useRef<HTMLDivElement>(null)
 
@@ -155,17 +240,19 @@ function IconButtonDemo({ values, onChange }: LiveExampleProps) {
   return (
     <LiquidGlass
       {...GLASS_STUDIO_DEFAULTS}
+      {...studioProps}
+      tint={{ ...tintRgb, a: tintOpacity }}
       refThickness={refThickness}
       shapeRadius={shapeRadius}
       shapeRoundness={shapeRoundness}
-      glareAngleMode="interactive"
+      glareAngleMode={glareAngleMode}
       ref={paneRef}
       className="kit-demo-icon__pane"
     >
       <button
         type="button"
         aria-pressed={paused}
-        aria-label="Background motion"
+        aria-label={label}
         className="kit-demo-icon__button"
         onPointerDown={() => setPressed(true)}
         onPointerMove={(event) => {
@@ -189,8 +276,16 @@ function IconButtonDemo({ values, onChange }: LiveExampleProps) {
 
 function SwitchDemo({ values, onChange }: LiveExampleProps) {
   const checked = readBoolean(values, 'checked', true)
-  const refThickness = readNumber(values, 'refThickness', 6)
+  const onColor = readString(values, 'onColor', '#30d158')
+  const offColor = readString(values, 'offColor', '#5a5a5e')
   const glareAngleMode = readEnum(values, 'glareAngleMode', glareModes, 'interactive')
+  const refThickness = readNumber(values, 'refThickness', 6)
+  const tintRgb = parseHexColor(readString(values, 'tint', '#ffffff')) ?? {
+    r: 255,
+    g: 255,
+    b: 255,
+  }
+  const studioProps = readGlassStudioProps(values)
   const [knobDragX, setKnobDragX] = useState<number | null>(null)
   const [lensOn, setLensOn] = useState(false)
   const [visualOn, setVisualOn] = useState(checked)
@@ -364,23 +459,29 @@ function SwitchDemo({ values, onChange }: LiveExampleProps) {
       >
         <LiquidGlass
           {...GLASS_STUDIO_DEFAULTS}
+          {...studioProps}
           refThickness={refThickness}
           shapeRadius={100}
           shapeRoundness={2}
           glareAngleMode={glareAngleMode}
           className="kit-demo-switch__pane"
         >
-          <span className="kit-demo-switch__track" aria-hidden="true" />
+          <span
+            className="kit-demo-switch__track"
+            style={{ backgroundColor: visualOn ? onColor : offColor }}
+            aria-hidden="true"
+          />
           <span className="kit-demo-switch__off-dot" aria-hidden="true" />
           <span className="kit-demo-switch__on-dash" aria-hidden="true" />
         </LiquidGlass>
         <LiquidGlass
           {...GLASS_STUDIO_DEFAULTS}
-          tint={{ r: 255, g: 255, b: 255, a: 0.92 - 0.74 * knobLift }}
-          refThickness={Math.max(8, 10 - 2 * knobLift)}
-          refFresnelRange={30 + 5 * knobLift}
-          refFresnelFactor={20 - 14 * knobLift}
-          glareFactor={90 - 75 * knobLift}
+          {...studioProps}
+          tint={{ ...tintRgb, a: 0.92 - 0.74 * knobLift }}
+          refThickness={Math.max(1, (refThickness / 6) * (10 - 2 * knobLift))}
+          refFresnelRange={studioProps.refFresnelRange + 5 * knobLift}
+          refFresnelFactor={Math.max(0, studioProps.refFresnelFactor - 14 * knobLift)}
+          glareFactor={Math.max(0, studioProps.glareFactor - 75 * knobLift)}
           magnification={1 - 0.22 * knobLift}
           shapeRadius={100}
           shapeRoundness={2}
@@ -407,6 +508,21 @@ function SegmentedDemo({ values, onChange }: LiveExampleProps) {
   const active = readEnum(values, 'value', edgeValues, 'bold')
   const glareAngleMode = readEnum(values, 'glareAngleMode', glareModes, 'interactive')
   const refThickness = readNumber(values, 'refThickness', 6)
+  const accent = readString(values, 'accent', '#5ac8fa')
+  const lensTintRgb = parseHexColor(readString(values, 'lensTint', '#ffffff')) ?? {
+    r: 255,
+    g: 255,
+    b: 255,
+  }
+  const lensTintOpacity = readNumber(values, 'lensTintOpacity', 0.35)
+  const studioProps = readGlassStudioProps(values)
+  const segmentedStyle: CSSProperties & {
+    '--liquid-glass-accent': string
+    '--liquid-glass-lens-tint': string
+  } = {
+    '--liquid-glass-accent': accent,
+    '--liquid-glass-lens-tint': `rgba(${lensTintRgb.r}, ${lensTintRgb.g}, ${lensTintRgb.b}, ${lensTintOpacity})`,
+  }
 
   return (
     <SegmentedControl
@@ -414,7 +530,8 @@ function SegmentedDemo({ values, onChange }: LiveExampleProps) {
       value={active}
       onValueChange={(next) => onChange('value', next)}
       aria-label=""
-      glassProps={{ glareAngleMode, refThickness }}
+      glassProps={{ ...studioProps, glareAngleMode, refThickness }}
+      style={segmentedStyle}
       className="kit-demo-segmented__control"
     />
   )
@@ -425,6 +542,15 @@ function NavbarDemo({ values }: LiveExampleProps) {
   const glareAngleMode = readEnum(values, 'glareAngleMode', glareModes, 'interactive')
   const lensProfile = readEnum(values, 'lensProfile', lensProfiles, 'studio')
   const lensMaterial = readEnum(values, 'lensMaterial', lensMaterials, 'regular')
+  const refThickness = readNumber(values, 'refThickness', 15)
+  const convexity = readNumber(values, 'convexity', 0)
+  const tintOpacity = readNumber(values, 'tintOpacity', 0)
+  const tintRgb = parseHexColor(readString(values, 'tint', '#ffffff')) ?? {
+    r: 255,
+    g: 255,
+    b: 255,
+  }
+  const studioProps = readGlassStudioProps(values)
 
   return (
     <div className="kit-demo-navbar">
@@ -434,6 +560,13 @@ function NavbarDemo({ values }: LiveExampleProps) {
         glareAngleMode={glareAngleMode}
         lensProfile={lensProfile}
         lensMaterial={lensMaterial}
+        convexity={convexity}
+        settings={{
+          ...GLASS_STUDIO_DEFAULTS,
+          ...studioProps,
+          refThickness,
+          tint: { ...tintRgb, a: tintOpacity },
+        }}
       />
     </div>
   )
@@ -443,6 +576,22 @@ function TabBarDemo({ values, onChange }: LiveExampleProps) {
   const active = readEnum(values, 'value', tabValues, 'showcase')
   const glareAngleMode = readEnum(values, 'glareAngleMode', glareModes, 'interactive')
   const minimized = readBoolean(values, 'minimized', false)
+  const refThickness = readNumber(values, 'refThickness', 15)
+  const accent = readString(values, 'accent', '#5ac8fa')
+  const lensTintRgb = parseHexColor(readString(values, 'lensTint', '#ffffff')) ?? {
+    r: 255,
+    g: 255,
+    b: 255,
+  }
+  const lensTintOpacity = readNumber(values, 'lensTintOpacity', 0.35)
+  const studioProps = readGlassStudioProps(values)
+  const tabBarStyle: CSSProperties & {
+    '--liquid-glass-accent': string
+    '--liquid-glass-lens-tint': string
+  } = {
+    '--liquid-glass-accent': accent,
+    '--liquid-glass-lens-tint': `rgba(${lensTintRgb.r}, ${lensTintRgb.g}, ${lensTintRgb.b}, ${lensTintOpacity})`,
+  }
 
   return (
     <div className="kit-demo-tabbar">
@@ -452,7 +601,8 @@ function TabBarDemo({ values, onChange }: LiveExampleProps) {
         onValueChange={(next) => onChange('value', next)}
         minimized={minimized}
         aria-label="Kit preview tabs"
-        glassProps={{ glareAngleMode }}
+        glassProps={{ ...studioProps, glareAngleMode, refThickness }}
+        style={tabBarStyle}
         className="kit-demo-tabbar__bar"
       />
     </div>

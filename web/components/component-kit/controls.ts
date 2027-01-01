@@ -11,6 +11,7 @@ interface KitControlBase {
   id: string
   label: string
   enabledWhen?: { id: string; equals: KitControlValue }
+  disabledWhen?: { id: string; equals: KitControlValue }
 }
 
 export interface KitSliderControl extends KitControlBase {
@@ -20,6 +21,7 @@ export interface KitSliderControl extends KitControlBase {
   max: number
   step: number
   unit?: string
+  displayScale?: number
 }
 
 export interface KitToggleControl extends KitControlBase {
@@ -43,6 +45,9 @@ export interface KitColorControl extends KitControlBase {
   kind: 'color'
   defaultValue: string
   alpha?: number
+  alphaExpression?: string
+  alphaControlId?: string
+  format?: 'tint' | 'css' | 'rgba'
 }
 
 export type KitControl =
@@ -61,8 +66,13 @@ export function getKitControlDefaults(controls: readonly KitControl[]): KitContr
 }
 
 export function isControlEnabled(control: KitControl, values: KitControlValues): boolean {
-  if (!control.enabledWhen) return true
-  return values[control.enabledWhen.id] === control.enabledWhen.equals
+  if (control.enabledWhen && values[control.enabledWhen.id] !== control.enabledWhen.equals) {
+    return false
+  }
+  if (control.disabledWhen && values[control.disabledWhen.id] === control.disabledWhen.equals) {
+    return false
+  }
+  return true
 }
 
 export function parseHexColor(hex: string): { r: number; g: number; b: number } | null {
@@ -83,9 +93,17 @@ function decimalPlaces(step: number): number {
   return dot === -1 ? 0 : text.length - dot - 1
 }
 
-export function formatSliderValue(value: number, step: number, unit?: string): string {
-  const decimals = Math.min(4, decimalPlaces(step))
-  const formatted = String(Number(value.toFixed(decimals)))
+export function formatSliderValue(
+  value: number,
+  step: number,
+  unit?: string,
+  displayScale = 1
+): string {
+  const decimals = Math.min(
+    4,
+    Math.max(decimalPlaces(step), decimalPlaces(step * displayScale))
+  )
+  const formatted = String(Number((value * displayScale).toFixed(decimals)))
   return unit ? `${formatted}${unit}` : formatted
 }
 
@@ -94,11 +112,17 @@ function escapeJsxText(text: string): string {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
     .replace(/\{/g, '&#123;')
     .replace(/\}/g, '&#125;')
 }
 
-function formatCodeValue(control: KitControl, value: KitControlValue): string {
+function formatCodeValue(
+  control: KitControl,
+  value: KitControlValue,
+  values: KitControlValues
+): string {
   switch (control.kind) {
     case 'slider':
       return typeof value === 'number' ? String(value) : String(control.defaultValue)
@@ -113,7 +137,17 @@ function formatCodeValue(control: KitControl, value: KitControlValue): string {
       const rgb =
         parseHexColor(hex) ??
         parseHexColor(control.defaultValue) ?? { r: 255, g: 255, b: 255 }
-      const alpha = control.alpha ?? 1
+      const format = control.format ?? 'tint'
+      if (format === 'css') {
+        return parseHexColor(hex) ? hex.toLowerCase() : control.defaultValue.toLowerCase()
+      }
+      const alphaValue = control.alphaControlId ? values[control.alphaControlId] : undefined
+      const alpha =
+        control.alphaExpression ??
+        (typeof alphaValue === 'number' ? alphaValue : control.alpha ?? 1)
+      if (format === 'rgba') {
+        return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${alpha})`
+      }
       return `{ r: ${rgb.r}, g: ${rgb.g}, b: ${rgb.b}, a: ${alpha} }`
     }
     default: {
@@ -133,7 +167,7 @@ export function renderKitCode(
     const control = byId.get(id)
     if (!control) return match
     const value = values[id] ?? control.defaultValue
-    return formatCodeValue(control, value)
+    return formatCodeValue(control, value, values)
   })
 }
 

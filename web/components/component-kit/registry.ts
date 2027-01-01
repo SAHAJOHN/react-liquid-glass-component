@@ -60,6 +60,194 @@ export const KIT_CATEGORIES: KitCategory[] = [
   },
 ]
 
+function glassStudioControls(): KitControl[] {
+  return [
+    {
+      kind: 'slider',
+      id: 'refDistance',
+      label: 'Background distance',
+      defaultValue: 0.05,
+      min: 0,
+      max: 0.2,
+      step: 0.01,
+    },
+    {
+      kind: 'slider',
+      id: 'refFactor',
+      label: 'Refraction factor',
+      defaultValue: 1.4,
+      min: 1,
+      max: 4,
+      step: 0.1,
+    },
+    {
+      kind: 'slider',
+      id: 'refDispersion',
+      label: 'Dispersion',
+      defaultValue: 0,
+      min: 0,
+      max: 50,
+      step: 1,
+    },
+    {
+      kind: 'slider',
+      id: 'refFresnelRange',
+      label: 'Fresnel size',
+      defaultValue: 30,
+      min: 0,
+      max: 100,
+      step: 1,
+    },
+    {
+      kind: 'slider',
+      id: 'refFresnelHardness',
+      label: 'Fresnel hardness',
+      defaultValue: 20,
+      min: 0,
+      max: 100,
+      step: 1,
+    },
+    {
+      kind: 'slider',
+      id: 'refFresnelFactor',
+      label: 'Fresnel intensity',
+      defaultValue: 20,
+      min: 0,
+      max: 100,
+      step: 1,
+    },
+    {
+      kind: 'slider',
+      id: 'glareRange',
+      label: 'Glare size',
+      defaultValue: 30,
+      min: 0,
+      max: 100,
+      step: 1,
+    },
+    {
+      kind: 'slider',
+      id: 'glareHardness',
+      label: 'Glare hardness',
+      defaultValue: 20,
+      min: 0,
+      max: 100,
+      step: 1,
+    },
+    {
+      kind: 'slider',
+      id: 'glareFactor',
+      label: 'Glare intensity',
+      defaultValue: 90,
+      min: 0,
+      max: 120,
+      step: 1,
+    },
+    {
+      kind: 'slider',
+      id: 'glareConvergence',
+      label: 'Glare convergence',
+      defaultValue: 50,
+      min: 0,
+      max: 100,
+      step: 1,
+    },
+    {
+      kind: 'slider',
+      id: 'glareOppositeFactor',
+      label: 'Glare opposite',
+      defaultValue: 80,
+      min: 0,
+      max: 100,
+      step: 1,
+    },
+    {
+      kind: 'slider',
+      id: 'glareAngle',
+      label: 'Glare angle',
+      defaultValue: -45,
+      min: -180,
+      max: 180,
+      step: 1,
+      unit: '°',
+    },
+    {
+      kind: 'slider',
+      id: 'blurRadius',
+      label: 'Blur radius',
+      defaultValue: 1,
+      min: 1,
+      max: 200,
+      step: 1,
+    },
+    {
+      kind: 'toggle',
+      id: 'blurEdge',
+      label: 'Blur edge',
+      defaultValue: true,
+      disabledWhen: { id: 'blurRadius', equals: 1 },
+    },
+    {
+      kind: 'slider',
+      id: 'shadowExpand',
+      label: 'Shadow expand',
+      defaultValue: 25,
+      min: 2,
+      max: 100,
+      step: 1,
+    },
+    {
+      kind: 'slider',
+      id: 'shadowFactor',
+      label: 'Shadow intensity',
+      defaultValue: 15,
+      min: 0,
+      max: 100,
+      step: 1,
+    },
+    {
+      kind: 'slider',
+      id: 'shadowX',
+      label: 'Shadow X',
+      defaultValue: 0,
+      min: -20,
+      max: 20,
+      step: 0.5,
+      unit: 'px',
+    },
+    {
+      kind: 'slider',
+      id: 'shadowY',
+      label: 'Shadow Y',
+      defaultValue: -10,
+      min: -20,
+      max: 20,
+      step: 0.5,
+      unit: 'px',
+    },
+  ]
+}
+
+const glassStudioCode = `  const studioProps = {
+    refDistance: {{refDistance}},
+    refFactor: {{refFactor}},
+    refDispersion: {{refDispersion}},
+    refFresnelRange: {{refFresnelRange}},
+    refFresnelHardness: {{refFresnelHardness}},
+    refFresnelFactor: {{refFresnelFactor}},
+    glareRange: {{glareRange}},
+    glareHardness: {{glareHardness}},
+    glareFactor: {{glareFactor}},
+    glareConvergence: {{glareConvergence}},
+    glareOppositeFactor: {{glareOppositeFactor}},
+    glareAngle: {{glareAngle}},
+    blurRadius: {{blurRadius}},
+    blurEdge: {{blurEdge}},
+    shadowExpand: {{shadowExpand}},
+    shadowFactor: {{shadowFactor}},
+    shadowPosition: { x: {{shadowX}}, y: {{shadowY}} },
+  }`
+
 export const KIT_ENTRIES: KitEntry[] = [
   {
     slug: 'liquid-glass',
@@ -128,7 +316,7 @@ export const KIT_ENTRIES: KitEntry[] = [
         name: 'GLASS_STUDIO_DEFAULTS',
         type: 'GlassStudioProps',
         description:
-          'Exported studio defaults. Spread them before overrides so every material value stays in sync.',
+          'Exported studio defaults. Every studio field for refraction, Fresnel, glare, blur, tint, shadow and shape is adjustable in Customize and can be spread before overrides so unused values stay in sync.',
       },
       {
         name: 'className, style, aria-*, ref',
@@ -137,6 +325,13 @@ export const KIT_ENTRIES: KitEntry[] = [
       },
     ],
     controls: [
+      {
+        kind: 'text',
+        id: 'label',
+        label: 'Label',
+        defaultValue: 'Liquid Glass',
+        maxLength: 18,
+      },
       {
         kind: 'select',
         id: 'glareAngleMode',
@@ -170,11 +365,39 @@ export const KIT_ENTRIES: KitEntry[] = [
       },
       {
         kind: 'slider',
+        id: 'tintOpacity',
+        label: 'Tint opacity',
+        defaultValue: 0,
+        min: 0,
+        max: 1,
+        step: 0.05,
+        unit: '%',
+        displayScale: 100,
+      },
+      {
+        kind: 'color',
+        id: 'tint',
+        label: 'Tint',
+        defaultValue: '#ffffff',
+        alphaControlId: 'tintOpacity',
+        disabledWhen: { id: 'tintOpacity', equals: 0 },
+      },
+      {
+        kind: 'slider',
+        id: 'convexity',
+        label: 'Convexity',
+        defaultValue: 0,
+        min: 0,
+        max: 1,
+        step: 0.1,
+      },
+      {
+        kind: 'slider',
         id: 'refThickness',
         label: 'Edge thickness',
         defaultValue: 20,
         min: 1,
-        max: 80,
+        max: 24,
         step: 1,
         unit: 'px',
       },
@@ -197,6 +420,169 @@ export const KIT_ENTRIES: KitEntry[] = [
         max: 7,
         step: 0.1,
       },
+      {
+        kind: 'slider',
+        id: 'refDistance',
+        label: 'Background distance',
+        defaultValue: 0.05,
+        min: 0,
+        max: 0.2,
+        step: 0.01,
+      },
+      {
+        kind: 'slider',
+        id: 'refFactor',
+        label: 'Refraction factor',
+        defaultValue: 1.4,
+        min: 1,
+        max: 4,
+        step: 0.1,
+      },
+      {
+        kind: 'slider',
+        id: 'refDispersion',
+        label: 'Dispersion',
+        defaultValue: 0,
+        min: 0,
+        max: 50,
+        step: 1,
+      },
+      {
+        kind: 'slider',
+        id: 'refFresnelRange',
+        label: 'Fresnel size',
+        defaultValue: 30,
+        min: 0,
+        max: 100,
+        step: 1,
+      },
+      {
+        kind: 'slider',
+        id: 'refFresnelHardness',
+        label: 'Fresnel hardness',
+        defaultValue: 20,
+        min: 0,
+        max: 100,
+        step: 1,
+      },
+      {
+        kind: 'slider',
+        id: 'refFresnelFactor',
+        label: 'Fresnel intensity',
+        defaultValue: 20,
+        min: 0,
+        max: 100,
+        step: 1,
+      },
+      {
+        kind: 'slider',
+        id: 'glareRange',
+        label: 'Glare size',
+        defaultValue: 30,
+        min: 0,
+        max: 100,
+        step: 1,
+      },
+      {
+        kind: 'slider',
+        id: 'glareHardness',
+        label: 'Glare hardness',
+        defaultValue: 20,
+        min: 0,
+        max: 100,
+        step: 1,
+      },
+      {
+        kind: 'slider',
+        id: 'glareFactor',
+        label: 'Glare intensity',
+        defaultValue: 90,
+        min: 0,
+        max: 120,
+        step: 1,
+      },
+      {
+        kind: 'slider',
+        id: 'glareConvergence',
+        label: 'Glare convergence',
+        defaultValue: 50,
+        min: 0,
+        max: 100,
+        step: 1,
+      },
+      {
+        kind: 'slider',
+        id: 'glareOppositeFactor',
+        label: 'Glare opposite',
+        defaultValue: 80,
+        min: 0,
+        max: 100,
+        step: 1,
+      },
+      {
+        kind: 'slider',
+        id: 'glareAngle',
+        label: 'Glare angle',
+        defaultValue: -45,
+        min: -180,
+        max: 180,
+        step: 1,
+        unit: '°',
+      },
+      {
+        kind: 'slider',
+        id: 'blurRadius',
+        label: 'Blur radius',
+        defaultValue: 1,
+        min: 1,
+        max: 200,
+        step: 1,
+      },
+      {
+        kind: 'toggle',
+        id: 'blurEdge',
+        label: 'Blur edge',
+        defaultValue: true,
+        disabledWhen: { id: 'blurRadius', equals: 1 },
+      },
+      {
+        kind: 'slider',
+        id: 'shadowExpand',
+        label: 'Shadow expand',
+        defaultValue: 25,
+        min: 2,
+        max: 100,
+        step: 1,
+      },
+      {
+        kind: 'slider',
+        id: 'shadowFactor',
+        label: 'Shadow intensity',
+        defaultValue: 15,
+        min: 0,
+        max: 100,
+        step: 1,
+      },
+      {
+        kind: 'slider',
+        id: 'shadowX',
+        label: 'Shadow X',
+        defaultValue: 0,
+        min: -20,
+        max: 20,
+        step: 0.5,
+        unit: 'px',
+      },
+      {
+        kind: 'slider',
+        id: 'shadowY',
+        label: 'Shadow Y',
+        defaultValue: -10,
+        min: -20,
+        max: 20,
+        step: 0.5,
+        unit: 'px',
+      },
     ],
     code: `import { GLASS_STUDIO_DEFAULTS, LiquidGlass } from 'react-liquid-glass-component'
 
@@ -204,21 +590,40 @@ export function LiquidGlassDemo() {
   return (
     <LiquidGlass
       {...GLASS_STUDIO_DEFAULTS}
+      tint={{{tint}}}
       refThickness={{{refThickness}}}
+      refDistance={{{refDistance}}}
+      refFactor={{{refFactor}}}
+      refDispersion={{{refDispersion}}}
+      refFresnelRange={{{refFresnelRange}}}
+      refFresnelHardness={{{refFresnelHardness}}}
+      refFresnelFactor={{{refFresnelFactor}}}
+      glareRange={{{glareRange}}}
+      glareHardness={{{glareHardness}}}
+      glareFactor={{{glareFactor}}}
+      glareConvergence={{{glareConvergence}}}
+      glareOppositeFactor={{{glareOppositeFactor}}}
+      glareAngle={{{glareAngle}}}
+      blurRadius={{{blurRadius}}}
+      blurEdge={{{blurEdge}}}
+      shadowExpand={{{shadowExpand}}}
+      shadowFactor={{{shadowFactor}}}
+      shadowPosition={{ x: {{shadowX}}, y: {{shadowY}} }}
       shapeRadius={{{shapeRadius}}}
       shapeRoundness={{{shapeRoundness}}}
       glareAngleMode="{{glareAngleMode}}"
       lensProfile="{{lensProfile}}"
       lensMaterial="{{lensMaterial}}"
+      convexity={{{convexity}}}
       className="kit-demo-panel"
     >
-      <p className="kit-demo-panel__title">Liquid Glass</p>
+      <p className="kit-demo-panel__title">{{label}}</p>
     </LiquidGlass>
   )
 }`,
     css: `  .kit-demo-panel {
     width: min(430px, 100%);
-    padding: 24px 32px;
+    padding: 40px 32px;
   }
 
   .kit-demo-panel > .liquid-glass__content {
@@ -237,7 +642,7 @@ export function LiquidGlassDemo() {
 
 @media (max-width: 560px) {
     .kit-demo-panel {
-    padding: 20px;
+    padding: 40px 20px;
   }
 
   .kit-demo-panel__title {
@@ -260,6 +665,13 @@ export function LiquidGlassDemo() {
         name: 'glareAngleMode',
         type: "'manual' | 'interactive'",
         description: 'Forwarded to the glass pane.',
+      },
+      {
+        name: 'refThickness',
+        type: 'number',
+        defaultValue: '12',
+        description:
+          'Refracting edge thickness in CSS pixels. The 48px pane caps the lens band at 12px.',
       },
       {
         name: 'tint',
@@ -308,7 +720,28 @@ export function LiquidGlassDemo() {
         id: 'tint',
         label: 'Tint',
         defaultValue: '#5caaff',
-        alpha: 0.5,
+        alphaControlId: 'tintOpacity',
+      },
+      {
+        kind: 'slider',
+        id: 'tintOpacity',
+        label: 'Tint opacity',
+        defaultValue: 0.5,
+        min: 0,
+        max: 1,
+        step: 0.05,
+        unit: '%',
+        displayScale: 100,
+      },
+      {
+        kind: 'slider',
+        id: 'refThickness',
+        label: 'Edge thickness',
+        defaultValue: 12,
+        min: 1,
+        max: 12,
+        step: 1,
+        unit: 'px',
       },
       {
         kind: 'slider',
@@ -329,6 +762,7 @@ export function LiquidGlassDemo() {
         max: 7,
         step: 0.1,
       },
+      ...glassStudioControls(),
     ],
     code: `import { useEffect, useRef, useState } from 'react'
 import { GLASS_STUDIO_DEFAULTS, LiquidGlass } from 'react-liquid-glass-component'
@@ -429,6 +863,7 @@ export function useSpring(
 export function GlassButtonDemo() {
   const [pressed, setPressed] = useState(false)
   const paneRef = useRef<HTMLDivElement>(null)
+${glassStudioCode}
 
   useSpring(
     pressed ? 1.15 : 1,
@@ -445,7 +880,9 @@ export function GlassButtonDemo() {
   return (
     <LiquidGlass
       {...GLASS_STUDIO_DEFAULTS}
+      {...studioProps}
       tint={{{tint}}}
+      refThickness={{{refThickness}}}
       shapeRadius={{{shapeRadius}}}
       shapeRoundness={{{shapeRoundness}}}
       glareAngleMode="{{glareAngleMode}}"
@@ -559,6 +996,12 @@ export function GlassButtonDemo() {
         description: 'Thin edge for a small 44px circle.',
       },
       {
+        name: 'tint',
+        type: 'GlassStudioTint',
+        defaultValue: '{ r: 255, g: 255, b: 255, a: 0 }',
+        description: 'Optional tint over the circular glass pane. Its alpha sets the tint strength.',
+      },
+      {
         name: 'shapeRadius, shapeRoundness',
         type: 'number',
         defaultValue: '100, 2',
@@ -567,12 +1010,48 @@ export function GlassButtonDemo() {
     ],
     controls: [
       {
+        kind: 'select',
+        id: 'glareAngleMode',
+        label: 'Glare',
+        defaultValue: 'interactive',
+        options: [
+          { value: 'manual', label: 'Manual' },
+          { value: 'interactive', label: 'Interactive' },
+        ],
+      },
+      {
+        kind: 'text',
+        id: 'label',
+        label: 'Label',
+        defaultValue: 'Background motion',
+        maxLength: 24,
+      },
+      {
+        kind: 'slider',
+        id: 'tintOpacity',
+        label: 'Tint opacity',
+        defaultValue: 0,
+        min: 0,
+        max: 1,
+        step: 0.05,
+        unit: '%',
+        displayScale: 100,
+      },
+      {
+        kind: 'color',
+        id: 'tint',
+        label: 'Tint',
+        defaultValue: '#ffffff',
+        alphaControlId: 'tintOpacity',
+        disabledWhen: { id: 'tintOpacity', equals: 0 },
+      },
+      {
         kind: 'slider',
         id: 'refThickness',
         label: 'Edge thickness',
         defaultValue: 6,
         min: 1,
-        max: 40,
+        max: 10,
         step: 1,
         unit: 'px',
       },
@@ -601,8 +1080,9 @@ export function GlassButtonDemo() {
         label: 'Paused',
         defaultValue: false,
       },
+      ...glassStudioControls(),
     ],
-    code: `import { useRef, useState } from 'react'
+    code: `import { useEffect, useRef, useState } from 'react'
 import { Pause, Play } from 'lucide-react'
 import { GLASS_STUDIO_DEFAULTS, LiquidGlass } from 'react-liquid-glass-component'
 
@@ -703,6 +1183,7 @@ export function IconButtonDemo() {
   const [paused, setPaused] = useState({{paused}})
   const [pressed, setPressed] = useState(false)
   const paneRef = useRef<HTMLDivElement>(null)
+${glassStudioCode}
 
   useSpring(
     pressed ? 1.386 : 1,
@@ -719,17 +1200,19 @@ export function IconButtonDemo() {
   return (
     <LiquidGlass
       {...GLASS_STUDIO_DEFAULTS}
+      {...studioProps}
+      tint={{{tint}}}
       refThickness={{{refThickness}}}
       shapeRadius={{{shapeRadius}}}
       shapeRoundness={{{shapeRoundness}}}
-      glareAngleMode="interactive"
+      glareAngleMode="{{glareAngleMode}}"
       ref={paneRef}
       className="kit-demo-icon__pane"
     >
       <button
         type="button"
         aria-pressed={paused}
-        aria-label="Background motion"
+        aria-label="{{label}}"
         className="kit-demo-icon__button"
         onPointerDown={() => setPressed(true)}
         onPointerMove={(event) => {
@@ -813,6 +1296,18 @@ export function IconButtonDemo() {
         description: 'Current state. The homepage keeps it in page state.',
       },
       {
+        name: 'onColor',
+        type: 'string',
+        defaultValue: "'#30d158'",
+        description: 'Track color while the switch is on.',
+      },
+      {
+        name: 'offColor',
+        type: 'string',
+        defaultValue: "'#5a5a5e'",
+        description: 'Track color while the switch is off.',
+      },
+      {
         name: 'glareAngleMode',
         type: "'manual' | 'interactive'",
         description: 'Forwarded to both glass panes.',
@@ -843,14 +1338,27 @@ export function IconButtonDemo() {
     ],
     controls: [
       {
-        kind: 'select',
-        id: 'glareAngleMode',
-        label: 'Glare',
-        defaultValue: 'interactive',
-        options: [
-          { value: 'manual', label: 'Manual' },
-          { value: 'interactive', label: 'Interactive' },
-        ],
+        kind: 'color',
+        id: 'onColor',
+        label: 'On color',
+        defaultValue: '#30d158',
+        format: 'css',
+        disabledWhen: { id: 'checked', equals: false },
+      },
+      {
+        kind: 'color',
+        id: 'offColor',
+        label: 'Off color',
+        defaultValue: '#5a5a5e',
+        format: 'css',
+        disabledWhen: { id: 'checked', equals: true },
+      },
+      {
+        kind: 'color',
+        id: 'tint',
+        label: 'Knob tint',
+        defaultValue: '#ffffff',
+        alphaExpression: '0.92 - 0.74 * knobLift',
       },
       {
         kind: 'slider',
@@ -858,7 +1366,7 @@ export function IconButtonDemo() {
         label: 'Edge thickness',
         defaultValue: 6,
         min: 1,
-        max: 24,
+        max: 6,
         step: 1,
         unit: 'px',
       },
@@ -868,6 +1376,17 @@ export function IconButtonDemo() {
         label: 'On',
         defaultValue: true,
       },
+      {
+        kind: 'select',
+        id: 'glareAngleMode',
+        label: 'Glare',
+        defaultValue: 'interactive',
+        options: [
+          { value: 'manual', label: 'Manual' },
+          { value: 'interactive', label: 'Interactive' },
+        ],
+      },
+      ...glassStudioControls(),
     ],
     code: `import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { GLASS_STUDIO_DEFAULTS, LiquidGlass } from 'react-liquid-glass-component'
@@ -967,9 +1486,10 @@ export function useSpring(
 
 export function SwitchDemo() {
   const [checked, setChecked] = useState({{checked}})
+${glassStudioCode}
   const [knobDragX, setKnobDragX] = useState<number | null>(null)
   const [lensOn, setLensOn] = useState(false)
-  const [visualOn, setVisualOn] = useState(true)
+  const [visualOn, setVisualOn] = useState(checked)
   const switchDragRef = useRef<{
     startX: number
     startChecked: boolean
@@ -1135,23 +1655,29 @@ export function SwitchDemo() {
       >
         <LiquidGlass
           {...GLASS_STUDIO_DEFAULTS}
+          {...studioProps}
           refThickness={{{refThickness}}}
           shapeRadius={100}
           shapeRoundness={2}
           glareAngleMode="{{glareAngleMode}}"
           className="kit-demo-switch__pane"
         >
-          <span className="kit-demo-switch__track" aria-hidden="true" />
+          <span
+            className="kit-demo-switch__track"
+            style={{ backgroundColor: visualOn ? '{{onColor}}' : '{{offColor}}' }}
+            aria-hidden="true"
+          />
           <span className="kit-demo-switch__off-dot" aria-hidden="true" />
           <span className="kit-demo-switch__on-dash" aria-hidden="true" />
         </LiquidGlass>
         <LiquidGlass
           {...GLASS_STUDIO_DEFAULTS}
-          tint={{ r: 255, g: 255, b: 255, a: 0.92 - 0.74 * knobLift }}
-          refThickness={Math.max(8, 10 - 2 * knobLift)}
-          refFresnelRange={30 + 5 * knobLift}
-          refFresnelFactor={20 - 14 * knobLift}
-          glareFactor={90 - 75 * knobLift}
+          {...studioProps}
+          tint={{{tint}}}
+          refThickness={Math.max(1, ({{refThickness}} / 6) * (10 - 2 * knobLift))}
+          refFresnelRange={studioProps.refFresnelRange + 5 * knobLift}
+          refFresnelFactor={Math.max(0, studioProps.refFresnelFactor - 14 * knobLift)}
+          glareFactor={Math.max(0, studioProps.glareFactor - 75 * knobLift)}
           magnification={1 - 0.22 * knobLift}
           shapeRadius={100}
           shapeRoundness={2}
@@ -1199,12 +1725,10 @@ export function SwitchDemo() {
     position: absolute;
     inset: 0;
     border-radius: 9999px;
-    background: #5a5a5e;
     transition: background-color 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
   .kit-demo-switch__wrap--on .kit-demo-switch__track {
-    background: #30d158;
     transition-duration: 0.68s;
   }
 
@@ -1343,17 +1867,44 @@ export function SwitchDemo() {
         ],
       },
       {
+        kind: 'color',
+        id: 'accent',
+        label: 'Accent',
+        defaultValue: '#5ac8fa',
+        format: 'css',
+      },
+      {
         kind: 'slider',
         id: 'refThickness',
-        label: 'Track edge',
+        label: 'Edge thickness',
         defaultValue: 6,
         min: 1,
-        max: 20,
+        max: 9,
         step: 1,
         unit: 'px',
       },
+      {
+        kind: 'color',
+        id: 'lensTint',
+        label: 'Lens tint',
+        defaultValue: '#ffffff',
+        format: 'rgba',
+        alphaControlId: 'lensTintOpacity',
+      },
+      {
+        kind: 'slider',
+        id: 'lensTintOpacity',
+        label: 'Lens opacity',
+        defaultValue: 0.35,
+        min: 0,
+        max: 1,
+        step: 0.05,
+        unit: '%',
+        displayScale: 100,
+      },
+      ...glassStudioControls(),
     ],
-    code: `import { useState } from 'react'
+    code: `import { useState, type CSSProperties } from 'react'
 import { SegmentedControl } from 'react-liquid-glass-component'
 
 type EdgeOption = 'light' | 'bold' | 'max'
@@ -1365,6 +1916,14 @@ const edgeOptions: { value: EdgeOption; label: string }[] = [
 
 export function SegmentedDemo() {
   const [edge, setEdge] = useState<EdgeOption>('{{value}}')
+${glassStudioCode}
+  const segmentedStyle: CSSProperties & {
+    '--liquid-glass-accent': string
+    '--liquid-glass-lens-tint': string
+  } = {
+    '--liquid-glass-accent': '{{accent}}',
+    '--liquid-glass-lens-tint': '{{lensTint}}',
+  }
 
   return (
     <SegmentedControl
@@ -1372,7 +1931,8 @@ export function SegmentedDemo() {
       value={edge}
       onValueChange={(value) => setEdge(value as EdgeOption)}
       aria-label=""
-      glassProps={{ glareAngleMode: '{{glareAngleMode}}', refThickness: {{refThickness}} }}
+      glassProps={{ ...studioProps, glareAngleMode: '{{glareAngleMode}}', refThickness: {{refThickness}} }}
+      style={segmentedStyle}
       className="kit-demo-segmented__control"
     />
   )
@@ -1478,6 +2038,45 @@ export function SegmentedDemo() {
         ],
         enabledWhen: { id: 'lensProfile', equals: 'ios' },
       },
+      {
+        kind: 'slider',
+        id: 'refThickness',
+        label: 'Edge thickness',
+        defaultValue: 15,
+        min: 1,
+        max: 15,
+        step: 1,
+        unit: 'px',
+      },
+      {
+        kind: 'slider',
+        id: 'tintOpacity',
+        label: 'Tint opacity',
+        defaultValue: 0,
+        min: 0,
+        max: 1,
+        step: 0.05,
+        unit: '%',
+        displayScale: 100,
+      },
+      {
+        kind: 'color',
+        id: 'tint',
+        label: 'Tint',
+        defaultValue: '#ffffff',
+        alphaControlId: 'tintOpacity',
+        disabledWhen: { id: 'tintOpacity', equals: 0 },
+      },
+      {
+        kind: 'slider',
+        id: 'convexity',
+        label: 'Convexity',
+        defaultValue: 0,
+        min: 0,
+        max: 1,
+        step: 0.1,
+      },
+      ...glassStudioControls(),
     ],
     code: `'use client'
 
@@ -2159,6 +2758,7 @@ export default function Navbar({
 }
 
 export function NavbarDemo() {
+${glassStudioCode}
   return (
     <div className="kit-demo-navbar">
       <Navbar
@@ -2167,6 +2767,8 @@ export function NavbarDemo() {
         glareAngleMode="{{glareAngleMode}}"
         lensProfile="{{lensProfile}}"
         lensMaterial="{{lensMaterial}}"
+        convexity={{{convexity}}}
+        settings={{ ...GLASS_STUDIO_DEFAULTS, ...studioProps, refThickness: {{refThickness}}, tint: {{tint}} }}
       />
     </div>
   )
@@ -2254,13 +2856,50 @@ export function NavbarDemo() {
         ],
       },
       {
+        kind: 'color',
+        id: 'accent',
+        label: 'Accent',
+        defaultValue: '#5ac8fa',
+        format: 'css',
+      },
+      {
+        kind: 'slider',
+        id: 'refThickness',
+        label: 'Edge thickness',
+        defaultValue: 15,
+        min: 1,
+        max: 15,
+        step: 1,
+        unit: 'px',
+      },
+      {
         kind: 'toggle',
         id: 'minimized',
         label: 'Minimized',
         defaultValue: false,
       },
+      {
+        kind: 'color',
+        id: 'lensTint',
+        label: 'Lens tint',
+        defaultValue: '#ffffff',
+        format: 'rgba',
+        alphaControlId: 'lensTintOpacity',
+      },
+      {
+        kind: 'slider',
+        id: 'lensTintOpacity',
+        label: 'Lens opacity',
+        defaultValue: 0.35,
+        min: 0,
+        max: 1,
+        step: 0.05,
+        unit: '%',
+        displayScale: 100,
+      },
+      ...glassStudioControls(),
     ],
-    code: `import { useState } from 'react'
+    code: `import { useState, type CSSProperties } from 'react'
 import { ArrowUpDown, Eye, Play } from 'lucide-react'
 import { TabBar, type TabBarItem } from 'react-liquid-glass-component'
 
@@ -2272,6 +2911,14 @@ const kitTabItems: TabBarItem[] = [
 
 export function TabBarDemo() {
   const [active, setActive] = useState('{{value}}')
+${glassStudioCode}
+  const tabBarStyle: CSSProperties & {
+    '--liquid-glass-accent': string
+    '--liquid-glass-lens-tint': string
+  } = {
+    '--liquid-glass-accent': '{{accent}}',
+    '--liquid-glass-lens-tint': '{{lensTint}}',
+  }
 
   return (
     <div className="kit-demo-tabbar">
@@ -2281,7 +2928,8 @@ export function TabBarDemo() {
         onValueChange={setActive}
         minimized={{{minimized}}}
         aria-label="Kit preview tabs"
-        glassProps={{ glareAngleMode: '{{glareAngleMode}}' }}
+        glassProps={{ ...studioProps, glareAngleMode: '{{glareAngleMode}}', refThickness: {{refThickness}} }}
+        style={tabBarStyle}
         className="kit-demo-tabbar__bar"
       />
     </div>

@@ -271,6 +271,7 @@ function RangeControl({
         step={step}
         value={value}
         aria-valuetext={displayed}
+        suppressHydrationWarning
         onChange={(event) => {
           const next = event.currentTarget.valueAsNumber
           if (Number.isFinite(next)) onChange(next)
@@ -385,6 +386,7 @@ export default function GlassControls({
                     className="glass-controls__checkbox"
                     type="checkbox"
                     checked={interactiveGlare}
+                    suppressHydrationWarning
                     onChange={(event) => onInteractiveGlareChange(event.currentTarget.checked)}
                   />
                 </label>
@@ -398,6 +400,7 @@ export default function GlassControls({
                       className="glass-controls__checkbox"
                       type="checkbox"
                       checked={settings.blurEdge}
+                      suppressHydrationWarning
                       onChange={(event) => {
                         const checked = event.currentTarget.checked
                         onSettingsChange((previous) => ({ ...previous, blurEdge: checked }))
@@ -418,6 +421,7 @@ export default function GlassControls({
                       className="glass-controls__color"
                       type="color"
                       value={tintHex}
+                      suppressHydrationWarning
                       onChange={(event) => {
                         const value = event.currentTarget.value
                         if (!/^#[0-9a-f]{6}$/i.test(value)) return
@@ -488,6 +492,7 @@ export default function GlassControls({
                       className="glass-controls__checkbox"
                       type="checkbox"
                       checked={lensProfile === 'ios'}
+                      suppressHydrationWarning
                       onChange={(event) =>
                         onLensProfileChange(event.currentTarget.checked ? 'ios' : 'studio')
                       }
@@ -500,6 +505,7 @@ export default function GlassControls({
                       className="glass-controls__checkbox"
                       type="checkbox"
                       checked={lensMaterial === 'clear'}
+                      suppressHydrationWarning
                       onChange={(event) =>
                         onLensMaterialChange(event.currentTarget.checked ? 'clear' : 'regular')
                       }
