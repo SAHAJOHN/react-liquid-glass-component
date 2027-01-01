@@ -28,6 +28,13 @@ import {
   LiquidGlass,
 } from '@/components/liquid-glass-client'
 import { colors, fontWeight } from '@/lib/responsive'
+import {
+  getKitControlDefaults,
+  renderKitCode,
+  type KitControlValue,
+  type KitControlValues,
+} from './controls'
+import KitCustomize from './customize'
 import { LIVE_EXAMPLES } from './examples'
 import KitStage from './kit-stage'
 import { KIT_CATEGORIES, KIT_ENTRIES, type KitCategoryId, type KitSlug } from './registry'
@@ -869,6 +876,423 @@ const KitPageStyled = styled.div`
     transform: scale(0.94);
   }
 
+  /* ---------- Customize controls ---------- */
+
+  .kit-customize {
+    margin-top: 6px;
+    padding: 4px 12px 12px;
+    border-radius: 16px;
+    background: #0b0b0c;
+  }
+
+  .kit-customize__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 40px;
+    padding: 4px 2px 4px 4px;
+  }
+
+  .kit-customize__title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 1.5;
+    letter-spacing: -0.02em;
+    color: #f4f4f5;
+  }
+
+  .kit-customize__reset {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.06);
+    color: #fafafa;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.4;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      background-color 0.15s var(--kit-ease),
+      opacity 0.15s var(--kit-ease),
+      transform 0.16s var(--kit-ease);
+  }
+
+  .kit-customize__reset:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+
+  .kit-customize__reset::before {
+    content: '';
+    position: absolute;
+    inset: -4px -2px;
+  }
+
+  .kit-customize__reset:active {
+    transform: scale(0.96);
+  }
+
+  .kit-customize__reset:focus-visible {
+    box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.55);
+  }
+
+  .kit-customize__reset:disabled {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .kit-customize__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 8px;
+  }
+
+  .kit-control {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
+    min-height: 40px;
+    margin: 0;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 10px;
+    background: #1b1b1e;
+    color: #f4f4f5;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    line-height: 1.35;
+    text-align: left;
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      background-color 0.15s var(--kit-ease),
+      box-shadow 0.15s var(--kit-ease),
+      opacity 0.15s var(--kit-ease);
+  }
+
+  .kit-control:hover {
+    background: #202024;
+  }
+
+  .kit-control:focus-visible,
+  .kit-control--text:focus-within,
+  .kit-control--color:focus-within {
+    box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.55);
+  }
+
+  .kit-control--disabled {
+    opacity: 0.42;
+    pointer-events: none;
+  }
+
+  .kit-control__label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: #a9a9b0;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .kit-control__value {
+    flex: none;
+    color: #fafafa;
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+
+  .kit-control--slider {
+    overflow: hidden;
+    cursor: ew-resize;
+    touch-action: pan-y;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .kit-control--slider[data-dragging='true'] {
+    background: #232327;
+  }
+
+  .kit-scrubber__fill,
+  .kit-scrubber__ticks {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  .kit-scrubber__fill {
+    right: auto;
+    background: rgba(255, 255, 255, 0.07);
+  }
+
+  .kit-scrubber__ticks {
+    z-index: 1;
+  }
+
+  .kit-scrubber__tick {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: rgba(255, 255, 255, 0.05);
+  }
+
+  .kit-control--slider .kit-control__label,
+  .kit-control--slider .kit-control__value {
+    position: relative;
+    z-index: 2;
+  }
+
+  .kit-control--toggle {
+    -webkit-appearance: none;
+    appearance: none;
+    cursor: pointer;
+  }
+
+  .kit-control--toggle:active .kit-toggle {
+    transform: scale(0.97);
+  }
+
+  .kit-toggle {
+    position: relative;
+    flex: none;
+    width: 34px;
+    height: 20px;
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.16);
+    transition:
+      background-color 0.2s var(--kit-ease),
+      transform 0.16s var(--kit-ease);
+  }
+
+  .kit-toggle__thumb {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #fafafa;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
+    transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .kit-control--toggle[aria-checked='true'] .kit-toggle {
+    background: #30d158;
+  }
+
+  .kit-control--toggle[aria-checked='true'] .kit-toggle__thumb {
+    transform: translateX(14px);
+  }
+
+  .kit-control--select,
+  .kit-control--text,
+  .kit-control--color {
+    cursor: pointer;
+  }
+
+  .kit-control--select[aria-expanded='true'] {
+    background: #202024;
+  }
+
+  .kit-select {
+    position: relative;
+    min-width: 0;
+  }
+
+  .kit-control__select-wrap {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    gap: 4px;
+    min-width: 0;
+    max-width: 62%;
+    color: #fafafa;
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+
+  .kit-control__select-value {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .kit-control__select-wrap svg {
+    flex: none;
+    color: #8e8e96;
+    transition: transform 0.16s var(--kit-ease);
+  }
+
+  .kit-control--select[aria-expanded='true'] .kit-control__select-wrap svg {
+    transform: rotate(180deg);
+  }
+
+  .kit-select__menu {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(100% + 6px);
+    z-index: 30;
+    margin: 0;
+    padding: 4px;
+    list-style: none;
+    border-radius: 12px;
+    background: #202024;
+    box-shadow:
+      0 14px 36px rgba(0, 0, 0, 0.48),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    transform-origin: top center;
+    animation: kit-select-in 0.14s var(--kit-ease);
+  }
+
+  .kit-select__menu--top {
+    top: auto;
+    bottom: calc(100% + 6px);
+    transform-origin: bottom center;
+    animation-name: kit-select-in-top;
+  }
+
+  @keyframes kit-select-in {
+    from {
+      opacity: 0;
+      transform: translateY(-4px) scale(0.98);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes kit-select-in-top {
+    from {
+      opacity: 0;
+      transform: translateY(4px) scale(0.98);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  .kit-select__option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 40px;
+    padding: 0 10px;
+    border-radius: 8px;
+    color: #c7c7cc;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.35;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    transition:
+      background-color 0.12s var(--kit-ease),
+      color 0.12s var(--kit-ease);
+  }
+
+  .kit-select__option[data-active='true'] {
+    background: rgba(255, 255, 255, 0.07);
+    color: #fafafa;
+  }
+
+  .kit-select__option[aria-selected='true'] {
+    color: #fafafa;
+  }
+
+  .kit-select__option svg {
+    flex: none;
+    color: #fafafa;
+  }
+
+  .kit-control__text-input {
+    flex: 0 1 128px;
+    min-width: 0;
+    height: 28px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.06);
+    color: #fafafa;
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    line-height: 1.4;
+    text-align: right;
+  }
+
+  .kit-control__color-wrap {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    gap: 8px;
+  }
+
+  .kit-control__color-hex {
+    color: #8e8e96;
+    font-family: var(--kit-font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.4;
+    text-transform: lowercase;
+  }
+
+  .kit-control__color-input {
+    flex: none;
+    width: 26px;
+    height: 26px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    cursor: pointer;
+    -webkit-appearance: none;
+    appearance: none;
+  }
+
+  .kit-control__color-input::-webkit-color-swatch-wrapper {
+    padding: 0;
+  }
+
+  .kit-control__color-input::-webkit-color-swatch {
+    border: 0;
+    border-radius: 8px;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+  }
+
+  .kit-control__color-input::-moz-color-swatch {
+    border: 0;
+    border-radius: 8px;
+  }
+
+  .kit-control__color-input:disabled {
+    cursor: default;
+  }
+
   .kit-code {
     border-radius: 16px;
     overflow: hidden;
@@ -1503,6 +1927,10 @@ const KitPageStyled = styled.div`
     width: min(274px, 100%);
   }
 
+  .kit-demo-tabbar__bar[data-minimized] {
+    width: 62px;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .kit-sidebar__item,
     .kit-sidebar__picker-item,
@@ -1511,6 +1939,12 @@ const KitPageStyled = styled.div`
     .kit-tab,
     .kit-tabs__pill,
     .kit-copy,
+    .kit-customize__reset,
+    .kit-control,
+    .kit-control__select-wrap svg,
+    .kit-select__option,
+    .kit-toggle,
+    .kit-toggle__thumb,
     .kit-pager__link,
     .kit-preview__reset,
     .kit-related__card,
@@ -1523,7 +1957,8 @@ const KitPageStyled = styled.div`
     }
 
     .kit-stage__grid,
-    .kit-menu-panel {
+    .kit-menu-panel,
+    .kit-select__menu {
       animation: none;
     }
   }
@@ -1773,6 +2208,13 @@ function CodeBlock({
 export default function ComponentKitPage() {
   const { menuOpen, setMenuOpen } = useNavbarShell()
   const [selected, setSelected] = useState<KitSlug>('liquid-glass')
+  const [controlState, setControlState] = useState<{
+    slug: KitSlug
+    values: KitControlValues
+  }>(() => ({
+    slug: 'liquid-glass',
+    values: getKitControlDefaults(KIT_ENTRIES[0].controls),
+  }))
   const [view, setView] = useState<KitView>('preview')
   const [category, setCategory] = useState<KitCategoryFilter>('all')
   const [query, setQuery] = useState('')
@@ -1883,6 +2325,31 @@ export default function ComponentKitPage() {
 
   const selectedEntry =
     KIT_ENTRIES.find((entry) => entry.slug === selected) ?? KIT_ENTRIES[0]
+  const controlValues =
+    controlState.slug === selectedEntry.slug
+      ? controlState.values
+      : getKitControlDefaults(selectedEntry.controls)
+  if (controlState.slug !== selectedEntry.slug) {
+    setControlState({ slug: selectedEntry.slug, values: controlValues })
+  }
+  const changeControl = (id: string, value: KitControlValue) => {
+    setControlState((current) => ({
+      slug: selectedEntry.slug,
+      values: {
+        ...(current.slug === selectedEntry.slug
+          ? current.values
+          : getKitControlDefaults(selectedEntry.controls)),
+        [id]: value,
+      },
+    }))
+  }
+  const resetControls = () => {
+    setControlState({
+      slug: selectedEntry.slug,
+      values: getKitControlDefaults(selectedEntry.controls),
+    })
+  }
+  const renderedCode = renderKitCode(selectedEntry.code, selectedEntry.controls, controlValues)
   const LiveExample = LIVE_EXAMPLES[selectedEntry.slug]
   const selectedIndex = KIT_ENTRIES.findIndex((entry) => entry.slug === selectedEntry.slug)
   const entryCount = KIT_ENTRIES.length
@@ -2092,7 +2559,7 @@ export default function ComponentKitPage() {
                 Code
               </button>
             </div>
-            <CopyCodeButton code={selectedEntry.code} title={selectedEntry.name} />
+            <CopyCodeButton code={renderedCode} title={selectedEntry.name} />
           </div>
 
           {menuOpen ? (
@@ -2210,18 +2677,27 @@ export default function ComponentKitPage() {
                   key={selectedEntry.slug + '-' + resetKey}
                   label={'Live preview: ' + selectedEntry.name}
                 >
-                  <LiveExample />
+                  <LiveExample values={controlValues} onChange={changeControl} />
                 </KitStage>
                 <button
                   type="button"
                   className="kit-preview__reset"
                   aria-label={'Reset ' + selectedEntry.name + ' preview'}
                   title="Reset preview"
-                  onClick={() => setResetKey((value) => value + 1)}
+                  onClick={() => {
+                    setResetKey((value) => value + 1)
+                    resetControls()
+                  }}
                 >
                   <RotateCw size={16} strokeWidth={1.6} aria-hidden="true" />
                 </button>
               </div>
+              <KitCustomize
+                controls={selectedEntry.controls}
+                values={controlValues}
+                onChange={changeControl}
+                onReset={resetControls}
+              />
             </section>
           ) : (
             <section
@@ -2232,10 +2708,10 @@ export default function ComponentKitPage() {
             >
               <header className="kit-code__head">
                 <h2 className="kit-code__title">Usage</h2>
-                <CopyCodeButton code={selectedEntry.code} title={selectedEntry.name} variant="icon" />
+                <CopyCodeButton code={renderedCode} title={selectedEntry.name} variant="icon" />
               </header>
               <CodeBlock
-                code={selectedEntry.code}
+                code={renderedCode}
                 language="tsx"
                 label={selectedEntry.name + ' usage code'}
                 dependencies={[selectedEntry.slug]}

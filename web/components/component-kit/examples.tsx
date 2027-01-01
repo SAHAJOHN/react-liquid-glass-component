@@ -17,7 +17,21 @@ import {
   type TabBarItem,
 } from '@/components/liquid-glass-client'
 import { useSpring } from '@/lib/use-spring'
+import {
+  parseHexColor,
+  readBoolean,
+  readEnum,
+  readNumber,
+  readString,
+  type KitControlValue,
+  type KitControlValues,
+} from './controls'
 import type { KitSlug } from './registry'
+
+interface LiveExampleProps {
+  values: KitControlValues
+  onChange: (id: string, value: KitControlValue) => void
+}
 
 type EdgeOption = 'light' | 'bold' | 'max'
 const edgeOptions: { value: EdgeOption; label: string }[] = [
@@ -25,6 +39,12 @@ const edgeOptions: { value: EdgeOption; label: string }[] = [
   { value: 'bold', label: 'Bold' },
   { value: 'max', label: 'Max' },
 ]
+const edgeValues: readonly EdgeOption[] = ['light', 'bold', 'max']
+const glareModes = ['manual', 'interactive'] as const
+const lensProfiles = ['studio', 'ios'] as const
+const lensMaterials = ['regular', 'clear'] as const
+const navbarPages = ['showcase', 'components'] as const
+const tabValues = ['showcase', 'demo', 'scroll-edge'] as const
 
 const kitTabItems: TabBarItem[] = [
   { value: 'showcase', label: 'Showcase', icon: <Eye size={26} strokeWidth={2} /> },
@@ -32,14 +52,23 @@ const kitTabItems: TabBarItem[] = [
   { value: 'scroll-edge', label: 'ScrollEdge', icon: <ArrowUpDown size={26} strokeWidth={2} /> },
 ]
 
-function LiquidGlassDemo() {
+function LiquidGlassDemo({ values }: LiveExampleProps) {
+  const refThickness = readNumber(values, 'refThickness', 20)
+  const shapeRadius = readNumber(values, 'shapeRadius', 100)
+  const shapeRoundness = readNumber(values, 'shapeRoundness', 2)
+  const glareAngleMode = readEnum(values, 'glareAngleMode', glareModes, 'interactive')
+  const lensProfile = readEnum(values, 'lensProfile', lensProfiles, 'studio')
+  const lensMaterial = readEnum(values, 'lensMaterial', lensMaterials, 'regular')
+
   return (
     <LiquidGlass
       {...GLASS_STUDIO_DEFAULTS}
-      refThickness={20}
-      shapeRadius={100}
-      shapeRoundness={2}
-      glareAngleMode="interactive"
+      refThickness={refThickness}
+      shapeRadius={shapeRadius}
+      shapeRoundness={shapeRoundness}
+      glareAngleMode={glareAngleMode}
+      lensProfile={lensProfile}
+      lensMaterial={lensMaterial}
       className="kit-demo-panel"
     >
       <p className="kit-demo-panel__title">Liquid Glass</p>
@@ -47,9 +76,19 @@ function LiquidGlassDemo() {
   )
 }
 
-function GlassButtonDemo() {
+function GlassButtonDemo({ values }: LiveExampleProps) {
   const [pressed, setPressed] = useState(false)
   const paneRef = useRef<HTMLDivElement>(null)
+  const label = readString(values, 'label', 'Button')
+  const glareAngleMode = readEnum(values, 'glareAngleMode', glareModes, 'interactive')
+  const shapeRadius = readNumber(values, 'shapeRadius', 100)
+  const shapeRoundness = readNumber(values, 'shapeRoundness', 2)
+  const tintRgb = parseHexColor(readString(values, 'tint', '#5caaff')) ?? {
+    r: 92,
+    g: 170,
+    b: 255,
+  }
+  const tint = { ...tintRgb, a: 0.5 }
 
   useSpring(
     pressed ? 1.15 : 1,
@@ -66,10 +105,10 @@ function GlassButtonDemo() {
   return (
     <LiquidGlass
       {...GLASS_STUDIO_DEFAULTS}
-      tint={{ r: 92, g: 170, b: 255, a: 0.5 }}
-      shapeRadius={100}
-      shapeRoundness={2}
-      glareAngleMode="interactive"
+      tint={tint}
+      shapeRadius={shapeRadius}
+      shapeRoundness={shapeRoundness}
+      glareAngleMode={glareAngleMode}
       ref={paneRef}
       className="kit-demo-copy__pane"
     >
@@ -87,14 +126,17 @@ function GlassButtonDemo() {
         onPointerCancel={() => setPressed(false)}
       >
         <span className="kit-demo-copy__highlight" aria-hidden="true" />
-        <span className="kit-demo-copy__label">Button</span>
+        <span className="kit-demo-copy__label">{label}</span>
       </button>
     </LiquidGlass>
   )
 }
 
-function IconButtonDemo() {
-  const [paused, setPaused] = useState(false)
+function IconButtonDemo({ values, onChange }: LiveExampleProps) {
+  const paused = readBoolean(values, 'paused', false)
+  const refThickness = readNumber(values, 'refThickness', 6)
+  const shapeRadius = readNumber(values, 'shapeRadius', 100)
+  const shapeRoundness = readNumber(values, 'shapeRoundness', 2)
   const [pressed, setPressed] = useState(false)
   const paneRef = useRef<HTMLDivElement>(null)
 
@@ -113,9 +155,9 @@ function IconButtonDemo() {
   return (
     <LiquidGlass
       {...GLASS_STUDIO_DEFAULTS}
-      refThickness={6}
-      shapeRadius={100}
-      shapeRoundness={2}
+      refThickness={refThickness}
+      shapeRadius={shapeRadius}
+      shapeRoundness={shapeRoundness}
       glareAngleMode="interactive"
       ref={paneRef}
       className="kit-demo-icon__pane"
@@ -134,7 +176,7 @@ function IconButtonDemo() {
         onPointerUp={() => setPressed(false)}
         onPointerLeave={() => setPressed(false)}
         onPointerCancel={() => setPressed(false)}
-        onClick={() => setPaused((value) => !value)}
+        onClick={() => onChange('paused', !paused)}
       >
         <span className="kit-demo-icon__highlight" aria-hidden="true" />
         <span className="kit-demo-icon__glyph" aria-hidden="true">
@@ -145,11 +187,13 @@ function IconButtonDemo() {
   )
 }
 
-function SwitchDemo() {
-  const [checked, setChecked] = useState(true)
+function SwitchDemo({ values, onChange }: LiveExampleProps) {
+  const checked = readBoolean(values, 'checked', true)
+  const refThickness = readNumber(values, 'refThickness', 6)
+  const glareAngleMode = readEnum(values, 'glareAngleMode', glareModes, 'interactive')
   const [knobDragX, setKnobDragX] = useState<number | null>(null)
   const [lensOn, setLensOn] = useState(false)
-  const [visualOn, setVisualOn] = useState(true)
+  const [visualOn, setVisualOn] = useState(checked)
   const switchDragRef = useRef<{
     startX: number
     startChecked: boolean
@@ -202,6 +246,11 @@ function SwitchDemo() {
     },
     []
   )
+
+  useEffect(() => {
+    if (switchDragRef.current) return
+    setVisualOn(checked)
+  }, [checked])
 
   const rubberBand = (raw: number) => {
     const d = 12
@@ -284,7 +333,7 @@ function SwitchDemo() {
     switchDraggedRef.current = true
     switchDragRef.current = null
     setVisualOn(committed)
-    setChecked(committed)
+    if (committed !== checked) onChange('checked', committed)
     setKnobDragX(null)
     if (liftTimerRef.current !== null) clearTimeout(liftTimerRef.current)
     const remaining = Math.max(0, liftStartRef.current + 235 - performance.now())
@@ -298,7 +347,7 @@ function SwitchDemo() {
     }
     const next = !checked
     setVisualOn(next)
-    setChecked(next)
+    onChange('checked', next)
   }
 
   return (
@@ -315,10 +364,10 @@ function SwitchDemo() {
       >
         <LiquidGlass
           {...GLASS_STUDIO_DEFAULTS}
-          refThickness={6}
+          refThickness={refThickness}
           shapeRadius={100}
           shapeRoundness={2}
-          glareAngleMode="interactive"
+          glareAngleMode={glareAngleMode}
           className="kit-demo-switch__pane"
         >
           <span className="kit-demo-switch__track" aria-hidden="true" />
@@ -335,7 +384,7 @@ function SwitchDemo() {
           magnification={1 - 0.22 * knobLift}
           shapeRadius={100}
           shapeRoundness={2}
-          glareAngleMode="interactive"
+          glareAngleMode={glareAngleMode}
           ref={knobPaneRef}
           className="kit-demo-switch__knob-pane"
         >
@@ -354,44 +403,63 @@ function SwitchDemo() {
   )
 }
 
-function SegmentedDemo() {
-  const [edge, setEdge] = useState<EdgeOption>('bold')
+function SegmentedDemo({ values, onChange }: LiveExampleProps) {
+  const active = readEnum(values, 'value', edgeValues, 'bold')
+  const glareAngleMode = readEnum(values, 'glareAngleMode', glareModes, 'interactive')
+  const refThickness = readNumber(values, 'refThickness', 6)
 
   return (
     <SegmentedControl
       items={edgeOptions.map((option) => ({ value: option.value, label: option.label }))}
-      value={edge}
-      onValueChange={(value) => setEdge(value as EdgeOption)}
+      value={active}
+      onValueChange={(next) => onChange('value', next)}
       aria-label=""
-      glassProps={{ glareAngleMode: 'interactive' }}
+      glassProps={{ glareAngleMode, refThickness }}
       className="kit-demo-segmented__control"
     />
   )
 }
 
-function NavbarDemo() {
+function NavbarDemo({ values }: LiveExampleProps) {
+  const current = readEnum(values, 'current', navbarPages, 'showcase')
+  const glareAngleMode = readEnum(values, 'glareAngleMode', glareModes, 'interactive')
+  const lensProfile = readEnum(values, 'lensProfile', lensProfiles, 'studio')
+  const lensMaterial = readEnum(values, 'lensMaterial', lensMaterials, 'regular')
+
   return (
     <div className="kit-demo-navbar">
-      <Navbar current="showcase" preview glareAngleMode="interactive" />
+      <Navbar
+        current={current}
+        preview
+        glareAngleMode={glareAngleMode}
+        lensProfile={lensProfile}
+        lensMaterial={lensMaterial}
+      />
     </div>
   )
 }
 
-function TabBarDemo() {
+function TabBarDemo({ values, onChange }: LiveExampleProps) {
+  const active = readEnum(values, 'value', tabValues, 'showcase')
+  const glareAngleMode = readEnum(values, 'glareAngleMode', glareModes, 'interactive')
+  const minimized = readBoolean(values, 'minimized', false)
+
   return (
     <div className="kit-demo-tabbar">
       <TabBar
         items={kitTabItems}
-        defaultValue="showcase"
+        value={active}
+        onValueChange={(next) => onChange('value', next)}
+        minimized={minimized}
         aria-label="Kit preview tabs"
-        glassProps={{ glareAngleMode: 'interactive' }}
+        glassProps={{ glareAngleMode }}
         className="kit-demo-tabbar__bar"
       />
     </div>
   )
 }
 
-export const LIVE_EXAMPLES: Record<KitSlug, ComponentType> = {
+export const LIVE_EXAMPLES: Record<KitSlug, ComponentType<LiveExampleProps>> = {
   'liquid-glass': LiquidGlassDemo,
   button: GlassButtonDemo,
   'icon-button': IconButtonDemo,

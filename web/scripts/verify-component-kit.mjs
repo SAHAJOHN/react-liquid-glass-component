@@ -57,6 +57,26 @@ const KIT_ENTRIES = [
   ['tab-bar', 'TabBar'],
 ]
 
+const KIT_CONTROL_COUNTS = {
+  'liquid-glass': 6,
+  button: 5,
+  'icon-button': 4,
+  switch: 3,
+  'segmented-control': 3,
+  navbar: 4,
+  'tab-bar': 3,
+}
+
+const KIT_SELECT_COUNTS = {
+  'liquid-glass': 3,
+  button: 1,
+  'icon-button': 0,
+  switch: 1,
+  'segmented-control': 2,
+  navbar: 4,
+  'tab-bar': 2,
+}
+
 const selectDesktop = (slug, name) =>
   evaluate(`(() => {
     const item = [...document.querySelectorAll('.kit-sidebar__item')].find(
@@ -435,6 +455,57 @@ try {
       `contained canvas height for ${name}: ${JSON.stringify(detail)}`
     )
 
+    const customize = evaluate(`(() => {
+      const root = document.querySelector('.kit-customize')
+      if (!root) return null
+      const heading = root.querySelector('.kit-customize__title')
+      const reset = root.querySelector('.kit-customize__reset')
+      const cards = [...root.querySelectorAll('.kit-control')]
+      return {
+        title: heading?.textContent,
+        labelled: root.getAttribute('aria-labelledby') === heading?.id,
+        cards: cards.length,
+        maxHeight: Math.max(...cards.map((card) => card.getBoundingClientRect().height)),
+        minHeight: Math.min(...cards.map((card) => card.getBoundingClientRect().height)),
+        labelledControls: cards.every((card) => {
+          const role = card.getAttribute('role')
+          if (role === 'slider') return Boolean(card.getAttribute('aria-label'))
+          if (role === 'switch') return Boolean(card.textContent.trim())
+          if (role === 'combobox') {
+            return (
+              card.getAttribute('aria-haspopup') === 'listbox' &&
+              card.getAttribute('aria-expanded') === 'false' &&
+              Boolean(card.getAttribute('aria-labelledby')) &&
+              Boolean(card.textContent.trim())
+            )
+          }
+          const control = card.querySelector('input')
+          const label = card.querySelector('label')
+          return Boolean(control && label && label.getAttribute('for') === control.id && label.textContent.trim())
+        }),
+        nativeSelects: root.querySelectorAll('select').length,
+        comboboxes: root.querySelectorAll('[role="combobox"]').length,
+        insidePreview: Boolean(document.querySelector('.kit-preview .kit-customize')),
+        resetDisabled: reset?.disabled,
+        resetHidden: reset?.getAttribute('aria-hidden'),
+        resetOpacity: Number(getComputedStyle(reset).opacity),
+        resetHeight: Math.round(reset.getBoundingClientRect().height),
+      }
+    })()`)
+    assert.ok(customize, `customize controls exist for ${name}`)
+    assert.equal(customize.title, 'Customize', `customize heading for ${name}`)
+    assert.equal(customize.labelled, true, `customize section is labelled for ${name}`)
+    assert.equal(customize.cards, KIT_CONTROL_COUNTS[slug], `customize control count for ${name}`)
+    assert.ok(customize.minHeight >= 39.5 && customize.maxHeight <= 40.5, `controls stay 40px tall for ${name}: ${JSON.stringify(customize)}`)
+    assert.equal(customize.labelledControls, true, `every control has an accessible name for ${name}`)
+    assert.equal(customize.nativeSelects, 0, `customize uses no native selects for ${name}`)
+    assert.equal(customize.comboboxes, KIT_SELECT_COUNTS[slug], `custom combobox count for ${name}`)
+    assert.equal(customize.insidePreview, false, `customize sits outside the live preview stage for ${name}`)
+    assert.equal(customize.resetDisabled, true, `reset starts disabled for ${name}`)
+    assert.equal(customize.resetHidden, 'true', `reset starts hidden for ${name}`)
+    assert.ok(customize.resetOpacity < 0.05, `reset starts invisible for ${name}`)
+    assert.ok(customize.resetHeight <= 40, `reset stays within 40px for ${name}`)
+
     if (slug === 'liquid-glass') {
       const demo = evaluate(`({
         text: document.querySelector('.kit-demo-panel__title')?.textContent,
@@ -563,6 +634,278 @@ try {
   }
 
   assert.deepEqual(evaluate('window.__pageErrors'), [], 'no page errors after component interactions')
+
+  const setControlSelect = async (controlId, value) => {
+    evaluate(`document.querySelector('.kit-customize [data-kit-select="${controlId}"]').click()`)
+    await wait(150)
+    evaluate(`(() => {
+      const option = document.querySelector('.kit-customize [data-kit-listbox="${controlId}"] [data-kit-option="${value}"]')
+      if (!option) throw new Error('missing dropdown option ${value}')
+      option.click()
+      return true
+    })()`)
+    await wait(150)
+    return evaluate(`document.querySelector('.kit-customize [data-kit-select="${controlId}"]').getAttribute('data-value')`)
+  }
+  const scrubControl = (label, ratio) =>
+    evaluate(`(() => {
+      const el = document.querySelector('.kit-customize [role="slider"][aria-label=${JSON.stringify(label)}]')
+      const rect = el.getBoundingClientRect()
+      const clientX = rect.left + rect.width * ${ratio}
+      const init = { bubbles: true, pointerId: 7, pointerType: 'mouse', button: 0, clientX, clientY: rect.top + rect.height / 2 }
+      el.dispatchEvent(new PointerEvent('pointerdown', init))
+      el.dispatchEvent(new PointerEvent('pointermove', { ...init, clientX: rect.left + rect.width * ${ratio} }))
+      return true
+    })()`)
+  const readSlider = (label) =>
+    evaluate(`(() => {
+      const el = document.querySelector('.kit-customize [role="slider"][aria-label=${JSON.stringify(label)}]')
+      return {
+        now: el.getAttribute('aria-valuenow'),
+        dragging: el.getAttribute('data-dragging'),
+      }
+    })()`)
+  const readCodeText = () =>
+    evaluate(`document.querySelector('.kit-code__pre')?.textContent ?? ''`)
+  const openCodeTab = async () => {
+    evaluate(`document.getElementById('kit-tab-code').click()`)
+    await wait(300)
+  }
+  const openPreviewTab = async (label) => {
+    evaluate(`document.getElementById('kit-tab-preview').click()`)
+    await wait(300)
+    await waitForSceneReady(label)
+  }
+
+  await selectDesktop('liquid-glass', 'Liquid Glass')
+  await wait(350)
+  await waitForSceneReady('customize liquid glass')
+  const customDefaults = evaluate(`(() => {
+    const root = document.querySelector('.kit-customize')
+    return {
+      sliders: [...root.querySelectorAll('[role="slider"]')].map((el) => el.getAttribute('aria-valuetext')),
+      selects: [...root.querySelectorAll('[data-kit-select]')].map((el) => ({ id: el.getAttribute('data-kit-select'), value: el.getAttribute('data-value'), disabled: el.disabled })),
+      materialDisabled: root.querySelector('[data-kit-select="lensMaterial"]').disabled,
+    }
+  })()`)
+  assert.deepEqual(customDefaults.sliders, ['20px', '100%', '2'], 'liquid glass customize sliders start at defaults')
+  assert.deepEqual(
+    customDefaults.selects.map(({ id, value }) => ({ id, value })),
+    [
+      { id: 'glareAngleMode', value: 'interactive' },
+      { id: 'lensProfile', value: 'studio' },
+      { id: 'lensMaterial', value: 'regular' },
+    ],
+    'liquid glass customize comboboxes start at defaults'
+  )
+  assert.equal(customDefaults.materialDisabled, true, 'material is disabled while profile is studio')
+
+  evaluate(`(() => {
+    const trigger = document.querySelector('.kit-customize [data-kit-select="glareAngleMode"]')
+    trigger.focus()
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    return true
+  })()`)
+  await wait(180)
+  const dropdownState = evaluate(`(() => {
+    const trigger = document.querySelector('.kit-customize [data-kit-select="glareAngleMode"]')
+    const listbox = document.querySelector('.kit-customize [data-kit-listbox="glareAngleMode"]')
+    const active = listbox?.querySelector('[data-active="true"]')
+    return {
+      expanded: trigger.getAttribute('aria-expanded'),
+      haspopup: trigger.getAttribute('aria-haspopup'),
+      controls: trigger.getAttribute('aria-controls') === listbox?.id,
+      role: listbox?.getAttribute('role'),
+      options: [...(listbox?.querySelectorAll('[role="option"]') ?? [])].map((option) => option.getAttribute('aria-selected')),
+      activeDescendant: trigger.getAttribute('aria-activedescendant') === active?.id,
+    }
+  })()`)
+  assert.deepEqual(
+    dropdownState,
+    {
+      expanded: 'true',
+      haspopup: 'listbox',
+      controls: true,
+      role: 'listbox',
+      options: ['false', 'true'],
+      activeDescendant: true,
+    },
+    'custom select opens an accessible listbox'
+  )
+  evaluate(`document.querySelector('.kit-customize [data-kit-select="glareAngleMode"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  await wait(150)
+  assert.equal(evaluate(`document.querySelector('.kit-customize [data-kit-select="glareAngleMode"]').getAttribute('aria-expanded')`), 'false', 'Escape closes the custom select')
+  assert.equal(evaluate(`Boolean(document.querySelector('.kit-customize [data-kit-listbox="glareAngleMode"]'))`), false, 'custom select listbox unmounts when closed')
+  assert.equal(evaluate(`document.activeElement?.getAttribute('data-kit-select')`), 'glareAngleMode', 'Escape returns focus to the select trigger')
+
+  evaluate(`(() => {
+    const el = document.querySelector('.kit-customize [role="slider"][aria-label="Edge thickness"]')
+    el.focus()
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    return true
+  })()`)
+  await wait(250)
+  assert.equal(
+    evaluate(`document.querySelector('.kit-customize [role="slider"][aria-label="Edge thickness"]').getAttribute('aria-valuetext')`),
+    '21px',
+    'slider arrow key steps the value'
+  )
+  assert.equal(
+    evaluate(`document.querySelector('.kit-customize [role="slider"][aria-label="Edge thickness"]').getAttribute('aria-valuenow')`),
+    '21',
+    'slider reports aria-valuenow'
+  )
+  const dirtyReset = evaluate(`(() => {
+    const reset = document.querySelector('.kit-customize__reset')
+    return { disabled: reset.disabled, hidden: reset.getAttribute('aria-hidden'), opacity: Number(getComputedStyle(reset).opacity), text: reset.textContent.trim() }
+  })()`)
+  assert.equal(dirtyReset.disabled, false, 'reset enables after a prop change')
+  assert.equal(dirtyReset.hidden, null, 'reset is exposed after a prop change')
+  assert.ok(dirtyReset.opacity > 0.9, `reset becomes visible: ${JSON.stringify(dirtyReset)}`)
+  assert.equal(dirtyReset.text, 'Reset', 'reset carries its label')
+
+  assert.equal(await setControlSelect('lensProfile', 'ios'), 'ios')
+  await wait(200)
+  assert.equal(
+    evaluate(`document.querySelector('.kit-customize [data-kit-select="lensMaterial"]').disabled`),
+    false,
+    'material enables for the iOS profile'
+  )
+  await setControlSelect('lensMaterial', 'clear')
+  await scrubControl('Corner radius', 0.5)
+  await wait(180)
+  const scrub = await readSlider('Corner radius')
+  assert.equal(scrub.dragging, 'true', 'slider enters dragging state while scrubbing')
+  assert.ok(Math.abs(Number(scrub.now) - 51) <= 1, `slider pointer scrub updates value: ${JSON.stringify(scrub)}`)
+  evaluate(`document.querySelector('.kit-customize [role="slider"][aria-label="Corner radius"]').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 7, pointerType: 'mouse', clientX: 0, clientY: 0 }))`)
+  await wait(200)
+
+  await openCodeTab()
+  const liquidCode = await readCodeText()
+  assert.ok(liquidCode.includes('refThickness={21}'), 'usage code reflects slider value')
+  assert.ok(liquidCode.includes('shapeRadius={51}'), 'usage code reflects scrubbed value')
+  assert.ok(liquidCode.includes('lensProfile="ios"'), 'usage code reflects select value')
+  assert.ok(liquidCode.includes('lensMaterial="clear"'), 'usage code reflects enabled dependent select')
+  assert.equal(/\{\{[A-Za-z0-9_]+\}\}/.test(liquidCode), false, 'usage code has no unresolved prop tokens')
+  await openPreviewTab('customize code round trip')
+  assert.equal(
+    evaluate(`document.querySelector('.kit-customize [role="slider"][aria-label="Edge thickness"]').getAttribute('aria-valuenow')`),
+    '21',
+    'prop edits survive switching to Code and back'
+  )
+  evaluate(`document.querySelector('.kit-customize__reset').click()`)
+  await wait(250)
+  const resetValues = evaluate(`(() => {
+    const root = document.querySelector('.kit-customize')
+    const reset = root.querySelector('.kit-customize__reset')
+    return {
+      sliders: [...root.querySelectorAll('[role="slider"]')].map((el) => el.getAttribute('aria-valuetext')),
+      selects: [...root.querySelectorAll('[data-kit-select]')].map((el) => el.getAttribute('data-value')),
+      materialDisabled: root.querySelector('[data-kit-select="lensMaterial"]').disabled,
+      resetDisabled: reset.disabled,
+      resetHidden: reset.getAttribute('aria-hidden'),
+    }
+  })()`)
+  assert.deepEqual(resetValues.sliders, ['20px', '100%', '2'], 'reset restores slider defaults')
+  assert.deepEqual(resetValues.selects, ['interactive', 'studio', 'regular'], 'reset restores combobox defaults')
+  assert.equal(resetValues.materialDisabled, true, 'reset disables dependent material again')
+  assert.equal(resetValues.resetDisabled, true, 'reset disables itself after restoring defaults')
+  assert.equal(resetValues.resetHidden, 'true', 'reset hides itself after restoring defaults')
+
+  await selectDesktop('button', 'Glass button')
+  await wait(350)
+  await waitForSceneReady('customize glass button')
+  evaluate(`(() => {
+    const input = document.querySelector('.kit-customize input[type="text"]')
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+    setter.call(input, 'Copy me')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    return true
+  })()`)
+  evaluate(`(() => {
+    const input = document.querySelector('.kit-customize input[type="color"]')
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+    setter.call(input, '#ff3b30')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    return true
+  })()`)
+  await wait(250)
+  assert.equal(
+    evaluate(`document.querySelector('.kit-demo-copy__label')?.textContent`),
+    'Copy me',
+    'text control updates the live preview label'
+  )
+  await openCodeTab()
+  const buttonCode = await readCodeText()
+  assert.ok(buttonCode.includes('>Copy me<'), 'usage code reflects text control')
+  assert.ok(buttonCode.includes('{ r: 255, g: 59, b: 48, a: 0.5 }'), 'usage code reflects tint color control')
+  assert.equal(/\{\{[A-Za-z0-9_]+\}\}/.test(buttonCode), false, 'button usage code has no tokens')
+  await openPreviewTab('customize button round trip')
+
+  await selectDesktop('switch', 'Switch')
+  await wait(350)
+  await waitForSceneReady('customize switch')
+  evaluate(`document.querySelector('.kit-demo-switch__hit').click()`)
+  await wait(400)
+  assert.equal(evaluate(`document.querySelector('.kit-customize [role="switch"]').getAttribute('aria-checked')`), 'false', 'preview interaction updates the On control')
+  assert.equal(evaluate(`document.querySelector('.kit-demo-switch__hit').getAttribute('aria-checked')`), 'false', 'switch preview follows its control')
+  evaluate(`document.querySelector('.kit-customize [role="switch"]').click()`)
+  await wait(400)
+  assert.equal(evaluate(`document.querySelector('.kit-demo-switch__hit').getAttribute('aria-checked')`), 'true', 'toggle control drives the switch preview')
+
+  await selectDesktop('segmented-control', 'Tabs')
+  await wait(350)
+  await waitForSceneReady('customize tabs')
+  await setControlSelect('value', 'max')
+  await wait(400)
+  assert.equal(evaluate(`document.querySelector('.kit-demo-segmented__control [data-segment-value="max"]').getAttribute('aria-checked')`), 'true', 'select control drives the segmented preview')
+  evaluate(`document.querySelector('.kit-demo-segmented__control [data-segment-value="light"]').click()`)
+  await wait(350)
+  assert.equal(evaluate(`document.querySelector('.kit-customize [data-kit-select="value"]').getAttribute('data-value')`), 'light', 'segmented preview updates its combobox control')
+
+  await selectDesktop('navbar', 'Navbar')
+  await wait(350)
+  await waitForSceneReady('customize navbar')
+  await setControlSelect('current', 'components')
+  await setControlSelect('lensProfile', 'ios')
+  await wait(250)
+  assert.deepEqual(
+    evaluate(`[...document.querySelectorAll('.kit-demo-navbar .navbar__link')].map((el) => ({ label: el.textContent, current: el.getAttribute('aria-current') }))`),
+    [
+      { label: 'Showcase', current: null },
+      { label: 'Components', current: 'page' },
+      { label: 'GitHub', current: null },
+    ],
+    'current page control marks the matching navbar link'
+  )
+  assert.equal(evaluate(`document.querySelector('.kit-customize [data-kit-select="lensMaterial"]').disabled`), false, 'navbar material enables for iOS')
+
+  await selectDesktop('tab-bar', 'TabBar')
+  await wait(350)
+  await waitForSceneReady('customize tab bar')
+  await setControlSelect('value', 'demo')
+  await wait(450)
+  assert.equal(evaluate(`document.querySelector('.kit-demo-tabbar [data-segment-value="demo"]').getAttribute('aria-selected')`), 'true', 'active tab control drives the tab bar preview')
+  evaluate(`document.querySelector('.kit-demo-tabbar [data-segment-value="scroll-edge"]').click()`)
+  await wait(450)
+  assert.equal(evaluate(`document.querySelector('.kit-customize [data-kit-select="value"]').getAttribute('data-value')`), 'scroll-edge', 'tab bar preview updates its active tab control')
+  evaluate(`document.querySelector('.kit-customize [role="switch"]').click()`)
+  await wait(550)
+  assert.equal(evaluate(`document.querySelector('.kit-demo-tabbar .liquid-glass-tab-bar').hasAttribute('data-minimized')`), true, 'minimized toggle collapses the tab bar preview')
+  assert.ok(evaluate(`document.querySelector('.kit-demo-tabbar .liquid-glass-tab-bar').getBoundingClientRect().width`) <= 63, 'minimized tab bar preview is 62px wide')
+  await openCodeTab()
+  const tabBarCode = await readCodeText()
+  assert.ok(tabBarCode.includes("useState('scroll-edge')"), 'tab bar usage code reflects active tab control')
+  assert.ok(tabBarCode.includes('minimized={true}'), 'tab bar usage code reflects minimized toggle')
+  assert.equal(/\{\{[A-Za-z0-9_]+\}\}/.test(tabBarCode), false, 'tab bar usage code has no tokens')
+  await selectDesktop('liquid-glass', 'Liquid Glass')
+  await wait(350)
+  await waitForSceneReady('customize reset on switch')
+  assert.equal(evaluate(`document.querySelector('.kit-customize [role="slider"]').getAttribute('aria-valuenow')`), '20', 'switching components resets prop controls')
+  await selectDesktop('tab-bar', 'TabBar')
+  await wait(350)
+  await waitForSceneReady('pager base')
 
   // Pager wraps from TabBar back to Liquid Glass.
   evaluate(`document.querySelector('.kit-pager__link--next').click()`)

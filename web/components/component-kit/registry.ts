@@ -5,6 +5,8 @@
  * read entries directly. Live previews are mapped by slug in `./examples.tsx`.
  */
 
+import type { KitControl } from './controls'
+
 export type KitCategoryId = 'surface' | 'actions' | 'controls' | 'navigation'
 
 export interface KitCategory {
@@ -34,6 +36,7 @@ export interface KitEntry {
   description: string
   category: KitCategoryId
   props: KitPropRow[]
+  controls: KitControl[]
   code: string
   css?: string
 }
@@ -133,16 +136,80 @@ export const KIT_ENTRIES: KitEntry[] = [
         description: 'Merged onto the glass root. The ref points at the root element.',
       },
     ],
+    controls: [
+      {
+        kind: 'select',
+        id: 'glareAngleMode',
+        label: 'Glare',
+        defaultValue: 'interactive',
+        options: [
+          { value: 'manual', label: 'Manual' },
+          { value: 'interactive', label: 'Interactive' },
+        ],
+      },
+      {
+        kind: 'select',
+        id: 'lensProfile',
+        label: 'Profile',
+        defaultValue: 'studio',
+        options: [
+          { value: 'studio', label: 'Studio' },
+          { value: 'ios', label: 'iOS' },
+        ],
+      },
+      {
+        kind: 'select',
+        id: 'lensMaterial',
+        label: 'Material',
+        defaultValue: 'regular',
+        options: [
+          { value: 'regular', label: 'Regular' },
+          { value: 'clear', label: 'Clear' },
+        ],
+        enabledWhen: { id: 'lensProfile', equals: 'ios' },
+      },
+      {
+        kind: 'slider',
+        id: 'refThickness',
+        label: 'Edge thickness',
+        defaultValue: 20,
+        min: 1,
+        max: 80,
+        step: 1,
+        unit: 'px',
+      },
+      {
+        kind: 'slider',
+        id: 'shapeRadius',
+        label: 'Corner radius',
+        defaultValue: 100,
+        min: 1,
+        max: 100,
+        step: 1,
+        unit: '%',
+      },
+      {
+        kind: 'slider',
+        id: 'shapeRoundness',
+        label: 'Roundness',
+        defaultValue: 2,
+        min: 2,
+        max: 7,
+        step: 0.1,
+      },
+    ],
     code: `import { GLASS_STUDIO_DEFAULTS, LiquidGlass } from 'react-liquid-glass-component'
 
 export function LiquidGlassDemo() {
   return (
     <LiquidGlass
       {...GLASS_STUDIO_DEFAULTS}
-      refThickness={20}
-      shapeRadius={100}
-      shapeRoundness={2}
-      glareAngleMode="interactive"
+      refThickness={{{refThickness}}}
+      shapeRadius={{{shapeRadius}}}
+      shapeRoundness={{{shapeRoundness}}}
+      glareAngleMode="{{glareAngleMode}}"
+      lensProfile="{{lensProfile}}"
+      lensMaterial="{{lensMaterial}}"
       className="kit-demo-panel"
     >
       <p className="kit-demo-panel__title">Liquid Glass</p>
@@ -216,6 +283,51 @@ export function LiquidGlassDemo() {
         type: 'string',
         defaultValue: "'button'",
         description: 'Native type of the inner button.',
+      },
+    ],
+    controls: [
+      {
+        kind: 'select',
+        id: 'glareAngleMode',
+        label: 'Glare',
+        defaultValue: 'interactive',
+        options: [
+          { value: 'manual', label: 'Manual' },
+          { value: 'interactive', label: 'Interactive' },
+        ],
+      },
+      {
+        kind: 'text',
+        id: 'label',
+        label: 'Label',
+        defaultValue: 'Button',
+        maxLength: 18,
+      },
+      {
+        kind: 'color',
+        id: 'tint',
+        label: 'Tint',
+        defaultValue: '#5caaff',
+        alpha: 0.5,
+      },
+      {
+        kind: 'slider',
+        id: 'shapeRadius',
+        label: 'Corner radius',
+        defaultValue: 100,
+        min: 1,
+        max: 100,
+        step: 1,
+        unit: '%',
+      },
+      {
+        kind: 'slider',
+        id: 'shapeRoundness',
+        label: 'Roundness',
+        defaultValue: 2,
+        min: 2,
+        max: 7,
+        step: 0.1,
       },
     ],
     code: `import { useEffect, useRef, useState } from 'react'
@@ -333,10 +445,10 @@ export function GlassButtonDemo() {
   return (
     <LiquidGlass
       {...GLASS_STUDIO_DEFAULTS}
-      tint={{ r: 92, g: 170, b: 255, a: 0.5 }}
-      shapeRadius={100}
-      shapeRoundness={2}
-      glareAngleMode="interactive"
+      tint={{{tint}}}
+      shapeRadius={{{shapeRadius}}}
+      shapeRoundness={{{shapeRoundness}}}
+      glareAngleMode="{{glareAngleMode}}"
       ref={paneRef}
       className="kit-demo-copy__pane"
     >
@@ -354,7 +466,7 @@ export function GlassButtonDemo() {
         onPointerCancel={() => setPressed(false)}
       >
         <span className="kit-demo-copy__highlight" aria-hidden="true" />
-        <span className="kit-demo-copy__label">Button</span>
+        <span className="kit-demo-copy__label">{{label}}</span>
       </button>
     </LiquidGlass>
   )
@@ -451,6 +563,43 @@ export function GlassButtonDemo() {
         type: 'number',
         defaultValue: '100, 2',
         description: 'Circle geometry.',
+      },
+    ],
+    controls: [
+      {
+        kind: 'slider',
+        id: 'refThickness',
+        label: 'Edge thickness',
+        defaultValue: 6,
+        min: 1,
+        max: 40,
+        step: 1,
+        unit: 'px',
+      },
+      {
+        kind: 'slider',
+        id: 'shapeRadius',
+        label: 'Corner radius',
+        defaultValue: 100,
+        min: 1,
+        max: 100,
+        step: 1,
+        unit: '%',
+      },
+      {
+        kind: 'slider',
+        id: 'shapeRoundness',
+        label: 'Roundness',
+        defaultValue: 2,
+        min: 2,
+        max: 7,
+        step: 0.1,
+      },
+      {
+        kind: 'toggle',
+        id: 'paused',
+        label: 'Paused',
+        defaultValue: false,
       },
     ],
     code: `import { useRef, useState } from 'react'
@@ -551,7 +700,7 @@ export function useSpring(
 }
 
 export function IconButtonDemo() {
-  const [paused, setPaused] = useState(false)
+  const [paused, setPaused] = useState({{paused}})
   const [pressed, setPressed] = useState(false)
   const paneRef = useRef<HTMLDivElement>(null)
 
@@ -570,9 +719,9 @@ export function IconButtonDemo() {
   return (
     <LiquidGlass
       {...GLASS_STUDIO_DEFAULTS}
-      refThickness={6}
-      shapeRadius={100}
-      shapeRoundness={2}
+      refThickness={{{refThickness}}}
+      shapeRadius={{{shapeRadius}}}
+      shapeRoundness={{{shapeRoundness}}}
       glareAngleMode="interactive"
       ref={paneRef}
       className="kit-demo-icon__pane"
@@ -692,6 +841,34 @@ export function IconButtonDemo() {
         description: 'Pill track and knob geometry.',
       },
     ],
+    controls: [
+      {
+        kind: 'select',
+        id: 'glareAngleMode',
+        label: 'Glare',
+        defaultValue: 'interactive',
+        options: [
+          { value: 'manual', label: 'Manual' },
+          { value: 'interactive', label: 'Interactive' },
+        ],
+      },
+      {
+        kind: 'slider',
+        id: 'refThickness',
+        label: 'Edge thickness',
+        defaultValue: 6,
+        min: 1,
+        max: 24,
+        step: 1,
+        unit: 'px',
+      },
+      {
+        kind: 'toggle',
+        id: 'checked',
+        label: 'On',
+        defaultValue: true,
+      },
+    ],
     code: `import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { GLASS_STUDIO_DEFAULTS, LiquidGlass } from 'react-liquid-glass-component'
 
@@ -789,7 +966,7 @@ export function useSpring(
 }
 
 export function SwitchDemo() {
-  const [checked, setChecked] = useState(true)
+  const [checked, setChecked] = useState({{checked}})
   const [knobDragX, setKnobDragX] = useState<number | null>(null)
   const [lensOn, setLensOn] = useState(false)
   const [visualOn, setVisualOn] = useState(true)
@@ -958,10 +1135,10 @@ export function SwitchDemo() {
       >
         <LiquidGlass
           {...GLASS_STUDIO_DEFAULTS}
-          refThickness={6}
+          refThickness={{{refThickness}}}
           shapeRadius={100}
           shapeRoundness={2}
-          glareAngleMode="interactive"
+          glareAngleMode="{{glareAngleMode}}"
           className="kit-demo-switch__pane"
         >
           <span className="kit-demo-switch__track" aria-hidden="true" />
@@ -978,7 +1155,7 @@ export function SwitchDemo() {
           magnification={1 - 0.22 * knobLift}
           shapeRadius={100}
           shapeRoundness={2}
-          glareAngleMode="interactive"
+          glareAngleMode="{{glareAngleMode}}"
           ref={knobPaneRef}
           className="kit-demo-switch__knob-pane"
         >
@@ -1143,6 +1320,39 @@ export function SwitchDemo() {
         description: 'Forwarded to the root element.',
       },
     ],
+    controls: [
+      {
+        kind: 'select',
+        id: 'value',
+        label: 'Selected',
+        defaultValue: 'bold',
+        options: [
+          { value: 'light', label: 'Light' },
+          { value: 'bold', label: 'Bold' },
+          { value: 'max', label: 'Max' },
+        ],
+      },
+      {
+        kind: 'select',
+        id: 'glareAngleMode',
+        label: 'Glare',
+        defaultValue: 'interactive',
+        options: [
+          { value: 'manual', label: 'Manual' },
+          { value: 'interactive', label: 'Interactive' },
+        ],
+      },
+      {
+        kind: 'slider',
+        id: 'refThickness',
+        label: 'Track edge',
+        defaultValue: 6,
+        min: 1,
+        max: 20,
+        step: 1,
+        unit: 'px',
+      },
+    ],
     code: `import { useState } from 'react'
 import { SegmentedControl } from 'react-liquid-glass-component'
 
@@ -1154,7 +1364,7 @@ const edgeOptions: { value: EdgeOption; label: string }[] = [
 ]
 
 export function SegmentedDemo() {
-  const [edge, setEdge] = useState<EdgeOption>('bold')
+  const [edge, setEdge] = useState<EdgeOption>('{{value}}')
 
   return (
     <SegmentedControl
@@ -1162,7 +1372,7 @@ export function SegmentedDemo() {
       value={edge}
       onValueChange={(value) => setEdge(value as EdgeOption)}
       aria-label=""
-      glassProps={{ glareAngleMode: 'interactive' }}
+      glassProps={{ glareAngleMode: '{{glareAngleMode}}', refThickness: {{refThickness}} }}
       className="kit-demo-segmented__control"
     />
   )
@@ -1224,6 +1434,49 @@ export function SegmentedDemo() {
         defaultValue: 'false',
         description:
           'Renders the bar inline without the fixed positioning or compact bottom tab bar, for embedding in the kit preview.',
+      },
+    ],
+    controls: [
+      {
+        kind: 'select',
+        id: 'current',
+        label: 'Current page',
+        defaultValue: 'showcase',
+        options: [
+          { value: 'showcase', label: 'Showcase' },
+          { value: 'components', label: 'Components' },
+        ],
+      },
+      {
+        kind: 'select',
+        id: 'glareAngleMode',
+        label: 'Glare',
+        defaultValue: 'interactive',
+        options: [
+          { value: 'manual', label: 'Manual' },
+          { value: 'interactive', label: 'Interactive' },
+        ],
+      },
+      {
+        kind: 'select',
+        id: 'lensProfile',
+        label: 'Profile',
+        defaultValue: 'studio',
+        options: [
+          { value: 'studio', label: 'Studio' },
+          { value: 'ios', label: 'iOS' },
+        ],
+      },
+      {
+        kind: 'select',
+        id: 'lensMaterial',
+        label: 'Material',
+        defaultValue: 'regular',
+        options: [
+          { value: 'regular', label: 'Regular' },
+          { value: 'clear', label: 'Clear' },
+        ],
+        enabledWhen: { id: 'lensProfile', equals: 'ios' },
       },
     ],
     code: `'use client'
@@ -1908,7 +2161,13 @@ export default function Navbar({
 export function NavbarDemo() {
   return (
     <div className="kit-demo-navbar">
-      <Navbar current="showcase" preview glareAngleMode="interactive" />
+      <Navbar
+        current="{{current}}"
+        preview
+        glareAngleMode="{{glareAngleMode}}"
+        lensProfile="{{lensProfile}}"
+        lensMaterial="{{lensMaterial}}"
+      />
     </div>
   )
 }`,
@@ -1972,7 +2231,37 @@ export function NavbarDemo() {
         description: 'aria-label names the tablist or navigation landmark.',
       },
     ],
-    code: `import { ArrowUpDown, Eye, Play } from 'lucide-react'
+    controls: [
+      {
+        kind: 'select',
+        id: 'value',
+        label: 'Active tab',
+        defaultValue: 'showcase',
+        options: [
+          { value: 'showcase', label: 'Showcase' },
+          { value: 'demo', label: 'Demo' },
+          { value: 'scroll-edge', label: 'ScrollEdge' },
+        ],
+      },
+      {
+        kind: 'select',
+        id: 'glareAngleMode',
+        label: 'Glare',
+        defaultValue: 'interactive',
+        options: [
+          { value: 'manual', label: 'Manual' },
+          { value: 'interactive', label: 'Interactive' },
+        ],
+      },
+      {
+        kind: 'toggle',
+        id: 'minimized',
+        label: 'Minimized',
+        defaultValue: false,
+      },
+    ],
+    code: `import { useState } from 'react'
+import { ArrowUpDown, Eye, Play } from 'lucide-react'
 import { TabBar, type TabBarItem } from 'react-liquid-glass-component'
 
 const kitTabItems: TabBarItem[] = [
@@ -1982,13 +2271,17 @@ const kitTabItems: TabBarItem[] = [
 ]
 
 export function TabBarDemo() {
+  const [active, setActive] = useState('{{value}}')
+
   return (
     <div className="kit-demo-tabbar">
       <TabBar
         items={kitTabItems}
-        defaultValue="showcase"
+        value={active}
+        onValueChange={setActive}
+        minimized={{{minimized}}}
         aria-label="Kit preview tabs"
-        glassProps={{ glareAngleMode: 'interactive' }}
+        glassProps={{ glareAngleMode: '{{glareAngleMode}}' }}
         className="kit-demo-tabbar__bar"
       />
     </div>
@@ -2003,6 +2296,10 @@ export function TabBarDemo() {
 
   .kit-demo-tabbar__bar {
     width: min(274px, 100%);
+  }
+
+  .kit-demo-tabbar__bar[data-minimized] {
+    width: 62px;
   }`,
   },
 ]
