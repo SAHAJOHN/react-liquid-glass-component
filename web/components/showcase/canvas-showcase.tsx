@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from 'react'
 import styled, { css } from 'styled-components'
 import { Pause, Play } from 'lucide-react'
-import { useNavbarShell } from '@/components/app-shell'
 import { useSpring } from '@/lib/use-spring'
 import { colors, fonts, fontSize, fontWeight, sectionPadding } from '@/lib/responsive'
 import {
@@ -401,7 +400,6 @@ function CopyControl({
 }
 
 export default function CanvasShowcase() {
-  const { setShowcaseGlareMode } = useNavbarShell()
   const [glareFollowsMouse, setGlareFollowsMouse] = useState(true)
   const [edge, setEdge] = useState<EdgeOption>('bold')
   const [motionPaused, setMotionPaused] = useState(false)
@@ -409,10 +407,6 @@ export default function CanvasShowcase() {
   const glareFollowsScene = useThrottledValue(glareFollowsMouse)
   const sceneEdge = useThrottledValue(edge)
   const glareAngleMode = glareFollowsScene ? 'interactive' : 'manual'
-
-  useEffect(() => {
-    setShowcaseGlareMode(glareAngleMode)
-  }, [glareAngleMode, setShowcaseGlareMode])
 
   const [iconPressed, setIconPressed] = useState(false)
   const iconPaneRef = useRef<HTMLDivElement>(null)

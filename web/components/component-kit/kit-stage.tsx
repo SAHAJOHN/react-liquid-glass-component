@@ -43,6 +43,7 @@ interface KitStageProps {
   children: ReactNode
   label: string
   className?: string
+  overlay?: ReactNode
 }
 
 /**
@@ -51,7 +52,7 @@ interface KitStageProps {
  * more than five WebGL canvases alive. Children stay mounted across activation
  * cycles, which keeps demo state and focus intact.
  */
-export default function KitStage({ children, label, className = '' }: KitStageProps) {
+export default function KitStage({ children, label, className = '', overlay }: KitStageProps) {
   const rootRef = useRef<HTMLDivElement | null>(null)
   const focusWithin = useRef(false)
   const [token] = useState(() => ({}))
@@ -139,7 +140,10 @@ export default function KitStage({ children, label, className = '' }: KitStagePr
         <span className="kit-stage__grid" />
         <span className="kit-stage__shade" />
       </div>
-      <div className="kit-stage__content">{children}</div>
+      <div className="kit-stage__content">
+        {children}
+        {overlay}
+      </div>
     </LiquidGlassScene>
   )
 }

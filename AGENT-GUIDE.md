@@ -602,6 +602,53 @@ anywhere.
 - Real iPhone manual verification checklist:
   https://github.com/SAHAJOHN/react-liquid-glass-component/blob/main/docs/knowledge/device-checklist.md
 
+## Layout ownership and persistent chrome
+
+Decide what belongs to a layout before writing glass UI. A demo or site usually
+has route content and persistent chrome (navbar, bottom navigation, shared menu
+state, mode providers, site-wide overlays). Persistent chrome belongs in the
+root layout or a shared route-group layout, not in an individual page component.
+Moving chrome into a page-local component remounts its glass on navigation,
+resets its state, and can change its dimensions between routes.
+
+- Keep one `Navbar` instance in the layout on every route where the top
+  navigation appears. Do not render a page-local duplicate or move the navbar
+  back into a route layout. If the layout lives inside a client wrapper that
+  reads `usePathname()`, render a memoized navbar subtree with stable props and
+  let small child components (`NavbarLinks`, `BottomTabBar`) subscribe to
+  `usePathname()` for active state. Then route changes update the active link and
+  tab without re-rendering the glass nav shell.
+- A managed `LiquidGlassScene` only samples DOM inside that scene. If the navbar
+  must refract the page behind it, the page content has to be inside the same
+  scene as the navbar. The showcase demonstrates this with `app-shell-scene`
+  wrapping the page children plus the persistent navbar, so top and bottom
+  navigation share the page backdrop.
+- If navigation floats over pages that own their own contained scenes and needs
+  no page-content refraction, use a fixed nav scene clipped to the pane shapes
+  (`kit-nav-scene` with `clip-path`) instead of wrapping the page in another
+  scene. Do not put a fixed nav scene with an opaque `background` over a page and
+  expect the navbar to show the page behind it: the glass only sees that scene's
+  solid backdrop.
+- Never nest `LiquidGlassScene` wrappers. A nested scene makes the outer scene
+  report `Nested LiquidGlassScene wrappers require native HTML rendering` and
+  fall back. One scene owns one surface group.
+- For a fixed glass-only navigation where the page content stays inside the
+  scene, use `presentation="glass-only"` with a fixed `canvasContainer` that
+  contains every pane, or `foreground="attached"` for scrolling cards plus fixed
+  navigation. Every pane in a glass-only scene must use `shapeRoundness={2}` and
+  `shadowFactor={0}`.
+- Keep layout responsibilities explicit when a page changes. A shared menu state
+  may hide page controls, show an external mobile menu, or feed a page scene.
+  Consume it through context instead of duplicating state in the navbar and the
+  page. When a route intentionally has no shared nav (for example a lab or
+  device checklist), remove the nav scene cleanly and restore any temporary clip
+  variables on unmount.
+- Before finishing navigation or layout work, check four questions: what must
+  be a layout, what must live inside a scene, what must persist across routes,
+  and what should re-render for the active route only. If a navbar loses its
+  background refraction after being moved into a layout, first check whether its
+  scene still contains the page content behind it.
+
 ## Scene canvas scroll containment invariants
 
 Read this before changing `src/scene/use-scene.ts`, projected 3D compiler paths,

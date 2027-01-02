@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import styled from 'styled-components'
 import { CodeXml, Eye, LayoutGrid } from 'lucide-react'
 import {
@@ -239,7 +239,62 @@ const pages = [
   { id: 'components', href: '/components', label: 'Components' },
 ] as const
 
-export type NavbarPage = 'showcase' | 'demo' | 'scroll-edge' | 'components'
+export type NavbarPage = 'showcase' | 'demo' | 'components'
+
+function resolveNavbarPage(pathname: string): NavbarPage {
+  if (pathname === '/components' || pathname.startsWith('/components/')) return 'components'
+  return 'showcase'
+}
+
+function NavbarLinks({
+  preview,
+  current,
+  onNavigate,
+}: {
+  preview: boolean
+  current: NavbarPage | undefined
+  onNavigate: () => void
+}) {
+  const pathname = usePathname()
+  const activePage = current ?? resolveNavbarPage(pathname)
+  return preview ? (
+    <>
+      {pages.map((page) => (
+        <span
+          key={page.id}
+          className="navbar__link"
+          aria-current={page.id === activePage ? 'page' : undefined}
+        >
+          {page.label}
+        </span>
+      ))}
+      <span className="navbar__link">GitHub</span>
+    </>
+  ) : (
+    <>
+      {pages.map((page) => (
+        <Link
+          key={page.id}
+          href={page.href}
+          className="navbar__link"
+          aria-current={page.id === activePage ? 'page' : undefined}
+          onClick={onNavigate}
+        >
+          {page.label}
+        </Link>
+      ))}
+      <a
+        className="navbar__link"
+        href="https://github.com/SAHAJOHN/react-liquid-glass-component"
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={onNavigate}
+      >
+        GitHub
+      </a>
+    </>
+  )
+}
 
 interface NavbarProps {
   current: NavbarPage
@@ -258,6 +313,8 @@ interface NavbarProps {
   disableBottomMinimize?: boolean
   /** Render the bar inline without the fixed layout or compact bottom tabs. */
   preview?: boolean
+  /** Resolve the active page from the current pathname inside child components. */
+  autoCurrent?: boolean
 }
 
 /** Render inside the page's LiquidGlassScene so navigation shares its renderer. */
@@ -358,6 +415,7 @@ const bottomTabs = [
 
 function BottomTabBar({
   current,
+  autoCurrent,
   settings,
   glareAngleMode,
   lensProfile,
@@ -368,6 +426,7 @@ function BottomTabBar({
   disableMinimize,
 }: {
   current: NavbarPage
+  autoCurrent: boolean
   settings: GlassStudioProps
   glareAngleMode: 'manual' | 'interactive'
   lensProfile: 'studio' | 'ios'
@@ -378,12 +437,16 @@ function BottomTabBar({
   disableMinimize?: boolean
 }) {
   const router = useRouter()
+  const pathname = usePathname()
+  const resolvedCurrent = autoCurrent ? resolveNavbarPage(pathname) : current
   const [minimized, setMinimized] = useState(false)
   const [pendingTab, setPendingTab] = useState<(typeof bottomTabs)[number]['id'] | null>(null)
-  const [routeTab, setRouteTab] = useState<NavbarPage>(current)
+  const [routeTab, setRouteTab] = useState<NavbarPage>(resolvedCurrent)
   const lastScrollYRef = useRef(0)
   const lastNavigationRef = useRef<{ value: string; at: number } | null>(null)
-  const selectedTab = bottomTabs.some((tab) => tab.id === current) ? current : 'showcase'
+  const selectedTab = bottomTabs.some((tab) => tab.id === resolvedCurrent)
+    ? resolvedCurrent
+    : 'showcase'
   const activeTab = pendingTab ?? selectedTab
   const items: TabBarItem[] = bottomTabs.map((page) => ({
     value: page.id,
@@ -391,8 +454,8 @@ function BottomTabBar({
     icon: <page.Icon size={26} strokeWidth={2} />,
   }))
 
-  if (routeTab !== current) {
-    setRouteTab(current)
+  if (routeTab !== resolvedCurrent) {
+    setRouteTab(resolvedCurrent)
     if (pendingTab !== null) setPendingTab(null)
   }
 
@@ -493,6 +556,7 @@ export default function Navbar({
   bottomMenuButton = false,
   disableBottomMinimize = false,
   preview = false,
+  autoCurrent = false,
 }: NavbarProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
@@ -539,45 +603,6 @@ export default function Navbar({
     }
   }, [menuOpen, controlledMenuOpen, closeMenu])
 
-  const links = () =>
-    preview ? (
-      <>
-        {pages.map((page) => (
-          <span
-            key={page.id}
-            className="navbar__link"
-            aria-current={page.id === current ? 'page' : undefined}
-          >
-            {page.label}
-          </span>
-        ))}
-        <span className="navbar__link">GitHub</span>
-      </>
-    ) : (
-      <>
-        {pages.map((page) => (
-          <Link
-            key={page.id}
-            href={page.href}
-            className="navbar__link"
-            aria-current={page.id === current ? 'page' : undefined}
-            onClick={closeMenu}
-          >
-            {page.label}
-          </Link>
-        ))}
-        <a
-          className="navbar__link"
-          href="https://github.com/SAHAJOHN/react-liquid-glass-component"
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={closeMenu}
-        >
-          GitHub
-        </a>
-      </>
-    )
-
   return (
     <>
     <NavbarStyled
@@ -601,7 +626,13 @@ export default function Navbar({
     >
       <div className="navbar__inner">
         <span className="navbar__logo">Liquid Glass</span>
-        <div className="navbar__links">{links()}</div>
+        <div className="navbar__links">
+          <NavbarLinks
+            preview={preview}
+            current={autoCurrent ? undefined : current}
+            onNavigate={closeMenu}
+          />
+        </div>
         {bottomMenuButton || preview ? (
           <LiquidGlass
             {...settings}
@@ -653,13 +684,18 @@ export default function Navbar({
       </div>
       {menuOpen && (
         <div className="navbar__mobile" id={menuId}>
-          {links()}
+          <NavbarLinks
+            preview={preview}
+            current={autoCurrent ? undefined : current}
+            onNavigate={closeMenu}
+          />
         </div>
       )}
     </NavbarStyled>
     {preview ? null : (
       <BottomTabBar
         current={current}
+        autoCurrent={autoCurrent}
         settings={settings}
         glareAngleMode={glareAngleMode}
         lensProfile={lensProfile}

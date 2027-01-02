@@ -1,9 +1,10 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import {
   ArrowRight,
+  Boxes,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -11,11 +12,11 @@ import {
   Compass,
   Copy,
   Eye,
+  Layers,
   LayoutGrid,
   MousePointerClick,
   RotateCw,
   Search,
-  Shapes,
   SlidersHorizontal,
   X,
 } from 'lucide-react'
@@ -26,6 +27,8 @@ import { ScrollEdge } from '@/components/scroll-edge-client'
 import {
   GLASS_STUDIO_DEFAULTS,
   LiquidGlass,
+  LiquidGlassScene,
+  SegmentedControl,
 } from '@/components/liquid-glass-client'
 import { colors, fontWeight } from '@/lib/responsive'
 import {
@@ -35,11 +38,26 @@ import {
   type KitControlValues,
 } from './controls'
 import KitCustomize from './customize'
+
+const MemoizedKitCustomize = memo(KitCustomize)
 import { LIVE_EXAMPLES } from './examples'
 import KitStage from './kit-stage'
 import { KIT_CATEGORIES, KIT_ENTRIES, type KitCategoryId, type KitSlug } from './registry'
 
 type KitView = 'preview' | 'code'
+
+const LiveExampleMemo = memo(function LiveExampleMemo({
+  slug,
+  values,
+  onChange,
+}: {
+  slug: KitSlug
+  values: KitControlValues
+  onChange: (id: string, value: KitControlValue) => void
+}) {
+  const Demo = LIVE_EXAMPLES[slug]
+  return <Demo values={values} onChange={onChange} />
+})
 
 type KitCategoryFilter = KitCategoryId | 'all'
 
@@ -48,8 +66,8 @@ const CATEGORY_FILTERS: {
   label: string
   Icon: typeof LayoutGrid
 }[] = [
-  { id: 'all', label: 'All components', Icon: LayoutGrid },
-  { id: 'surface', label: 'Surface', Icon: Shapes },
+  { id: 'all', label: 'All components', Icon: Boxes },
+  { id: 'surface', label: 'Surface', Icon: Layers },
   { id: 'actions', label: 'Actions', Icon: MousePointerClick },
   { id: 'controls', label: 'Controls', Icon: SlidersHorizontal },
   { id: 'navigation', label: 'Navigation', Icon: Compass },
@@ -250,6 +268,8 @@ const KitPageStyled = styled.div`
   }
 
   .kit-sidebar__brand {
+    position: relative;
+    z-index: 1;
     margin: 0 10px 6px;
     height: 40px;
     padding: 0 12px;
@@ -286,55 +306,32 @@ const KitPageStyled = styled.div`
 
   .kit-sidebar__picker {
     position: relative;
-    display: grid;
-    grid-template-columns: repeat(5, 1fr);
-    gap: 2px;
     margin: 0 10px 6px;
-    padding: 4px;
     height: 40px;
     box-sizing: border-box;
-    border-radius: 12px;
-    background: #0b0b0c;
   }
 
-  .kit-sidebar__picker-pill {
+  .kit-sidebar__picker-scene {
     position: absolute;
-    top: 4px;
-    left: 4px;
-    width: calc((100% - 8px - 8px) / 5);
-    height: 32px;
-    border-radius: 8px;
-    background: #1b1b1e;
+    inset: -8px;
+    min-height: 0 !important;
     pointer-events: none;
-    transition: transform 0.24s var(--kit-ease);
   }
 
-  .kit-sidebar__picker-item {
-    position: relative;
-    z-index: 1;
-    height: 32px;
-    display: grid;
-    place-items: center;
-    border: 0;
-    border-radius: 7px;
-    background: transparent;
-    color: #a1a1aa;
-    cursor: pointer;
-    transition:
-      color 0.16s var(--kit-ease),
-      transform 0.16s var(--kit-ease);
+  .kit-sidebar__picker-scene > .liquid-glass-scene__content {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    padding: 8px;
+    box-sizing: border-box;
   }
 
-  .kit-sidebar__picker-item:hover {
-    color: #fafafa;
-  }
-
-  .kit-sidebar__picker-item:active {
-    transform: scale(0.94);
-  }
-
-  .kit-sidebar__picker-item--active {
-    color: #fafafa;
+  .kit-sidebar__picker-control {
+    width: 236px;
+    --liquid-glass-segment-height: 34px;
+    pointer-events: auto;
   }
 
   .kit-sidebar__filter {
@@ -454,11 +451,25 @@ const KitPageStyled = styled.div`
   /* ---------- Detail ---------- */
 
   .kit-detail {
+    position: relative;
     width: 100%;
     max-width: 820px;
     min-width: 0;
     padding-top: 4px;
     scroll-margin-top: 96px;
+  }
+
+  .kit-panel[data-view-hidden] {
+    position: absolute;
+    left: 0;
+    right: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .kit-panel--preview[data-view-hidden] .kit-stage__grid,
+  .kit-panel--preview.kit-settling .kit-stage__grid {
+    animation-play-state: paused;
   }
 
   .kit-detail__head {
@@ -721,58 +732,58 @@ const KitPageStyled = styled.div`
     color: #a1a1aa;
   }
 
-  .kit-tabs {
-    position: relative;
-    display: inline-flex;
-    gap: 2px;
-    padding: 3px;
-    border-radius: 11px;
-    background: rgba(255, 255, 255, 0.043);
+  .kit-tabs-scene {
+    flex: none;
+    margin: -12px;
+    padding: 12px;
+    min-height: 0 !important;
   }
 
-  .kit-tabs__pill {
-    position: absolute;
-    top: 3px;
-    bottom: 3px;
-    left: 0;
-    border-radius: 8px;
-    background: rgba(255, 255, 255, 0.1);
-    pointer-events: none;
-    transition:
-      transform 0.2s var(--kit-ease),
-      width 0.2s var(--kit-ease),
-      opacity 0.12s linear;
-    z-index: 0;
+  .kit-tabs-scene > .liquid-glass-scene__content {
+    display: flex;
   }
 
-  .kit-tab {
-    position: relative;
-    z-index: 1;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 7px;
-    height: 30px;
-    padding: 0 12px;
-    border: 0;
-    border-radius: 8px;
-    background: transparent;
-    color: #a4a4ab;
-    font: inherit;
-    font-size: 14px;
+  .kit-tabs__control {
+    width: 187px;
+    --liquid-glass-segment-height: 30px;
+  }
+
+  .kit-tabs__control .liquid-glass-segmented__option,
+  .kit-tabs__control .liquid-glass-segmented__tint-window {
     font-weight: 500;
-    letter-spacing: -0.01em;
-    line-height: 14px;
-    cursor: pointer;
-    transition: color 0.15s var(--kit-ease);
   }
 
-  .kit-tab:hover {
-    color: #fafafa;
+  .kit-copy-scene {
+    flex: none;
+    height: 36px;
+    min-height: 0 !important;
+    border-radius: 9999px;
+    overflow: hidden;
   }
 
-  .kit-tab--active {
-    color: #fafafa;
+  .kit-copy-scene > .liquid-glass-scene__content {
+    height: 100%;
+  }
+
+  .kit-copy-pane {
+    height: 100%;
+  }
+
+  .kit-copy-icon-scene {
+    width: 36px;
+    height: 36px;
+    flex: none;
+    min-height: 0 !important;
+    border-radius: 9999px;
+    overflow: hidden;
+  }
+
+  .kit-copy-icon-scene > .liquid-glass-scene__content {
+    height: 100%;
+  }
+
+  .kit-copy-icon-pane {
+    height: 100%;
   }
 
   .kit-copy {
@@ -780,11 +791,13 @@ const KitPageStyled = styled.div`
     align-items: center;
     justify-content: center;
     gap: 6px;
+    width: 100%;
+    height: 100%;
     min-height: 36px;
     padding: 0 14px;
-    border: 1px solid transparent;
-    border-radius: 11px;
-    background: rgba(255, 255, 255, 0.043);
+    border: 0;
+    border-radius: 9999px;
+    background: transparent;
     color: #fafafa;
     font: inherit;
     font-size: 13px;
@@ -799,7 +812,7 @@ const KitPageStyled = styled.div`
   }
 
   .kit-copy:hover {
-    background: rgba(255, 255, 255, 0.08);
+    background: transparent;
   }
 
   .kit-copy:active {
@@ -807,13 +820,13 @@ const KitPageStyled = styled.div`
   }
 
   .kit-copy--icon {
-    width: 36px;
-    height: 36px;
+    width: 100%;
+    height: 100%;
     min-height: 36px;
     padding: 6.4px;
     gap: 0;
-    border-radius: 11px;
-    background: #0b0b0c;
+    border-radius: 9999px;
+    background: transparent;
     color: #a4a4ab;
     transition:
       background-color 0.2s var(--kit-ease),
@@ -822,7 +835,7 @@ const KitPageStyled = styled.div`
   }
 
   .kit-copy--icon:hover {
-    background: #1b1b1e;
+    background: transparent;
     color: #fafafa;
   }
 
@@ -844,20 +857,27 @@ const KitPageStyled = styled.div`
     background: #0b0b0c;
   }
 
-  .kit-preview__reset {
+  .kit-preview__reset-pane {
     position: absolute;
     top: 12px;
     right: 12px;
     z-index: 5;
     width: 36px;
     height: 36px;
+    border-radius: 9999px;
+  }
+
+  .kit-preview__reset {
+    position: relative;
+    width: 100%;
+    height: 100%;
     padding: 0;
     display: flex;
     align-items: center;
     justify-content: center;
     border: 0;
-    border-radius: 10px;
-    background: rgba(38, 38, 41, 0.84);
+    border-radius: 9999px;
+    background: transparent;
     color: rgba(244, 244, 245, 0.58);
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
@@ -868,7 +888,7 @@ const KitPageStyled = styled.div`
   }
 
   .kit-preview__reset:hover {
-    background: rgba(38, 38, 41, 0.96);
+    background: transparent;
     color: #f4f4f5;
   }
 
@@ -989,9 +1009,7 @@ const KitPageStyled = styled.div`
   }
 
   .kit-control:focus-visible,
-  .kit-control--toggle:focus-within,
-  .kit-control--text:focus-within,
-  .kit-control--color:focus-within {
+  .kit-control:has(:focus-visible) {
     box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.55);
   }
 
@@ -1828,11 +1846,7 @@ const KitPageStyled = styled.div`
 
   @media (prefers-reduced-motion: reduce) {
     .kit-sidebar__item,
-    .kit-sidebar__picker-item,
-    .kit-sidebar__picker-pill,
     .kit-sidebar__brand,
-    .kit-tab,
-    .kit-tabs__pill,
     .kit-copy,
     .kit-customize__reset,
     .kit-control,
@@ -1958,9 +1972,10 @@ const KitPageStyled = styled.div`
       min-height: 40px;
     }
 
-    .kit-tab {
-      height: 34px;
+    .kit-copy-scene {
+      height: 40px;
     }
+
 
     .kit-props__head {
       padding: 12px;
@@ -2017,16 +2032,41 @@ function CopyCodeButton({
   if (variant === 'icon') {
     return (
       <>
-        <button
-          type="button"
-          className="kit-copy kit-copy--icon"
-          onClick={onCopy}
-          aria-label="Copy code to clipboard"
-          title="Copy to clipboard"
+        <LiquidGlassScene
+          background="#151517"
+          presentation="scene"
+          minPixelRatio={4}
+          maxPixelRatio={4}
+          includeStyles={false}
+          className="kit-copy-icon-scene"
         >
-          {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
-        </button>
-        <span className="kit-sr-only" role="status" aria-live="polite">
+          <LiquidGlass
+            {...GLASS_STUDIO_DEFAULTS}
+            shapeRadius={100}
+            shapeRoundness={2}
+            refThickness={4}
+            borderRadius={9999}
+            tint={{ r: 255, g: 255, b: 255, a: 0.06 }}
+            refFresnelRange={12}
+            refFresnelFactor={8}
+            glareRange={20}
+            glareFactor={45}
+            shadowFactor={4}
+            glareAngleMode="interactive"
+            className="kit-copy-icon-pane"
+          >
+            <button
+              type="button"
+              className="kit-copy kit-copy--icon"
+              onClick={onCopy}
+              aria-label="Copy code to clipboard"
+              title="Copy to clipboard"
+            >
+              {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+            </button>
+          </LiquidGlass>
+        </LiquidGlassScene>
+        <span className="kit-sr-only kit-copy__status" role="status" aria-live="polite">
           {copied ? 'Code copied to clipboard' : ''}
         </span>
       </>
@@ -2035,16 +2075,41 @@ function CopyCodeButton({
 
   return (
     <>
-      <button
-        type="button"
-        className="kit-copy"
-        onClick={onCopy}
-        aria-label={'Copy ' + title + ' code'}
+      <LiquidGlassScene
+        background="#0b0b0c"
+        presentation="scene"
+        minPixelRatio={4}
+        maxPixelRatio={4}
+        includeStyles={false}
+        className="kit-copy-scene"
       >
-        {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-        {copied ? 'Copied' : 'Copy code'}
-      </button>
-      <span className="kit-sr-only" role="status" aria-live="polite">
+        <LiquidGlass
+          {...GLASS_STUDIO_DEFAULTS}
+          shapeRadius={100}
+          shapeRoundness={2}
+          refThickness={6}
+          borderRadius={9999}
+          tint={{ r: 255, g: 255, b: 255, a: 0.08 }}
+          refFresnelRange={12}
+            refFresnelFactor={9}
+            glareRange={22}
+            glareFactor={55}
+            shadowFactor={6}
+          glareAngleMode="interactive"
+          className="kit-copy-pane"
+        >
+          <button
+            type="button"
+            className="kit-copy"
+            onClick={onCopy}
+            aria-label={'Copy ' + title + ' code'}
+          >
+            {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+            {copied ? 'Copied' : 'Copy code'}
+          </button>
+        </LiquidGlass>
+      </LiquidGlassScene>
+      <span className="kit-sr-only kit-copy__status" role="status" aria-live="polite">
         {copied ? 'Code copied to clipboard' : ''}
       </span>
     </>
@@ -2097,6 +2162,8 @@ function CodeBlock({
   )
 }
 
+const MemoizedCodeBlock = memo(CodeBlock)
+
 export default function ComponentKitPage() {
   const { menuOpen, setMenuOpen } = useNavbarShell()
   const [selected, setSelected] = useState<KitSlug>('liquid-glass')
@@ -2108,13 +2175,12 @@ export default function ComponentKitPage() {
     values: getKitControlDefaults(KIT_ENTRIES[0].controls),
   }))
   const [view, setView] = useState<KitView>('preview')
+  const [visitedCode, setVisitedCode] = useState(false)
+  const previewPanelRef = useRef<HTMLElement | null>(null)
   const [category, setCategory] = useState<KitCategoryFilter>('all')
   const [query, setQuery] = useState('')
   const [resetKey, setResetKey] = useState(0)
   const [navScrolled, setNavScrolled] = useState(false)
-  const [tabPill, setTabPill] = useState<{ left: number; width: number } | null>(null)
-  const previewTabRef = useRef<HTMLButtonElement | null>(null)
-  const codeTabRef = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
     let frame = 0
@@ -2175,28 +2241,6 @@ export default function ComponentKitPage() {
     }
   }, [])
 
-  useEffect(() => {
-    let alive = true
-    const measure = () => {
-      if (!alive) return
-      const el = view === 'code' ? codeTabRef.current : previewTabRef.current
-      if (!el) return
-      const left = el.offsetLeft
-      const width = el.offsetWidth
-      setTabPill((prev) =>
-        prev && prev.left === left && prev.width === width ? prev : { left, width }
-      )
-    }
-    measure()
-    const frame = requestAnimationFrame(measure)
-    document.fonts?.ready.then(measure).catch(() => {})
-    window.addEventListener('resize', measure)
-    return () => {
-      alive = false
-      cancelAnimationFrame(frame)
-      window.removeEventListener('resize', measure)
-    }
-  }, [view])
 
   const selectComponent = useCallback((slug: KitSlug) => {
     setSelected(slug)
@@ -2213,7 +2257,6 @@ export default function ComponentKitPage() {
       (category === 'all' || entry.category === category) &&
       (normalizedQuery === '' || entry.name.toLowerCase().includes(normalizedQuery))
   )
-  const pickerActiveIndex = CATEGORY_FILTERS.findIndex((filter) => filter.id === category)
 
   const selectedEntry =
     KIT_ENTRIES.find((entry) => entry.slug === selected) ?? KIT_ENTRIES[0]
@@ -2224,25 +2267,31 @@ export default function ComponentKitPage() {
   if (controlState.slug !== selectedEntry.slug) {
     setControlState({ slug: selectedEntry.slug, values: controlValues })
   }
-  const changeControl = (id: string, value: KitControlValue) => {
-    setControlState((current) => ({
-      slug: selectedEntry.slug,
-      values: {
-        ...(current.slug === selectedEntry.slug
-          ? current.values
-          : getKitControlDefaults(selectedEntry.controls)),
-        [id]: value,
-      },
-    }))
-  }
-  const resetControls = () => {
+  const changeControl = useCallback(
+    (id: string, value: KitControlValue) => {
+      setControlState((current) => ({
+        slug: selectedEntry.slug,
+        values: {
+          ...(current.slug === selectedEntry.slug
+            ? current.values
+            : getKitControlDefaults(selectedEntry.controls)),
+          [id]: value,
+        },
+      }))
+    },
+    [selectedEntry]
+  )
+  const resetControls = useCallback(() => {
     setControlState({
       slug: selectedEntry.slug,
       values: getKitControlDefaults(selectedEntry.controls),
     })
-  }
+  }, [selectedEntry])
   const renderedCode = renderKitCode(selectedEntry.code, selectedEntry.controls, controlValues)
-  const LiveExample = LIVE_EXAMPLES[selectedEntry.slug]
+  const [displayedCode, setDisplayedCode] = useState(renderedCode)
+  if (view === 'code' && displayedCode !== renderedCode) setDisplayedCode(renderedCode)
+  const codeDependencies = useMemo(() => [selectedEntry.slug], [selectedEntry.slug])
+  if (view === 'code' && !visitedCode) setVisitedCode(true)
   const selectedIndex = KIT_ENTRIES.findIndex((entry) => entry.slug === selectedEntry.slug)
   const entryCount = KIT_ENTRIES.length
   const prevEntry = KIT_ENTRIES[(selectedIndex - 1 + entryCount) % entryCount]
@@ -2250,6 +2299,19 @@ export default function ComponentKitPage() {
   const relatedEntries = [1, 2, 3].map(
     (offset) => KIT_ENTRIES[(selectedIndex + offset) % entryCount]
   )
+
+  useEffect(() => {
+    const panel = previewPanelRef.current
+    if (!panel || view !== 'preview') return
+    panel.classList.add('kit-settling')
+    const timer = window.setTimeout(() => {
+      panel.classList.remove('kit-settling')
+    }, 650)
+    return () => {
+      window.clearTimeout(timer)
+      panel.classList.remove('kit-settling')
+    }
+  }, [view])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -2272,26 +2334,6 @@ export default function ComponentKitPage() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [prevEntry.slug, nextEntry.slug, selectComponent])
 
-  const onTabsKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    const order: KitView[] = ['preview', 'code']
-    const currentIndex = order.indexOf(view)
-    let nextView: KitView | null = null
-    if (event.key === 'ArrowRight') {
-      nextView = order[(currentIndex + 1) % order.length]
-    } else if (event.key === 'ArrowLeft') {
-      nextView = order[(currentIndex - 1 + order.length) % order.length]
-    } else if (event.key === 'Home') {
-      nextView = 'preview'
-    } else if (event.key === 'End') {
-      nextView = 'code'
-    } else {
-      return
-    }
-    event.preventDefault()
-    setView(nextView)
-    const target = nextView === 'code' ? codeTabRef.current : previewTabRef.current
-    target?.focus()
-  }
 
   return (
     <KitPageStyled>
@@ -2325,32 +2367,36 @@ export default function ComponentKitPage() {
             <LayoutGrid size={13} aria-hidden="true" />
             Component kit
           </Link>
-          <div className="kit-sidebar__picker" role="group" aria-label="Filter by category">
-            <span
-              className="kit-sidebar__picker-pill"
-              aria-hidden="true"
-              style={{
-                transform: `translateX(calc(${pickerActiveIndex} * (100% + 2px)))`,
-              }}
-            />
-            {CATEGORY_FILTERS.map(({ id, label, Icon }) => {
-              const active = category === id
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  className={
-                    'kit-sidebar__picker-item' + (active ? ' kit-sidebar__picker-item--active' : '')
-                  }
-                  aria-pressed={active}
-                  aria-label={label}
-                  title={label}
-                  onClick={() => setCategory(id)}
-                >
-                  <Icon size={18} strokeWidth={1.6} aria-hidden="true" />
-                </button>
-              )
-            })}
+          <div className="kit-sidebar__picker">
+            <LiquidGlassScene
+              background="#151517"
+              presentation="scene"
+              minPixelRatio={4}
+              maxPixelRatio={4}
+              includeStyles={false}
+              className="kit-sidebar__picker-scene"
+            >
+              <SegmentedControl
+                items={CATEGORY_FILTERS.map(({ id, label, Icon }) => ({
+                  value: id,
+                  label: <span className="kit-sr-only">{label}</span>,
+                  icon: <Icon size={18} strokeWidth={1.6} aria-hidden="true" />,
+                }))}
+                value={category}
+                onValueChange={(next) => setCategory(next as KitCategoryFilter)}
+                aria-label="Filter by category"
+                glassProps={{
+                  glareAngleMode: 'interactive',
+                  refThickness: 6,
+                  refFresnelRange: 12,
+                  refFresnelFactor: 9,
+                  glareRange: 22,
+                  glareFactor: 65,
+                  shadowFactor: 0,
+                }}
+                className="kit-sidebar__picker-control"
+              />
+            </LiquidGlassScene>
           </div>
           <label className="kit-sidebar__filter">
             <Search size={14} aria-hidden="true" />
@@ -2407,50 +2453,42 @@ export default function ComponentKitPage() {
           </header>
 
           <div className="kit-toolbar">
-            <div
-              className="kit-tabs"
-              role="tablist"
-              aria-label="View"
-              onKeyDown={onTabsKeyDown}
+            <LiquidGlassScene
+              background="#0b0b0c"
+              presentation="scene"
+              minPixelRatio={4}
+              maxPixelRatio={4}
+              includeStyles={false}
+              className="kit-tabs-scene"
             >
-              <span
-                className="kit-tabs__pill"
-                aria-hidden="true"
-                style={{
-                  width: tabPill ? tabPill.width : 0,
-                  transform: `translateX(${tabPill ? tabPill.left : 0}px)`,
-                  opacity: tabPill ? 1 : 0,
+              <SegmentedControl
+                items={[
+                  {
+                    value: 'preview',
+                    label: 'Preview',
+                    icon: <Eye size={16} strokeWidth={1.6} aria-hidden="true" />,
+                  },
+                  {
+                    value: 'code',
+                    label: 'Code',
+                    icon: <Code size={16} strokeWidth={1.6} aria-hidden="true" />,
+                  },
+                ]}
+                value={view}
+                onValueChange={(next) => setView(next as KitView)}
+                aria-label="View"
+                glassProps={{
+                  glareAngleMode: 'interactive',
+                  refThickness: 6,
+                  refFresnelRange: 12,
+                  refFresnelFactor: 9,
+                  glareRange: 22,
+                  glareFactor: 65,
+                  shadowFactor: 0,
                 }}
+                className="kit-tabs__control"
               />
-              <button
-                ref={previewTabRef}
-                type="button"
-                id="kit-tab-preview"
-                className={'kit-tab' + (view === 'preview' ? ' kit-tab--active' : '')}
-                role="tab"
-                aria-selected={view === 'preview'}
-                aria-controls="kit-panel-preview"
-                tabIndex={view === 'preview' ? 0 : -1}
-                onClick={() => setView('preview')}
-              >
-                <Eye size={16} strokeWidth={1.6} aria-hidden="true" />
-                Preview
-              </button>
-              <button
-                ref={codeTabRef}
-                type="button"
-                id="kit-tab-code"
-                className={'kit-tab' + (view === 'code' ? ' kit-tab--active' : '')}
-                role="tab"
-                aria-selected={view === 'code'}
-                aria-controls="kit-panel-code"
-                tabIndex={view === 'code' ? 0 : -1}
-                onClick={() => setView('code')}
-              >
-                <Code size={16} strokeWidth={1.6} aria-hidden="true" />
-                Code
-              </button>
-            </div>
+            </LiquidGlassScene>
             <CopyCodeButton code={renderedCode} title={selectedEntry.name} />
           </div>
 
@@ -2557,56 +2595,82 @@ export default function ComponentKitPage() {
             </>
           ) : null}
 
-          {view === 'preview' ? (
+          {(
             <section
+              ref={previewPanelRef}
               className="kit-panel kit-panel--preview"
               id="kit-panel-preview"
-              role="tabpanel"
-              aria-labelledby="kit-tab-preview"
+              role="region"
+              aria-label="Preview"
+              data-view-hidden={view !== 'preview' ? '' : undefined}
+              aria-hidden={view !== 'preview' || undefined}
+              inert={view !== 'preview'}
             >
               <div className="kit-preview">
                 <KitStage
                   key={selectedEntry.slug + '-' + resetKey}
                   label={'Live preview: ' + selectedEntry.name}
+                  overlay={
+                    <LiquidGlass
+                      {...GLASS_STUDIO_DEFAULTS}
+                      shapeRadius={100}
+                      shapeRoundness={2}
+                      refThickness={6}
+                      borderRadius={9999}
+                      tint={{ r: 255, g: 255, b: 255, a: 0.12 }}
+                      refFresnelRange={12}
+                      refFresnelFactor={10}
+                      glareRange={22}
+                      glareFactor={60}
+                      shadowFactor={6}
+                      glareAngleMode="interactive"
+                      className="kit-preview__reset-pane"
+                    >
+                      <button
+                        type="button"
+                        className="kit-preview__reset"
+                        aria-label={'Reset ' + selectedEntry.name + ' preview'}
+                        title="Reset preview"
+                        onClick={() => {
+                          setResetKey((value) => value + 1)
+                          resetControls()
+                        }}
+                      >
+                        <RotateCw size={16} strokeWidth={1.6} aria-hidden="true" />
+                      </button>
+                    </LiquidGlass>
+                  }
                 >
-                  <LiveExample values={controlValues} onChange={changeControl} />
+                  <LiveExampleMemo slug={selectedEntry.slug} values={controlValues} onChange={changeControl} />
                 </KitStage>
-                <button
-                  type="button"
-                  className="kit-preview__reset"
-                  aria-label={'Reset ' + selectedEntry.name + ' preview'}
-                  title="Reset preview"
-                  onClick={() => {
-                    setResetKey((value) => value + 1)
-                    resetControls()
-                  }}
-                >
-                  <RotateCw size={16} strokeWidth={1.6} aria-hidden="true" />
-                </button>
               </div>
-              <KitCustomize
+              <MemoizedKitCustomize
                 controls={selectedEntry.controls}
                 values={controlValues}
                 onChange={changeControl}
                 onReset={resetControls}
               />
             </section>
-          ) : (
+          )}
+          {visitedCode || view === 'code' ? (
             <section
               className="kit-panel kit-panel--code"
               id="kit-panel-code"
-              role="tabpanel"
-              aria-labelledby="kit-tab-code"
+              role="region"
+              aria-label="Code"
+              data-view-hidden={view !== 'code' ? '' : undefined}
+              aria-hidden={view !== 'code' || undefined}
+              inert={view !== 'code'}
             >
               <header className="kit-code__head">
                 <h2 className="kit-code__title">Usage</h2>
-                <CopyCodeButton code={renderedCode} title={selectedEntry.name} variant="icon" />
+                <CopyCodeButton code={displayedCode} title={selectedEntry.name} variant="icon" />
               </header>
-              <CodeBlock
-                code={renderedCode}
+              <MemoizedCodeBlock
+                code={displayedCode}
                 language="tsx"
                 label={selectedEntry.name + ' usage code'}
-                dependencies={[selectedEntry.slug]}
+                dependencies={codeDependencies}
               />
               {selectedEntry.css ? (
                 <>
@@ -2618,16 +2682,16 @@ export default function ComponentKitPage() {
                       variant="icon"
                     />
                   </header>
-                  <CodeBlock
+                  <MemoizedCodeBlock
                     code={selectedEntry.css}
                     language="css"
                     label={selectedEntry.name + ' styles'}
-                    dependencies={[selectedEntry.slug]}
+                    dependencies={codeDependencies}
                   />
                 </>
               ) : null}
             </section>
-          )}
+          ) : null}
 
           <section className="kit-panel kit-panel--props kit-props" aria-labelledby="kit-props-title">
             <div className="kit-props__inner">

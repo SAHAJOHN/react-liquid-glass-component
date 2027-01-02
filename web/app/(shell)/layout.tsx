@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react'
 import { Geist, Geist_Mono, Google_Sans_Code } from 'next/font/google'
-import AppShell from '@/components/app-shell'
 
 const geist = Geist({
   variable: '--font-geist-sans',
@@ -27,7 +26,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
       className={`${geist.variable} ${geistMono.variable} ${codeFont.variable}`}
       style={{ display: 'contents' }}
     >
-      <AppShell>{children}</AppShell>
+      {children}
     </div>
   )
 }

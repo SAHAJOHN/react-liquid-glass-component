@@ -1,5 +1,5 @@
 // Run from web/: node scripts/verify-showcase-renderer.mjs
-// Optional media check: append http://127.0.0.1:3100/videos/bangkok.mp4
+// Optional media check: append a URL to a video or image
 // Requires the installed agent-browser CLI and its Chromium browser.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'

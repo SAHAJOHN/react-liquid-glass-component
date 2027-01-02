@@ -271,7 +271,7 @@ try {
     const shell = document.querySelector('.kit-shell')
     const root = shell?.parentElement
     const sidebarStyle = getComputedStyle(document.querySelector('.kit-sidebar'))
-    const tabs = [...document.querySelectorAll('.kit-tab')]
+    const tabs = [...document.querySelectorAll('.kit-tabs__control .liquid-glass-segmented__option')]
     return {
       route: location.pathname,
       width: innerWidth,
@@ -290,12 +290,13 @@ try {
       mobileIndexDisplay: document.querySelector('.kit-mobile-index') ? 'present' : 'none',
       sidebarItems: [...document.querySelectorAll('.kit-sidebar__item')].map((el) => el.textContent.trim()),
       sidebarGroupLabels: document.querySelectorAll('.kit-sidebar__group-label, .kit-sidebar__group').length,
-      pickerPill: document.querySelectorAll('.kit-sidebar__picker-pill').length,
+      pickerPill: document.querySelectorAll('.kit-sidebar__picker-control .liquid-glass-segmented__lens').length,
       active: [...document.querySelectorAll('.kit-sidebar__item--active')].map((el) => el.textContent.trim()),
-      picker: [...document.querySelectorAll('.kit-sidebar__picker-item')].map((el) => el.getAttribute('aria-label')),
+      picker: [...document.querySelectorAll('.kit-sidebar__picker-control .liquid-glass-segmented__option')].map((el) => el.textContent.trim()),
       filterPlaceholder: document.querySelector('.kit-sidebar__filter-input')?.getAttribute('placeholder'),
-      tabs: tabs.map((el) => ({ text: el.textContent.trim(), selected: el.getAttribute('aria-selected') })),
-      tabsPill: document.querySelectorAll('.kit-tabs__pill').length,
+      tabs: tabs.map((el) => ({ text: el.textContent.trim(), selected: el.getAttribute('aria-checked') })),
+      tabsPill: document.querySelectorAll('.kit-tabs__control .liquid-glass-segmented__lens').length,
+      toolbarGlassPanes: document.querySelectorAll('.kit-sidebar__picker-control .liquid-glass-segmented__track.liquid-glass--managed,.kit-sidebar__picker-control .liquid-glass-segmented__lens.liquid-glass--managed,.kit-tabs__control .liquid-glass-segmented__track.liquid-glass--managed,.kit-tabs__control .liquid-glass-segmented__lens.liquid-glass--managed,.kit-copy-pane.liquid-glass--managed,.kit-preview__reset-pane.liquid-glass--managed').length,
       stages: document.querySelectorAll('.kit-stage').length,
       ready: stage?.dataset.liquidGlassSceneReady === 'true',
       previewHeight: Math.round(document.querySelector('.kit-preview')?.getBoundingClientRect().height ?? 0),
@@ -399,7 +400,7 @@ try {
     'sidebar lists all seven components'
   )
   assert.equal(top.sidebarGroupLabels, 0, 'sidebar stays a flat reactbits list')
-  assert.equal(top.pickerPill, 1, 'category picker has a sliding pill')
+  assert.equal(top.pickerPill, 1, 'category picker has a sliding segmented lens')
   assert.deepEqual(top.active, ['Liquid Glass'], 'default active sidebar item')
   assert.deepEqual(
     top.picker,
@@ -415,7 +416,8 @@ try {
     ],
     'preview/code tabs'
   )
-  assert.equal(top.tabsPill, 1, 'tabs have a sliding pill')
+  assert.equal(top.tabsPill, 1, 'segmented tabs have a sliding lens')
+  assert.equal(top.toolbarGlassPanes, 6, 'sidebar picker, tabs, copy and reset render as managed 3D liquid glass panes')
   assert.equal(top.stages, 1, 'one contained scene preview stage')
   assert.equal(top.ready, true, 'scene ready at load')
   assert.ok(top.previewHeight >= 580 && top.previewHeight <= 620, 'large preview stage height')
@@ -823,11 +825,11 @@ try {
   const readCodeText = () =>
     evaluate(`document.querySelector('.kit-code__pre')?.textContent ?? ''`)
   const openCodeTab = async () => {
-    evaluate(`document.getElementById('kit-tab-code').click()`)
+    evaluate(`document.querySelector('.kit-tabs__control [data-segment-value="code"]').click()`)
     await wait(300)
   }
   const openPreviewTab = async (label) => {
-    evaluate(`document.getElementById('kit-tab-preview').click()`)
+    evaluate(`document.querySelector('.kit-tabs__control [data-segment-value="preview"]').click()`)
     await wait(300)
     await waitForSceneReady(label)
   }
@@ -1207,7 +1209,7 @@ try {
   await selectDesktop('button', 'Glass button')
   await wait(400)
   await waitForSceneReady('button code prep')
-  evaluate(`document.getElementById('kit-tab-code').click()`)
+  evaluate(`document.querySelector('.kit-tabs__control [data-segment-value="code"]').click()`)
   await wait(500)
   const codeState = evaluate(`(() => {
     const pre = document.querySelector('.kit-code__pre')
@@ -1221,18 +1223,20 @@ try {
     const scroller = edge?.querySelector('.scroll-edge__scrollable')
     const scrollerStyle = scroller ? getComputedStyle(scroller) : null
     const verticalMask = edge?.querySelector('.scroll-edge__mask-vertical')
-    const pill = document.querySelector('.kit-tabs__pill')
-    const codeTab = document.getElementById('kit-tab-code')
+    const pill = document.querySelector('.kit-tabs__control .liquid-glass-segmented__lens')
+    const pillRect = pill?.getBoundingClientRect()
+    const codeTab = document.querySelector('.kit-tabs__control [data-segment-value="code"]')
+    const codeRect = codeTab?.getBoundingClientRect()
     const iconCopy = document.querySelector('.kit-copy--icon')
     const iconCopyRect = iconCopy?.getBoundingClientRect()
     return {
-      codeTabSelected: codeTab?.getAttribute('aria-selected'),
-      pillWidth: pill ? parseFloat(pill.style.width) : 0,
-      codeTabWidth: codeTab ? codeTab.getBoundingClientRect().width : 0,
-      previewPanels: document.querySelectorAll('.kit-panel--preview').length,
+      codeTabSelected: codeTab?.getAttribute('aria-checked'),
+      pillCenter: pillRect ? pillRect.left + pillRect.width / 2 : 0,
+      codeCenter: codeRect ? codeRect.left + codeRect.width / 2 : 0,
+      previewPanels: [...document.querySelectorAll('.kit-panel--preview')].filter((el) => !el.hasAttribute('data-view-hidden')).length,
       stages: document.querySelectorAll('.kit-stage').length,
       panelRole: document.getElementById('kit-panel-code')?.getAttribute('role'),
-      panelLabelledBy: document.getElementById('kit-panel-code')?.getAttribute('aria-labelledby'),
+      panelLabel: document.getElementById('kit-panel-code')?.getAttribute('aria-label'),
       codeTitle: document.querySelector('.kit-code__title')?.textContent,
       isScrollEdge: Boolean(edge && edge.classList.contains('scroll-edge')),
       maskBefore: verticalMask ? getComputedStyle(verticalMask).maskImage : null,
@@ -1255,13 +1259,13 @@ try {
   })()`)
   assert.equal(codeState.codeTabSelected, 'true', 'code tab selected')
   assert.ok(
-    Math.abs(codeState.pillWidth - codeState.codeTabWidth) <= 1,
-    `tabs pill tracks the selected tab: ${JSON.stringify(codeState)}`
+    Math.abs(codeState.pillCenter - codeState.codeCenter) <= 6,
+    `segmented lens tracks the selected option: ${JSON.stringify(codeState)}`
   )
-  assert.equal(codeState.panelRole, 'tabpanel', 'code panel role')
-  assert.equal(codeState.panelLabelledBy, 'kit-tab-code', 'code panel labelled by tab')
-  assert.equal(codeState.previewPanels, 0, 'preview unmounts when viewing code')
-  assert.equal(codeState.stages, 0, 'no active scene while viewing code')
+  assert.equal(codeState.panelRole, 'region', 'code panel role')
+  assert.equal(codeState.panelLabel, 'Code', 'code panel labelled')
+  assert.equal(codeState.previewPanels, 0, 'preview panel hidden while viewing code')
+  assert.equal(codeState.stages, 1, 'preview stage stays mounted while viewing code')
   assert.equal(codeState.codeTitle, 'Usage', 'code panel title')
   assert.equal(codeState.isScrollEdge, true, 'code block is wrapped in ScrollEdge')
   assert.equal(codeState.maxHeight, '320px', 'ScrollEdge caps the code viewport height')
@@ -1313,25 +1317,25 @@ try {
   await wait(350)
   assert.equal(evaluate(`document.querySelector('.kit-copy')?.textContent`), 'Copied', 'copy code button answers a click')
   assert.equal(
-    evaluate(`document.querySelector('.kit-copy + [role="status"]')?.textContent`),
+    evaluate(`document.querySelector('.kit-copy__status')?.textContent`),
     'Code copied to clipboard',
     'copy code button announces the copy'
   )
 
   // Keyboard tabs: ArrowLeft on the Code tab returns to Preview and the stage wakes up.
   evaluate(`(() => {
-    const codeTab = document.getElementById('kit-tab-code')
+    const codeTab = document.querySelector('.kit-tabs__control [data-segment-value="code"]')
     codeTab.focus()
     codeTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
   })()`)
   await wait(400)
   await waitForSceneReady('keyboard back to preview')
   assert.equal(
-    evaluate(`document.getElementById('kit-tab-preview')?.getAttribute('aria-selected')`),
+    evaluate(`document.querySelector('.kit-tabs__control [data-segment-value="preview"]')?.getAttribute('aria-checked')`),
     'true',
     'arrow keys move between preview and code tabs'
   )
-  assert.equal(evaluate('document.activeElement?.id'), 'kit-tab-preview', 'tab focus follows selection')
+  assert.equal(evaluate('document.activeElement?.dataset?.segmentValue'), 'preview', 'tab focus follows selection')
 
   // Sidebar filter + category picker.
   await selectDesktop('switch', 'Switch')
@@ -1370,7 +1374,7 @@ try {
   })()`)
   await wait(200)
   assert.equal(evaluate(`document.querySelectorAll('.kit-sidebar__item').length`), 7, 'clearing the filter restores seven items')
-  evaluate(`document.querySelector('.kit-sidebar__picker-item[aria-label="Controls"]').click()`)
+  evaluate(`document.querySelector('.kit-sidebar__picker-control [data-segment-value="controls"]').click()`)
   await wait(200)
   assert.deepEqual(
     evaluate(`[...document.querySelectorAll('.kit-sidebar__item')].map((el) => el.textContent.trim())`),
@@ -1378,11 +1382,11 @@ try {
     'category picker filters to Controls'
   )
   assert.equal(
-    evaluate(`document.querySelector('.kit-sidebar__picker-item[aria-label="Controls"]')?.getAttribute('aria-pressed')`),
+    evaluate(`document.querySelector('.kit-sidebar__picker-control [data-segment-value="controls"]')?.getAttribute('aria-checked')`),
     'true',
-    'category picker exposes pressed state'
+    'category picker exposes checked state'
   )
-  evaluate(`document.querySelector('.kit-sidebar__picker-item[aria-label="All components"]').click()`)
+  evaluate(`document.querySelector('.kit-sidebar__picker-control [data-segment-value="all"]').click()`)
   await wait(200)
   assert.equal(evaluate(`document.querySelectorAll('.kit-sidebar__item').length`), 7, 'category picker restores all items')
 

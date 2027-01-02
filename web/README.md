@@ -1,6 +1,6 @@
 # Liquid Glass demo
 
-This Next.js App Router site contains the [Showcase](https://react-liquid-glass-component.vercel.app/), [Demo](https://react-liquid-glass-component.vercel.app/demo), and [ScrollEdge](https://react-liquid-glass-component.vercel.app/scroll-edge) pages.
+This Next.js App Router site contains the [Showcase](https://react-liquid-glass-component.vercel.app/) and Components pages.
 
 ## Run locally
 

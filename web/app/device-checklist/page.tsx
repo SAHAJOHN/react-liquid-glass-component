@@ -19,7 +19,7 @@ const ITEMS: readonly ChecklistItem[] = [
     id: 'DEV-01',
     area: 'Sharpness and glass quality',
     steps:
-      'Open the demo and /lab at native device scale; inspect standalone glass, managed scene panes, edges and refraction',
+      'Open the showcase and /lab at native device scale; inspect standalone glass, managed scene panes, edges and refraction',
     expected: 'Text stays sharp, glass edges stay smooth, refraction matches the intended optics',
     hint: 'Headless WebKit is not Safari; no device run yet',
   },
@@ -831,7 +831,7 @@ export default function DeviceChecklistPage() {
         panes: 0,
         detail: 'probe host unavailable',
       }
-      let demo: SceneProbeResult = home
+      let components: SceneProbeResult = home
       let workload: WorkloadResult | null = null
       let workloadError = ''
 
@@ -862,18 +862,18 @@ export default function DeviceChecklistPage() {
 
       const dev1Ok = Boolean(caps.webgl.ok && home.status === 'ready')
       if (host && alive()) {
-        setAutoStep('Checking demo managed scene and running 20-second scroll workload…')
-        const iframe = await mountProbeFrame(host, '/demo')
+        setAutoStep('Checking components managed scene and running 20-second scroll workload…')
+        const iframe = await mountProbeFrame(host, '/components')
         if (!alive()) return
-        demo = await waitForScene(iframe)
+        components = await waitForScene(iframe)
         recordCheck({
-          id: 'demo-scene',
-          label: 'Demo managed scene',
-          status: demo.status === 'ready' ? 'pass' : 'fail',
+          id: 'components-scene',
+          label: 'Components managed scene',
+          status: components.status === 'ready' ? 'pass' : 'fail',
           note:
-            demo.status === 'ready'
-              ? `${demo.readyMs} ms; ${demo.panes} panes ready`
-              : `${demo.status}: ${demo.detail}`,
+            components.status === 'ready'
+              ? `${components.readyMs} ms; ${components.panes} panes ready`
+              : `${components.status}: ${components.detail}`,
         })
         setAutoChecks((current) => {
           const index = current.findIndex((entry) => entry.id === 'workload')
@@ -884,11 +884,11 @@ export default function DeviceChecklistPage() {
               id: 'workload',
               label: '20-second scroll workload',
               status: 'running',
-              note: 'Scrolling the live demo iframe preview',
+              note: 'Scrolling the live components iframe preview',
             },
           ]
         })
-        setAutoStep('Measuring 20-second scroll workload in the demo preview…')
+        setAutoStep('Measuring 20-second scroll workload in the components preview…')
         try {
           workload = await measureScrollWorkload(iframe, 20_000, alive)
         } catch (error) {
@@ -898,8 +898,8 @@ export default function DeviceChecklistPage() {
         host.replaceChildren()
       } else {
         recordCheck({
-          id: 'demo-scene',
-          label: 'Demo managed scene',
+          id: 'components-scene',
+          label: 'Components managed scene',
           status: 'fail',
           note: 'Probe host unavailable',
         })
@@ -917,9 +917,9 @@ export default function DeviceChecklistPage() {
       })
 
       const workloadNote = workload
-        ? `Auto: scroll measured (report-only, no threshold): p95 ${workload.p95} ms, p50 ${workload.p50} ms, max ${workload.max} ms, ${workload.frames} frames over ${workload.durationMs} ms; preview ${workload.viewport}; demo scene ${demo.status}; touch drag and rotation still need manual check.`
+        ? `Auto: scroll measured (report-only, no threshold): p95 ${workload.p95} ms, p50 ${workload.p50} ms, max ${workload.max} ms, ${workload.frames} frames over ${workload.durationMs} ms; preview ${workload.viewport}; components scene ${components.status}; touch drag and rotation still need manual check.`
         : `Auto workload failed: ${workloadError || 'not measured'}; touch drag and rotation still need manual check.`
-      const dev2Ok = Boolean(demo.status === 'ready' && workload)
+      const dev2Ok = Boolean(components.status === 'ready' && workload)
       if (alive())
         setItems((current) => ({
           ...current,
@@ -1092,8 +1092,6 @@ export default function DeviceChecklistPage() {
         <nav className="dc__nav" aria-label="Checklist navigation">
           <Link href="/">Home</Link>
           <Link href="/lab">Lab</Link>
-          <Link href="/demo">Demo</Link>
-          <Link href="/scroll-edge">Scroll edge</Link>
         </nav>
         <h1 className="dc__title">Device Checklist and Auto Check</h1>
         <p className="dc__hint">

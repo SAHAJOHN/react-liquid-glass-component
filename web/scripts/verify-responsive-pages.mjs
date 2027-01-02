@@ -28,7 +28,7 @@ function browser(args, input) {
 const evaluate = (script) => browser(['eval', '--stdin'], script).result
 const settle = () =>
   evaluate(
-    `(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));for(let i=0;i<200&&(!document.querySelector('[data-liquid-glass-scene-ready="true"]')||[...document.querySelectorAll('video')].some(v=>v.readyState<2));i++)await new Promise(r=>setTimeout(r,50));return document.querySelector('[data-liquid-glass-scene]')?.dataset.liquidGlassSceneReady})()`
+    `(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const allReady=()=>{const scenes=[...document.querySelectorAll('[data-liquid-glass-scene]')];return scenes.length>0&&scenes.every(s=>s.dataset.liquidGlassSceneReady==='true')};for(let i=0;i<240&&(!allReady()||[...document.querySelectorAll('video')].some(v=>v.readyState<2));i++)await new Promise(r=>setTimeout(r,50));return allReady()?'true':'false'})()`
   )
 const open = (path) => {
   browser(['open', new URL(path, base).href])
@@ -37,17 +37,17 @@ const open = (path) => {
 const metrics = () =>
   evaluate(`(()=>{
  const rect=e=>{const r=e.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}};
- const scene=document.querySelector('[data-liquid-glass-scene]');const nav=document.querySelector('.navbar[role="navigation"]');
+ const scenes=[...document.querySelectorAll('[data-liquid-glass-scene]')];const scene=scenes[0];const nav=document.querySelector('.navbar[role="navigation"]');
  const bottomRow=document.querySelector('.bottom-tab__bar .liquid-glass-tab-bar__row');
  const controls=document.querySelector('.glass-controls__header')?.parentElement;
  const style=nav?getComputedStyle(nav):null;
  return {route:location.pathname,width:innerWidth,height:innerHeight,scrollWidth:document.documentElement.scrollWidth,
- scenes:document.querySelectorAll('[data-liquid-glass-scene]').length,canvases:document.querySelectorAll('canvas').length,
+ scenes:scenes.length,canvases:document.querySelectorAll('canvas').length,
  sceneCanvases:document.querySelectorAll('.liquid-glass-scene__canvas').length,
  decorativeCanvases:document.querySelectorAll('.animated-background__snake, .canvas-showcase__backdrop').length,
  panes:document.querySelectorAll('.liquid-glass').length,managed:document.querySelectorAll('.liquid-glass--managed').length,
- standalone:document.querySelectorAll('.liquid-glass__webgl').length,ready:scene?.dataset.liquidGlassSceneReady,
- inputsInScene:scene?.querySelectorAll('input,select,textarea').length,
+ standalone:document.querySelectorAll('.liquid-glass__webgl').length,ready:scenes.length>0&&scenes.every(el=>el.dataset.liquidGlassSceneReady==='true')?'true':'false',
+ inputsInScene:scenes.reduce((total,el)=>total+el.querySelectorAll('input,select,textarea').length,0),
  nav:rect(nav),navVisible:Boolean(style&&style.display!=='none'&&nav.getClientRects().length>0),
  navOverflow:nav.scrollWidth-nav.clientWidth,active:[...nav.querySelectorAll('[aria-current="page"]')].map(a=>a.getAttribute('href')),
  bottomBar:bottomRow?.getClientRects().length?rect(bottomRow):null,
@@ -56,7 +56,7 @@ const metrics = () =>
  controls:controls?.getClientRects().length?rect(controls):null,
  videos:[...document.querySelectorAll('video')].map(v=>({ready:v.readyState,paused:v.paused})),
  nativeViewports:document.querySelectorAll('[data-native-scroll-viewport]').length,
- nativeInsideScene:scene?.querySelectorAll('.scroll-edge__blur-layer').length,
+ nativeInsideScene:scenes.reduce((total,el)=>total+el.querySelectorAll('.scroll-edge__blur-layer').length,0),
  errors:window.__pageErrors};})()`)
 function checkLayout(data, route) {
   assert.equal(data.ready, 'true', JSON.stringify(data))
@@ -123,7 +123,7 @@ function checkLayout(data, route) {
     data.videos.every((v) => v.ready >= 2),
     'Video has a decodable frame'
   )
-  assert.equal(data.nativeViewports, route === '/scroll-edge' ? 4 : 0, 'Native viewport lifecycle')
+  assert.equal(data.nativeViewports, 0, 'No native scroll viewport portals remain')
   assert.equal(data.nativeInsideScene, 0, 'ScrollEdge masks never enter the scene compiler')
   assert.deepEqual(data.errors, [], 'No page errors')
 }
@@ -147,7 +147,7 @@ try {
     [1024, 320],
   ]) {
     browser(['set', 'viewport', String(width), String(height)])
-    for (const route of ['/', '/demo', '/scroll-edge']) {
+    for (const route of ['/']) {
       open(route)
       const data = metrics()
       checkLayout(data, route)
@@ -229,64 +229,7 @@ try {
     'Shared scene stays ready while returning to Showcase'
   )
 
-  open('/scroll-edge')
-  evaluate(`document.querySelector('video').pause()`)
-  settle()
-  for (const mode of ['fade', 'blur', 'fade-all', 'blur-all']) {
-    evaluate(
-      `document.querySelector('[data-native-scroll-anchor="${mode}"]').scrollIntoView({block:'center'})`
-    )
-    settle()
-    const state = evaluate(
-      `(()=>{const a=document.querySelector('[data-native-scroll-anchor="${mode}"]');const l=document.querySelector('[data-native-scroll-viewport="${mode}"]');const ar=a.getBoundingClientRect(),lr=l.getBoundingClientRect();const s=l.querySelector('.scroll-edge__scrollable');s.scrollTop=160;if('${mode}'.endsWith('-all'))s.scrollLeft=160;return {delta:Math.max(Math.abs(ar.left-lr.left),Math.abs(ar.top-lr.top),Math.abs(ar.width-lr.width),Math.abs(ar.height-lr.height)),tabIndex:s.tabIndex,outside:!l.closest('[data-liquid-glass-scene]')}})()`
-    )
-    assert.ok(
-      state.delta <= 1 && state.outside && state.tabIndex === 0,
-      `Native alignment ${mode}: ${JSON.stringify(state)}`
-    )
-    settle()
-    const scroll = evaluate(
-      `(()=>{const l=document.querySelector('[data-native-scroll-viewport="${mode}"]');const s=l.querySelector('.scroll-edge__scrollable');return {top:s.scrollTop,left:s.scrollLeft,blur:l.querySelectorAll('.scroll-edge__overlay--blur').length,mask:getComputedStyle(l.querySelector('.scroll-edge__mask-vertical')).maskImage,horizontalMask:getComputedStyle(l.querySelector('.scroll-edge__mask-horizontal')).maskImage,shadowOverlays:l.querySelectorAll('.scroll-edge__overlay--shadow').length}})()`
-    )
-    assert.ok(scroll.top > 0)
-    if (mode.endsWith('-all')) assert.ok(scroll.left > 0)
-    if (mode === 'blur') assert.equal(scroll.blur, 2)
-    if (mode === 'blur-all') assert.equal(scroll.blur, 4)
-    assert.equal(scroll.shadowOverlays, 0, 'No colored shadow overlays')
-    if (mode.startsWith('fade')) {
-      assert.equal(scroll.blur, 0, 'Fade examples do not enable blur')
-      assert.notEqual(scroll.mask, 'none')
-      if (mode === 'fade-all') assert.notEqual(scroll.horizontalMask, 'none')
-    } else {
-      assert.equal(scroll.mask, 'none', 'Blur examples do not enable fade')
-      assert.equal(scroll.horizontalMask, 'none')
-    }
-  }
-  evaluate(
-    `(()=>{const a=document.querySelector('[data-native-scroll-anchor="fade"]');scrollTo(0,a.getBoundingClientRect().top+scrollY-20)})()`
-  )
-  settle()
-  const clipped = evaluate(
-    `(()=>{const l=document.querySelector('[data-native-scroll-viewport="fade"]');const r=l.getBoundingClientRect();const nav=document.querySelector('.navbar');return {clip:l.style.clipPath,navVisible:Boolean(nav&&nav.getClientRects().length>0&&getComputedStyle(nav).display!=='none'),covered:Boolean(document.elementFromPoint(r.left+20,30)?.closest('[data-native-scroll-viewport]'))}})()`
-  )
-  assert.ok(clipped.clip.startsWith('inset('), 'Native scroll viewport keeps its clip path')
-  if (clipped.navVisible) {
-    assert.ok(
-      !clipped.covered && !clipped.clip.startsWith('inset(0px'),
-      `Native viewport cannot cover the navbar: ${JSON.stringify(clipped)}`
-    )
-  }
-  browser(['open', new URL('/demo', base).href])
-  assert.equal(settle(), 'true', 'Demo page loads after ScrollEdge')
-  assert.equal(
-    evaluate(`document.querySelectorAll('[data-native-scroll-viewport]').length`),
-    0,
-    'Navigating away removes native portals'
-  )
-  checkLayout(metrics(), '/demo')
-  console.log(
-    'PASS interactions: bottom tabs, four native scroll modes, alignment, clipping and route cleanup'
-  )
+  console.log('PASS interactions: bottom tabs and shared scene persistence')
   console.log(JSON.stringify(rows))
 } catch (error) {
   try {

@@ -25,8 +25,8 @@ row. Automatic check results from a physical run are recorded below the table.
 
 | ID | Area | Device | Browser | Steps | Expected | Status | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| DEV-01 | Sharpness and glass quality | Physical iPhone | Safari | Open the demo and `/lab` at native device scale; inspect edges and refraction | Text stays sharp, glass edges stay smooth, refraction matches intended optics | Unverified | Page auto-checks DPR, WebGL and homepage scene readiness; iPhone Chrome iOS auto pass recorded below; visual inspection still required |
-| DEV-02 | Scroll and managed scene interaction | Physical iPhone | Safari | Scroll the homepage and managed scene pages; touch interactive controls; rotate device | Scroll stays smooth, panes stay aligned to content, controls respond without stale overlays | Unverified | Page auto-runs a 20-second scroll workload on `/demo` and reports frame timings without a threshold; iPhone Chrome iOS auto pass recorded below; touch drag and rotation remain manual |
+| DEV-01 | Sharpness and glass quality | Physical iPhone | Safari | Open the showcase and `/lab` at native device scale; inspect edges and refraction | Text stays sharp, glass edges stay smooth, refraction matches intended optics | Unverified | Page auto-checks DPR, WebGL and homepage scene readiness; iPhone Chrome iOS auto pass recorded below; visual inspection still required |
+| DEV-02 | Scroll and managed scene interaction | Physical iPhone | Safari | Scroll the homepage and managed scene pages; touch interactive controls; rotate device | Scroll stays smooth, panes stay aligned to content, controls respond without stale overlays | Unverified | Page auto-runs a 20-second scroll workload on `/components` and reports frame timings without a threshold; iPhone Chrome iOS auto pass recorded below; touch drag and rotation remain manual |
 | DEV-03 | Focus and keyboard behavior | Physical iPhone | Safari | Use an external keyboard or assistive input; focus the input and activation button inside a managed scene | Native controls keep focus order, editing overlay, keyboard activation and visible focus | Unverified | Not auto-checkable; remains manual |
 | DEV-04 | Reduced motion | Physical iPhone | Safari | Enable Reduce Motion; exercise scene and showcase animations | Motion respects the preference and no required content is hidden | Unverified | Current preference is logged; toggling and visual inspection remain manual |
 | DEV-05 | Reduced transparency | Physical iPhone | Safari | Enable Reduce Transparency; inspect standalone and managed glass panes | Glass remains legible with the documented fallback or thickened presentation | Unverified | Not auto-checkable; remains manual |
@@ -49,7 +49,7 @@ immediately:
   detection;
 - homepage managed scene readiness (ready time and pane count) in an
   in-viewport probe frame;
-- demo managed scene readiness and a 20-second scroll workload in an
+- components managed scene readiness and a 20-second scroll workload in an
   in-viewport probe frame, with average frames per second, p50, p95, max frame
   interval and long-frame count. Frame timings are report-only with no pass/fail
   threshold. The probe frame stays inside the viewport but hidden because
