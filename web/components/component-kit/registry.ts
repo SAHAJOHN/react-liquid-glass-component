@@ -228,6 +228,15 @@ function glassStudioControls(): KitControl[] {
   ]
 }
 
+function switchGlassStudioControls(): KitControl[] {
+  return glassStudioControls().map((control) =>
+    control.kind === 'slider' &&
+    (control.id === 'refFresnelFactor' || control.id === 'glareFactor')
+      ? { ...control, defaultValue: 0 }
+      : control
+  )
+}
+
 const glassStudioCode = `  const studioProps = {
     refDistance: {{refDistance}},
     refFactor: {{refFactor}},
@@ -1291,9 +1300,22 @@ ${glassStudioCode}
     category: 'controls',
     props: [
       {
-        name: 'checked',
+        name: 'checked / defaultChecked',
         type: 'boolean',
-        description: 'Current state. The homepage keeps it in page state.',
+        defaultValue: 'false',
+        description:
+          'Controlled value, or the starting state when uncontrolled. The homepage keeps it in page state.',
+      },
+      {
+        name: 'onCheckedChange',
+        type: '(checked: boolean) => void',
+        description: 'Called with the new value after a click or drag commits a change.',
+      },
+      {
+        name: 'disabled',
+        type: 'boolean',
+        defaultValue: 'false',
+        description: 'Disables the switch button and ignores pointer input.',
       },
       {
         name: 'onColor',
@@ -1308,32 +1330,33 @@ ${glassStudioCode}
         description: 'Track color while the switch is off.',
       },
       {
-        name: 'glareAngleMode',
-        type: "'manual' | 'interactive'",
-        description: 'Forwarded to both glass panes.',
-      },
-      {
-        name: 'onCommit',
-        type: '(next: boolean) => void',
-        description: 'Called with the new value after a click, drag or pointer cancel.',
-      },
-      {
         name: 'tint',
-        type: 'GlassStudioTint',
+        type: 'SwitchTint',
+        defaultValue: '{ r: 255, g: 255, b: 255 }',
         description:
-          'The knob tint fades from 0.92 to 0.18 alpha while the knob lifts, revealing the backdrop inside it.',
+          'Knob tint RGB. Fades from 0.92 to 0.18 while the knob lifts, revealing the refracted backdrop inside it.',
       },
       {
-        name: 'refThickness',
-        type: 'number',
-        defaultValue: '6',
-        description: 'Track edge thickness. The knob thickens as it lifts.',
+        name: 'glassProps',
+        type: 'Partial<LiquidGlassProps>',
+        description:
+          'Forwarded to the track and knob panes, including glareAngleMode, refThickness and studio material props.',
       },
       {
-        name: 'shapeRadius, shapeRoundness',
-        type: 'number',
-        defaultValue: '100, 2',
-        description: 'Pill track and knob geometry.',
+        name: 'aria-label, aria-labelledby, aria-describedby',
+        type: 'string',
+        description: 'Names the role="switch" button.',
+      },
+      {
+        name: 'size',
+        type: "'md' | 'sm'",
+        defaultValue: "'md'",
+        description: 'Compact sm geometry for dense control panels.',
+      },
+      {
+        name: 'className, style, ref',
+        type: 'HTMLAttributes<HTMLDivElement>',
+        description: 'Merged onto the root element.',
       },
     ],
     controls: [
@@ -1358,7 +1381,7 @@ ${glassStudioCode}
         id: 'tint',
         label: 'Knob tint',
         defaultValue: '#ffffff',
-        alphaExpression: '0.92 - 0.74 * knobLift',
+        format: 'rgb',
       },
       {
         kind: 'slider',
@@ -1386,424 +1409,34 @@ ${glassStudioCode}
           { value: 'interactive', label: 'Interactive' },
         ],
       },
-      ...glassStudioControls(),
+      ...switchGlassStudioControls(),
     ],
-    code: `import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { GLASS_STUDIO_DEFAULTS, LiquidGlass } from 'react-liquid-glass-component'
-
-export function useSpring(
-  targetValue: number,
-  response: number,
-  dampingRatio: number,
-  initialValue = targetValue,
-  onValue?: (value: number) => void,
-  refOnly = false
-) {
-  const [value, setValue] = useState(() =>
-    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      ? targetValue
-      : initialValue
-  )
-  const springRef = useRef({
-    value: initialValue,
-    velocity: 0,
-    target: targetValue,
-    response,
-    dampingRatio,
-  })
-  const frameRef = useRef<number | null>(null)
-  const onValueRef = useRef(onValue)
-  const refOnlyRef = useRef(refOnly)
-
-  useEffect(() => {
-    onValueRef.current = onValue
-    refOnlyRef.current = refOnly
-  }, [onValue, refOnly])
-
-  useEffect(
-    () => () => {
-      if (frameRef.current !== null) {
-        cancelAnimationFrame(frameRef.current)
-        frameRef.current = null
-      }
-    },
-    []
-  )
-
-  useEffect(() => {
-    const spring = springRef.current
-    spring.target = targetValue
-    spring.response = response
-    spring.dampingRatio = dampingRatio
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      spring.value = targetValue
-      spring.velocity = 0
-      if (frameRef.current === null) {
-        frameRef.current = requestAnimationFrame(() => {
-          frameRef.current = null
-          onValueRef.current?.(springRef.current.target)
-          setValue(springRef.current.target)
-        })
-      }
-      return
-    }
-    if (frameRef.current !== null) return
-    let last = performance.now()
-    const tick = (now: number) => {
-      const current = springRef.current
-      const dt = Math.min((now - last) / 1000, 0.032)
-      last = now
-      const omega = (2 * Math.PI) / current.response
-      const steps = Math.max(1, Math.ceil(dt / 0.004))
-      const stepDt = dt / steps
-      for (let i = 0; i < steps; i += 1) {
-        const acceleration =
-          -omega * omega * (current.value - current.target) -
-          2 * current.dampingRatio * omega * current.velocity
-        current.velocity += acceleration * stepDt
-        current.value += current.velocity * stepDt
-      }
-      if (
-        Math.abs(current.value - current.target) < 0.0005 &&
-        Math.abs(current.velocity) < 0.0005
-      ) {
-        current.value = current.target
-        current.velocity = 0
-        frameRef.current = null
-        onValueRef.current?.(current.target)
-        setValue(current.target)
-        return
-      }
-      if (onValueRef.current) onValueRef.current(current.value)
-      if (!refOnlyRef.current) setValue(current.value)
-      frameRef.current = requestAnimationFrame(tick)
-    }
-    frameRef.current = requestAnimationFrame(tick)
-  }, [targetValue, response, dampingRatio])
-
-  return value
-}
+    code: `import { useState } from 'react'
+import { Switch } from 'react-liquid-glass-component'
 
 export function SwitchDemo() {
   const [checked, setChecked] = useState({{checked}})
 ${glassStudioCode}
-  const [knobDragX, setKnobDragX] = useState<number | null>(null)
-  const [lensOn, setLensOn] = useState(false)
-  const [visualOn, setVisualOn] = useState(checked)
-  const switchDragRef = useRef<{
-    startX: number
-    startChecked: boolean
-    armed: boolean
-    didFlip: boolean
-  } | null>(null)
-  const switchDraggedRef = useRef(false)
-  const liftStartRef = useRef(0)
-  const liftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const pendingDragXRef = useRef<number | null>(null)
-  const dragFrameRef = useRef<number | null>(null)
-  const knobPaneRef = useRef<HTMLDivElement>(null)
-  const knobXRef = useRef(22)
-  const knobLiftRef = useRef(0)
-
-  const writeKnobStyle = () => {
-    const el = knobPaneRef.current
-    if (!el) return
-    const lift = knobLiftRef.current
-    el.style.transform = \`translateX(\${knobXRef.current}px) scale(\${1 + 0.5 * lift}, \${1 + 0.64 * lift})\`
-    el.style.boxShadow = \`0 \${1 + 6 * lift}px \${3 + 3 * lift}px rgba(0, 0, 0, \${0.25 - 0.13 * lift})\`
-  }
-
-  useSpring(
-    knobDragX ?? (visualOn ? 22 : 0),
-    knobDragX !== null ? 0.36 : 0.3,
-    1,
-    22,
-    (value) => {
-      knobXRef.current = value
-      writeKnobStyle()
-    },
-    true
-  )
-  const knobLift = useSpring(
-    lensOn ? 1 : 0,
-    lensOn ? 0.23 : 0.5,
-    lensOn ? 0.55 : 0.7,
-    0,
-    (value) => {
-      knobLiftRef.current = value
-      writeKnobStyle()
-    }
-  )
-
-  useEffect(
-    () => () => {
-      if (liftTimerRef.current !== null) clearTimeout(liftTimerRef.current)
-      if (dragFrameRef.current !== null) cancelAnimationFrame(dragFrameRef.current)
-    },
-    []
-  )
-
-  const rubberBand = (raw: number) => {
-    const d = 12
-    const c = 0.55
-    if (raw < 0) return -d * (1 - 1 / ((-raw * c) / d + 1))
-    if (raw > 22) return 22 + d * (1 - 1 / (((raw - 22) * c) / d + 1))
-    return raw
-  }
-
-  const cancelPendingDrag = () => {
-    if (dragFrameRef.current !== null) {
-      cancelAnimationFrame(dragFrameRef.current)
-      dragFrameRef.current = null
-    }
-    pendingDragXRef.current = null
-  }
-
-  const onSwitchPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === 'mouse' && event.button !== 0) return
-    if (liftTimerRef.current !== null) clearTimeout(liftTimerRef.current)
-    liftStartRef.current = performance.now()
-    setLensOn(true)
-    setVisualOn(checked)
-    switchDragRef.current = {
-      startX: event.clientX,
-      startChecked: checked,
-      armed: false,
-      didFlip: false,
-    }
-    cancelPendingDrag()
-    setKnobDragX(checked ? 22 : 0)
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId)
-    } catch {
-      // Synthetic or already-released pointers have nothing to capture.
-    }
-  }
-
-  const onSwitchPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const drag = switchDragRef.current
-    if (!drag) return
-    const dx = event.clientX - drag.startX
-    pendingDragXRef.current = rubberBand((drag.startChecked ? 22 : 0) + dx)
-    if (dragFrameRef.current === null) {
-      dragFrameRef.current = requestAnimationFrame(() => {
-        dragFrameRef.current = null
-        if (pendingDragXRef.current !== null) setKnobDragX(pendingDragXRef.current)
-      })
-    }
-    const toward = drag.startChecked ? -dx : dx
-    if (toward < 0) {
-      drag.armed = false
-      if (visualOn !== drag.startChecked) setVisualOn(drag.startChecked)
-    } else if (toward >= 26) {
-      if (!drag.armed) drag.armed = true
-      else if (visualOn === drag.startChecked) {
-        setVisualOn(!drag.startChecked)
-        drag.didFlip = true
-      }
-    }
-  }
-
-  const endSwitchDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const drag = switchDragRef.current
-    if (!drag) return
-    cancelPendingDrag()
-    const dx = event.clientX - drag.startX
-    const toward = drag.startChecked ? -dx : dx
-    let visual = visualOn
-    if (toward >= 26 && drag.armed && visual === drag.startChecked) {
-      visual = !drag.startChecked
-      drag.didFlip = true
-    }
-    const committed =
-      event.type === 'pointercancel'
-        ? drag.startChecked
-        : drag.didFlip
-          ? visual
-          : !drag.startChecked
-    switchDraggedRef.current = true
-    switchDragRef.current = null
-    setVisualOn(committed)
-    setChecked(committed)
-    setKnobDragX(null)
-    if (liftTimerRef.current !== null) clearTimeout(liftTimerRef.current)
-    const remaining = Math.max(0, liftStartRef.current + 235 - performance.now())
-    liftTimerRef.current = setTimeout(() => setLensOn(false), remaining)
-  }
-
-  const onSwitchClick = () => {
-    if (switchDraggedRef.current) {
-      switchDraggedRef.current = false
-      return
-    }
-    const next = !checked
-    setVisualOn(next)
-    setChecked(next)
-  }
 
   return (
-    <div
-      className="kit-demo-switch"
-      style={{ touchAction: 'none' }}
-      onPointerDown={onSwitchPointerDown}
-      onPointerMove={onSwitchPointerMove}
-      onPointerUp={endSwitchDrag}
-      onPointerCancel={endSwitchDrag}
-    >
-      <span
-        className={\`kit-demo-switch__wrap \${visualOn ? 'kit-demo-switch__wrap--on' : ''}\`}
-      >
-        <LiquidGlass
-          {...GLASS_STUDIO_DEFAULTS}
-          {...studioProps}
-          refThickness={{{refThickness}}}
-          shapeRadius={100}
-          shapeRoundness={2}
-          glareAngleMode="{{glareAngleMode}}"
-          className="kit-demo-switch__pane"
-        >
-          <span
-            className="kit-demo-switch__track"
-            style={{ backgroundColor: visualOn ? '{{onColor}}' : '{{offColor}}' }}
-            aria-hidden="true"
-          />
-          <span className="kit-demo-switch__off-dot" aria-hidden="true" />
-          <span className="kit-demo-switch__on-dash" aria-hidden="true" />
-        </LiquidGlass>
-        <LiquidGlass
-          {...GLASS_STUDIO_DEFAULTS}
-          {...studioProps}
-          tint={{{tint}}}
-          refThickness={Math.max(1, ({{refThickness}} / 6) * (10 - 2 * knobLift))}
-          refFresnelRange={studioProps.refFresnelRange + 5 * knobLift}
-          refFresnelFactor={Math.max(0, studioProps.refFresnelFactor - 14 * knobLift)}
-          glareFactor={Math.max(0, studioProps.glareFactor - 75 * knobLift)}
-          magnification={1 - 0.22 * knobLift}
-          shapeRadius={100}
-          shapeRoundness={2}
-          glareAngleMode="{{glareAngleMode}}"
-          ref={knobPaneRef}
-          className="kit-demo-switch__knob-pane"
-        >
-          <span aria-hidden="true" />
-        </LiquidGlass>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={checked}
-          aria-label="Toggle"
-          className="kit-demo-switch__hit"
-          onClick={onSwitchClick}
-        />
-      </span>
+    <div className="kit-demo-switch">
+      <Switch
+        checked={checked}
+        onCheckedChange={setChecked}
+        onColor="{{onColor}}"
+        offColor="{{offColor}}"
+        tint={{{tint}}}
+        aria-label="Toggle"
+        glassProps={{ ...studioProps, glareAngleMode: '{{glareAngleMode}}', refThickness: {{refThickness}} }}
+      />
     </div>
   )
 }`,
     css: `  .kit-demo-switch {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     justify-content: center;
-    gap: 12px;
     min-height: 44px;
-  }
-
-  .kit-demo-switch__wrap {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-  }
-
-  .kit-demo-switch__pane {
-    width: 63px;
-    height: 28px;
-    padding: 0;
-  }
-
-  .kit-demo-switch__track {
-    position: absolute;
-    inset: 0;
-    border-radius: 9999px;
-    transition: background-color 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
-  }
-
-  .kit-demo-switch__wrap--on .kit-demo-switch__track {
-    transition-duration: 0.68s;
-  }
-
-  .kit-demo-switch__pane > .liquid-glass__content {
-    position: relative;
-    display: block;
-    height: 100%;
-  }
-
-  .kit-demo-switch__hit {
-    position: absolute;
-    inset: -8px 0;
-    width: 100%;
-    height: 44px;
-    padding: 0;
-    border: 0;
-    border-radius: 9999px;
-    background: transparent;
-    cursor: pointer;
-    touch-action: none;
-    -webkit-tap-highlight-color: transparent;
-
-  }
-
-  .kit-demo-switch__off-dot {
-    position: absolute;
-    right: 8.5px;
-    top: 50%;
-    width: 9px;
-    height: 9px;
-    border: 1.5px solid rgba(255, 255, 255, 0.55);
-    border-radius: 50%;
-    transform: translateY(-50%);
-    transition: opacity 0.2s ease;
-  }
-
-  .kit-demo-switch__wrap--on .kit-demo-switch__off-dot {
-    opacity: 0;
-  }
-
-  .kit-demo-switch__on-dash {
-    position: absolute;
-    left: 13px;
-    top: 50%;
-    width: 3px;
-    height: 13px;
-    border-radius: 9999px;
-    background: rgba(255, 255, 255, 0.9);
-    transform: translate(-50%, -50%);
-    opacity: 0;
-    transition: opacity 0.2s ease;
-  }
-
-  .kit-demo-switch__wrap--on .kit-demo-switch__on-dash {
-    opacity: 1;
-  }
-
-  .kit-demo-switch__knob-pane {
-    position: absolute;
-    left: 2px;
-    top: 10px;
-    width: 37px;
-    height: 24px;
-    padding: 0;
-    transform: translateX(22px);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
-  }
-
-  .kit-demo-switch__knob-pane > .liquid-glass__content {
-    display: block;
-    height: 100%;
-  }
-
-  .kit-demo-switch__wrap:has(.kit-demo-switch__hit:active) .kit-demo-switch__knob-pane {
-    box-shadow: 0 7px 6px rgba(0, 0, 0, 0.18);
   }`,
   },
   {

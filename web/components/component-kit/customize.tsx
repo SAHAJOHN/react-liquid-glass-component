@@ -9,6 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { Check, ChevronDown, RotateCw } from 'lucide-react'
+import { LiquidGlassScene, Switch } from '@/components/liquid-glass-client'
 import {
   formatSliderValue,
   isControlEnabled,
@@ -182,30 +183,46 @@ function KitToggle({
   control,
   value,
   disabled,
+  inputId,
   onChange,
 }: {
   control: KitToggleControl
   value: boolean
   disabled: boolean
+  inputId: string
   onChange: (value: boolean) => void
 }) {
+  const labelId = `${inputId}-label`
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={value}
+    <div
       data-kit-toggle={control.id}
-      disabled={disabled}
       className={
         'kit-control kit-control--toggle' + (disabled ? ' kit-control--disabled' : '')
       }
-      onClick={() => onChange(!value)}
     >
-      <span className="kit-control__label">{control.label}</span>
-      <span className="kit-toggle" aria-hidden="true">
-        <span className="kit-toggle__thumb" />
+      <span className="kit-control__label" id={labelId}>
+        {control.label}
       </span>
-    </button>
+      <LiquidGlassScene
+        className="kit-toggle-scene"
+        presentation="scene"
+        background="#1b1b1e"
+        minPixelRatio={4}
+        maxPixelRatio={4}
+        includeStyles={false}
+      >
+        <span className="kit-toggle-scene__bg" aria-hidden="true" />
+        <Switch
+          size="sm"
+          checked={value}
+          disabled={disabled}
+          onCheckedChange={onChange}
+          aria-labelledby={labelId}
+          glassProps={{ shadowFactor: 0, refFresnelFactor: 0, glareFactor: 0 }}
+          className="kit-toggle-switch"
+        />
+      </LiquidGlassScene>
+    </div>
   )
 }
 
@@ -516,6 +533,7 @@ export default function KitCustomize({
             control={control}
             value={value}
             disabled={disabled}
+            inputId={inputId}
             onChange={(next) => onChange(control.id, next)}
           />
         )

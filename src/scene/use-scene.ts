@@ -65,6 +65,7 @@ interface Options {
   repaint: MutableRefObject<() => void>
   refresh?: MutableRefObject<(element: HTMLElement) => boolean>
   background: string | undefined
+  minPixelRatio?: number | undefined
   maxPixelRatio: number
   maxCanvasPixels: number
   presentation: 'scene' | 'glass-only'
@@ -244,6 +245,7 @@ export function useScene(options: Options): void {
     repaint,
     refresh,
     background,
+    minPixelRatio = 1,
     maxPixelRatio,
     maxCanvasPixels,
     presentation,
@@ -361,9 +363,11 @@ export function useScene(options: Options): void {
         ? Math.min(maxCanvasPixels, 4096 * 4096)
         : 2_000_000
     const maxRatio = Number.isFinite(maxPixelRatio) && maxPixelRatio > 0 ? maxPixelRatio : 2
+    const minRatio =
+      Number.isFinite(minPixelRatio) && minPixelRatio > 0 ? Math.min(minPixelRatio, maxRatio) : 1
     const resolvePixelRatio = (width: number, height: number) =>
       Math.min(
-        window.devicePixelRatio || 1,
+        Math.max(window.devicePixelRatio || 1, minRatio),
         maxRatio,
         Math.sqrt(maxPixels / Math.max(1, width * height)),
         4096 / Math.max(1, width),
@@ -1713,6 +1717,7 @@ export function useScene(options: Options): void {
     repaint,
     refresh,
     background,
+    minPixelRatio,
     maxPixelRatio,
     maxCanvasPixels,
     presentation,

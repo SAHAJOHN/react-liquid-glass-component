@@ -47,7 +47,7 @@ export interface KitColorControl extends KitControlBase {
   alpha?: number
   alphaExpression?: string
   alphaControlId?: string
-  format?: 'tint' | 'css' | 'rgba'
+  format?: 'tint' | 'css' | 'rgba' | 'rgb'
 }
 
 export type KitControl =
@@ -145,6 +145,9 @@ function formatCodeValue(
       const alpha =
         control.alphaExpression ??
         (typeof alphaValue === 'number' ? alphaValue : control.alpha ?? 1)
+      if (format === 'rgb') {
+        return `{ r: ${rgb.r}, g: ${rgb.g}, b: ${rgb.b} }`
+      }
       if (format === 'rgba') {
         return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${alpha})`
       }

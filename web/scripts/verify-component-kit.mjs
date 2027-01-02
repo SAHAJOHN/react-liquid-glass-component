@@ -138,8 +138,12 @@ async function verifyCodeSync() {
     'switch usage code initialises checked state from its control'
   )
   assert.ok(
-    switchOff.includes('const [visualOn, setVisualOn] = useState(checked)'),
-    'switch usage code initialises visual track state from checked'
+    switchOff.includes('onCheckedChange={setChecked}'),
+    'switch usage code wires the Switch component callback'
+  )
+  assert.ok(
+    switchEntry.code.includes("import { Switch } from 'react-liquid-glass-component'"),
+    'switch usage code imports the packaged Switch component'
   )
   const iconEntry = registry.KIT_ENTRIES.find((entry) => entry.slug === 'icon-button')
   assert.ok(
@@ -623,7 +627,16 @@ try {
           }
           const control = card.querySelector('input')
           const label = card.querySelector('label')
-          return Boolean(control && label && label.getAttribute('for') === control.id && label.textContent.trim())
+          if (control && label && label.getAttribute('for') === control.id && label.textContent.trim()) {
+            return true
+          }
+          const toggle = card.querySelector('[role="switch"]')
+          if (!toggle) return false
+          const labelledBy = toggle.getAttribute('aria-labelledby')
+          return Boolean(
+            toggle.getAttribute('aria-label') ||
+              (labelledBy && labelledBy.split(' ').every((id) => document.getElementById(id)?.textContent.trim()))
+          )
         }),
         nativeSelects: root.querySelectorAll('select').length,
         comboboxes: root.querySelectorAll('[role="combobox"]').length,
@@ -688,25 +701,25 @@ try {
     }
     if (slug === 'switch') {
       assert.equal(
-        evaluate(`document.querySelector('.kit-demo-switch__hit')?.getAttribute('aria-checked')`),
+        evaluate(`document.querySelector('.kit-demo-switch .liquid-glass-switch__hit')?.getAttribute('aria-checked')`),
         'true'
       )
       assert.equal(
-        evaluate(`document.querySelector('.kit-demo-switch__hit')?.getAttribute('aria-label')`),
+        evaluate(`document.querySelector('.kit-demo-switch .liquid-glass-switch__hit')?.getAttribute('aria-label')`),
         'Toggle',
         'switch exposes the Toggle label'
       )
-      evaluate(`document.querySelector('.kit-demo-switch__hit').click()`)
+      evaluate(`document.querySelector('.kit-demo-switch .liquid-glass-switch__hit').click()`)
       await wait(250)
       assert.equal(
-        evaluate(`document.querySelector('.kit-demo-switch__hit')?.getAttribute('aria-checked')`),
+        evaluate(`document.querySelector('.kit-demo-switch .liquid-glass-switch__hit')?.getAttribute('aria-checked')`),
         'false',
         'switch turns off on click'
       )
-      evaluate(`document.querySelector('.kit-demo-switch__hit').click()`)
+      evaluate(`document.querySelector('.kit-demo-switch .liquid-glass-switch__hit').click()`)
       await wait(250)
       assert.equal(
-        evaluate(`document.querySelector('.kit-demo-switch__hit')?.getAttribute('aria-checked')`),
+        evaluate(`document.querySelector('.kit-demo-switch .liquid-glass-switch__hit')?.getAttribute('aria-checked')`),
         'true',
         'switch turns back on'
       )
@@ -1055,15 +1068,15 @@ try {
   await wait(350)
   await waitForSceneReady('customize switch')
   assert.equal(evaluate(`document.querySelector('.kit-customize input[name="offColor"]').disabled`), true, 'off color is disabled while switch is on')
-  evaluate(`document.querySelector('.kit-demo-switch__hit').click()`)
+  evaluate(`document.querySelector('.kit-demo-switch .liquid-glass-switch__hit').click()`)
   await wait(400)
   assert.equal(evaluate(`document.querySelector('.kit-customize [role="switch"]').getAttribute('aria-checked')`), 'false', 'preview interaction updates the On control')
-  assert.equal(evaluate(`document.querySelector('.kit-demo-switch__hit').getAttribute('aria-checked')`), 'false', 'switch preview follows its control')
+  assert.equal(evaluate(`document.querySelector('.kit-demo-switch .liquid-glass-switch__hit').getAttribute('aria-checked')`), 'false', 'switch preview follows its control')
   assert.equal(evaluate(`document.querySelector('.kit-customize input[name="offColor"]').disabled`), false, 'off color enables while switch is off')
   assert.equal(evaluate(`document.querySelector('.kit-customize input[name="onColor"]').disabled`), true, 'on color disables while switch is off')
   evaluate(`document.querySelector('.kit-customize [role="switch"]').click()`)
   await wait(400)
-  assert.equal(evaluate(`document.querySelector('.kit-demo-switch__hit').getAttribute('aria-checked')`), 'true', 'toggle control drives the switch preview')
+  assert.equal(evaluate(`document.querySelector('.kit-demo-switch .liquid-glass-switch__hit').getAttribute('aria-checked')`), 'true', 'toggle control drives the switch preview')
   assert.equal(evaluate(`document.querySelector('.kit-customize input[name="offColor"]').disabled`), true, 'off color disables again when switch is on')
   evaluate(`(() => {
     const input = document.querySelector('.kit-customize input[type="color"][name="tint"]')
@@ -1075,14 +1088,14 @@ try {
   })()`)
   await wait(300)
   assert.ok(
-    evaluate(`document.querySelector('.kit-demo-switch__knob-pane')?.getAttribute('style') ?? ''`).includes('rgba(255, 59, 48'),
+    evaluate(`document.querySelector('.kit-demo-switch .liquid-glass-switch__knob')?.getAttribute('style') ?? ''`).includes('rgba(255, 59, 48'),
     'tint control changes the knob glass tint'
   )
   await openCodeTab()
   const switchCode = await readCodeText()
-  assert.ok(switchCode.includes('{ r: 255, g: 59, b: 48, a: 0.92 - 0.74 * knobLift }'), 'switch usage code reflects tint with dynamic alpha')
-  assert.ok(switchCode.includes("'#30d158'"), 'switch usage code reflects onColor')
-  assert.ok(switchCode.includes("'#5a5a5e'"), 'switch usage code reflects offColor')
+  assert.ok(switchCode.includes('{ r: 255, g: 59, b: 48 }'), 'switch usage code reflects knob tint')
+  assert.ok(switchCode.includes('onColor="#30d158"'), 'switch usage code reflects onColor')
+  assert.ok(switchCode.includes('offColor="#5a5a5e"'), 'switch usage code reflects offColor')
   assert.equal(/\{\{[A-Za-z0-9_]+\}\}/.test(switchCode), false, 'switch usage code has no tokens')
   await openPreviewTab('customize switch code round trip')
 
@@ -1323,7 +1336,7 @@ try {
   // Sidebar filter + category picker.
   await selectDesktop('switch', 'Switch')
   await wait(350)
-  assert.equal(evaluate(`document.querySelectorAll('.kit-props__table tbody tr').length`), 8, 'switch props rows')
+  assert.equal(evaluate(`document.querySelectorAll('.kit-props__table tbody tr').length`), 10, 'switch props rows')
   evaluate(`(() => {
     const input = document.querySelector('.kit-sidebar__filter-input')
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set

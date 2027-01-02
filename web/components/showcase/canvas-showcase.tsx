@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import styled, { css } from 'styled-components'
 import { Pause, Play } from 'lucide-react'
 import { useNavbarShell } from '@/components/app-shell'
@@ -10,6 +10,7 @@ import {
   GLASS_STUDIO_DEFAULTS,
   LiquidGlass,
   SegmentedControl,
+  Switch,
 } from '@/components/liquid-glass-client'
 import ShowcaseBackdrop from './showcase-backdrop'
 
@@ -141,107 +142,6 @@ const showcaseStyles = css`
     font-weight: ${fontWeight.medium};
   }
 
-  .canvas-showcase__switch-wrap {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-  }
-
-  .canvas-showcase__switch-pane {
-    width: 63px;
-    height: 28px;
-    padding: 0;
-  }
-
-  .canvas-showcase__switch-track {
-    position: absolute;
-    inset: 0;
-    border-radius: 9999px;
-    background: #5a5a5e;
-    transition: background-color 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
-  }
-
-  .canvas-showcase__switch-wrap--on .canvas-showcase__switch-track {
-    background: #30d158;
-    transition-duration: 0.68s;
-  }
-
-  .canvas-showcase__switch-pane > .liquid-glass__content {
-    position: relative;
-    display: block;
-    height: 100%;
-  }
-
-  .canvas-showcase__switch-hit {
-    position: absolute;
-    inset: -8px 0;
-    width: 100%;
-    height: 44px;
-    padding: 0;
-    border: 0;
-    border-radius: 9999px;
-    background: transparent;
-    cursor: pointer;
-    touch-action: none;
-    -webkit-tap-highlight-color: transparent;
-
-  }
-
-  .canvas-showcase__switch-off-dot {
-    position: absolute;
-    right: 8.5px;
-    top: 50%;
-    width: 9px;
-    height: 9px;
-    border: 1.5px solid rgba(255, 255, 255, 0.55);
-    border-radius: 50%;
-    transform: translateY(-50%);
-    transition: opacity 0.2s ease;
-  }
-
-  .canvas-showcase__switch-wrap--on .canvas-showcase__switch-off-dot {
-    opacity: 0;
-  }
-
-  .canvas-showcase__switch-on-dash {
-    position: absolute;
-    left: 13px;
-    top: 50%;
-    width: 3px;
-    height: 13px;
-    border-radius: 9999px;
-    background: rgba(255, 255, 255, 0.9);
-    transform: translate(-50%, -50%);
-    opacity: 0;
-    transition: opacity 0.2s ease;
-  }
-
-  .canvas-showcase__switch-wrap--on .canvas-showcase__switch-on-dash {
-    opacity: 1;
-  }
-
-  .canvas-showcase__switch-knob-pane {
-    position: absolute;
-    left: 2px;
-    top: 10px;
-    width: 37px;
-    height: 24px;
-    padding: 0;
-    transform: translateX(22px);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
-  }
-
-  .canvas-showcase__switch-knob-pane > .liquid-glass__content {
-    display: block;
-    height: 100%;
-  }
-
-  .canvas-showcase__switch-wrap:has(.canvas-showcase__switch-hit:active)
-    .canvas-showcase__switch-knob-pane {
-    box-shadow: 0 7px 6px rgba(0, 0, 0, 0.18);
-  }
-
   .canvas-showcase__segmented {
     width: 180px;
   }
@@ -331,12 +231,6 @@ const showcaseStyles = css`
 
   .canvas-showcase__copy-label {
     display: inline-flex;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .canvas-showcase__switch-track {
-      transition: none;
-    }
   }
 
   @media (max-width: 700px) {
@@ -506,223 +400,6 @@ function CopyControl({
   )
 }
 
-function SwitchControl({
-  checked,
-  glareAngleMode,
-  onCommit,
-}: {
-  checked: boolean
-  glareAngleMode: 'interactive' | 'manual'
-  onCommit: (next: boolean) => void
-}) {
-  const [knobDragX, setKnobDragX] = useState<number | null>(null)
-  const [lensOn, setLensOn] = useState(false)
-  const [visualOn, setVisualOn] = useState(true)
-  const switchDragRef = useRef<{
-    startX: number
-    startChecked: boolean
-    armed: boolean
-    didFlip: boolean
-  } | null>(null)
-  const switchDraggedRef = useRef(false)
-  const liftStartRef = useRef(0)
-  const liftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const pendingDragXRef = useRef<number | null>(null)
-  const dragFrameRef = useRef<number | null>(null)
-  const knobPaneRef = useRef<HTMLDivElement>(null)
-  const knobXRef = useRef(22)
-  const knobLiftRef = useRef(0)
-  const writeKnobStyle = () => {
-    const el = knobPaneRef.current
-    if (!el) return
-    const lift = knobLiftRef.current
-    el.style.transform = `translateX(${knobXRef.current}px) scale(${1 + 0.5 * lift}, ${1 + 0.64 * lift})`
-    el.style.boxShadow = `0 ${1 + 6 * lift}px ${3 + 3 * lift}px rgba(0, 0, 0, ${0.25 - 0.13 * lift})`
-  }
-  useSpring(
-    knobDragX ?? (visualOn ? 22 : 0),
-    knobDragX !== null ? 0.36 : 0.3,
-    1,
-    22,
-    (value) => {
-      knobXRef.current = value
-      writeKnobStyle()
-    },
-    true
-  )
-  const knobLift = useSpring(
-    lensOn ? 1 : 0,
-    lensOn ? 0.23 : 0.5,
-    lensOn ? 0.55 : 0.7,
-    0,
-    (value) => {
-      knobLiftRef.current = value
-      writeKnobStyle()
-    }
-  )
-
-  useEffect(
-    () => () => {
-      if (liftTimerRef.current !== null) clearTimeout(liftTimerRef.current)
-      if (dragFrameRef.current !== null) cancelAnimationFrame(dragFrameRef.current)
-    },
-    []
-  )
-
-  const rubberBand = (raw: number) => {
-    const d = 12
-    const c = 0.55
-    if (raw < 0) return -d * (1 - 1 / ((-raw * c) / d + 1))
-    if (raw > 22) return 22 + d * (1 - 1 / (((raw - 22) * c) / d + 1))
-    return raw
-  }
-
-  const cancelPendingDrag = () => {
-    if (dragFrameRef.current !== null) {
-      cancelAnimationFrame(dragFrameRef.current)
-      dragFrameRef.current = null
-    }
-    pendingDragXRef.current = null
-  }
-
-  const onSwitchPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === 'mouse' && event.button !== 0) return
-    if (liftTimerRef.current !== null) clearTimeout(liftTimerRef.current)
-    liftStartRef.current = performance.now()
-    setLensOn(true)
-    setVisualOn(checked)
-    switchDragRef.current = {
-      startX: event.clientX,
-      startChecked: checked,
-      armed: false,
-      didFlip: false,
-    }
-    cancelPendingDrag()
-    setKnobDragX(checked ? 22 : 0)
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId)
-    } catch {
-      // Synthetic or already-released pointers have nothing to capture.
-    }
-  }
-
-  const onSwitchPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const drag = switchDragRef.current
-    if (!drag) return
-    const dx = event.clientX - drag.startX
-    pendingDragXRef.current = rubberBand((drag.startChecked ? 22 : 0) + dx)
-    if (dragFrameRef.current === null) {
-      dragFrameRef.current = requestAnimationFrame(() => {
-        dragFrameRef.current = null
-        if (pendingDragXRef.current !== null) setKnobDragX(pendingDragXRef.current)
-      })
-    }
-    const toward = drag.startChecked ? -dx : dx
-    if (toward < 0) {
-      drag.armed = false
-      if (visualOn !== drag.startChecked) setVisualOn(drag.startChecked)
-    } else if (toward >= 26) {
-      if (!drag.armed) drag.armed = true
-      else if (visualOn === drag.startChecked) {
-        setVisualOn(!drag.startChecked)
-        drag.didFlip = true
-      }
-    }
-  }
-
-  const endSwitchDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const drag = switchDragRef.current
-    if (!drag) return
-    cancelPendingDrag()
-    const dx = event.clientX - drag.startX
-    const toward = drag.startChecked ? -dx : dx
-    let visual = visualOn
-    if (toward >= 26 && drag.armed && visual === drag.startChecked) {
-      visual = !drag.startChecked
-      drag.didFlip = true
-    }
-    const committed =
-      event.type === 'pointercancel'
-        ? drag.startChecked
-        : drag.didFlip
-          ? visual
-          : !drag.startChecked
-    switchDraggedRef.current = true
-    switchDragRef.current = null
-    setVisualOn(committed)
-    onCommit(committed)
-    setKnobDragX(null)
-    if (liftTimerRef.current !== null) clearTimeout(liftTimerRef.current)
-    const remaining = Math.max(0, liftStartRef.current + 235 - performance.now())
-    liftTimerRef.current = setTimeout(() => setLensOn(false), remaining)
-  }
-
-  const onSwitchClick = () => {
-    if (switchDraggedRef.current) {
-      switchDraggedRef.current = false
-      return
-    }
-    const next = !checked
-    setVisualOn(next)
-    onCommit(next)
-  }
-
-  return (
-    <div
-      className="canvas-showcase__control-group canvas-showcase__switch-group"
-      style={{ touchAction: 'none' }}
-      onPointerDown={onSwitchPointerDown}
-      onPointerMove={onSwitchPointerMove}
-      onPointerUp={endSwitchDrag}
-      onPointerCancel={endSwitchDrag}
-    >
-      <span className="canvas-showcase__control-label" id="glare-switch-label">
-        Glare follows mouse
-      </span>
-      <span
-        className={`canvas-showcase__switch-wrap ${visualOn ? 'canvas-showcase__switch-wrap--on' : ''}`}
-      >
-        <LiquidGlass
-          {...GLASS_STUDIO_DEFAULTS}
-          refThickness={6}
-          shapeRadius={100}
-          shapeRoundness={2}
-          glareAngleMode={glareAngleMode}
-          className="canvas-showcase__switch-pane"
-        >
-          <span className="canvas-showcase__switch-track" aria-hidden="true" />
-          <span className="canvas-showcase__switch-off-dot" aria-hidden="true" />
-          <span className="canvas-showcase__switch-on-dash" aria-hidden="true" />
-        </LiquidGlass>
-        <LiquidGlass
-          {...GLASS_STUDIO_DEFAULTS}
-          tint={{ r: 255, g: 255, b: 255, a: 0.92 - 0.74 * knobLift }}
-          refThickness={Math.max(8, 10 - 2 * knobLift)}
-          refFresnelRange={30 + 5 * knobLift}
-          refFresnelFactor={20 - 14 * knobLift}
-          glareFactor={90 - 75 * knobLift}
-          magnification={1 - 0.22 * knobLift}
-          shapeRadius={100}
-          shapeRoundness={2}
-          glareAngleMode={glareAngleMode}
-          ref={knobPaneRef}
-          className="canvas-showcase__switch-knob-pane"
-        >
-          <span aria-hidden="true" />
-        </LiquidGlass>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={checked}
-          aria-labelledby="glare-switch-label"
-          className="canvas-showcase__switch-hit"
-          onClick={onSwitchClick}
-        />
-      </span>
-    </div>
-  )
-}
-
 export default function CanvasShowcase() {
   const { setShowcaseGlareMode } = useNavbarShell()
   const [glareFollowsMouse, setGlareFollowsMouse] = useState(true)
@@ -783,11 +460,17 @@ export default function CanvasShowcase() {
             />
           </div>
           <div className="canvas-showcase__controls-row">
-            <SwitchControl
-              checked={glareFollowsMouse}
-              glareAngleMode={glareAngleMode}
-              onCommit={setGlareFollowsMouse}
-            />
+            <div className="canvas-showcase__control-group canvas-showcase__switch-group">
+              <span className="canvas-showcase__control-label" id="glare-switch-label">
+                Glare follows mouse
+              </span>
+              <Switch
+                checked={glareFollowsMouse}
+                onCheckedChange={setGlareFollowsMouse}
+                aria-labelledby="glare-switch-label"
+                glassProps={{ glareAngleMode }}
+              />
+            </div>
             <div className="canvas-showcase__control-group canvas-showcase__edge-group">
               <span className="canvas-showcase__control-label" id="edge-label">
                 Edge

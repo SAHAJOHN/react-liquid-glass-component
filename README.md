@@ -62,10 +62,10 @@ export function Card() {
 
 ## Packaged controls
 
-`SegmentedControl` and `TabBar` ship with keyboard support, roving tabindex, pointer scrubbing, spring motion, reduced-motion snapping and glass panes. They work standalone or inside a `LiquidGlassScene`.
+`SegmentedControl`, `TabBar` and `Switch` ship with keyboard support, pointer dragging, spring motion, reduced-motion snapping and glass panes. They work standalone or inside a `LiquidGlassScene`.
 
 ```tsx
-import { SegmentedControl, TabBar } from 'react-liquid-glass-component'
+import { SegmentedControl, Switch, TabBar } from 'react-liquid-glass-component'
 
 export function Controls() {
   return (
@@ -87,12 +87,17 @@ export function Controls() {
           { value: 'docs', label: 'Docs', href: '/docs' },
         ]}
       />
+      <Switch
+        aria-label="Glare follows mouse"
+        defaultChecked
+        glassProps={{ glareAngleMode: 'interactive' }}
+      />
     </>
   )
 }
 ```
 
-Both accept `items`, controlled `value` or `defaultValue`, `onValueChange` and `glassProps`. `TabBar` also accepts `link` for router links and `minimized` for the collapsed scroll state. Theme the controls and lens with the `--liquid-glass-*` tokens, including `--liquid-glass-accent`, `--liquid-glass-lens-tint`, `--liquid-glass-radius` and `--liquid-glass-focus-ring`. The stylesheet also handles reduced transparency, increased contrast, forced colors and reduced motion.
+`SegmentedControl` and `TabBar` accept `items`, controlled `value` or `defaultValue`, `onValueChange` and `glassProps`; `TabBar` also accepts `link` for router links and `minimized` for the collapsed scroll state. `Switch` accepts controlled `checked` or `defaultChecked`, `onCheckedChange`, `onColor`, `offColor`, `tint`, `size`, `disabled` and `glassProps`. Theme the controls and lens with the `--liquid-glass-*` tokens, including `--liquid-glass-accent`, `--liquid-glass-lens-tint`, `--liquid-glass-radius` and `--liquid-glass-focus-ring`. The stylesheet also handles reduced transparency, increased contrast, forced colors and reduced motion.
 
 ## Standalone backdrops
 

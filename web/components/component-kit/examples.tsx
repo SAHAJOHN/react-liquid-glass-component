@@ -1,12 +1,10 @@
 'use client'
 
 import {
-  useEffect,
   useRef,
   useState,
   type ComponentType,
   type CSSProperties,
-  type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { ArrowUpDown, Eye, Pause, Play } from 'lucide-react'
 import Navbar from '@/components/navbar'
@@ -14,6 +12,7 @@ import {
   GLASS_STUDIO_DEFAULTS,
   LiquidGlass,
   SegmentedControl,
+  Switch,
   TabBar,
   type TabBarItem,
 } from '@/components/liquid-glass-client'
@@ -286,220 +285,18 @@ function SwitchDemo({ values, onChange }: LiveExampleProps) {
     b: 255,
   }
   const studioProps = readGlassStudioProps(values)
-  const [knobDragX, setKnobDragX] = useState<number | null>(null)
-  const [lensOn, setLensOn] = useState(false)
-  const [visualOn, setVisualOn] = useState(checked)
-  const switchDragRef = useRef<{
-    startX: number
-    startChecked: boolean
-    armed: boolean
-    didFlip: boolean
-  } | null>(null)
-  const switchDraggedRef = useRef(false)
-  const liftStartRef = useRef(0)
-  const liftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const pendingDragXRef = useRef<number | null>(null)
-  const dragFrameRef = useRef<number | null>(null)
-  const knobPaneRef = useRef<HTMLDivElement>(null)
-  const knobXRef = useRef(22)
-  const knobLiftRef = useRef(0)
-
-  const writeKnobStyle = () => {
-    const el = knobPaneRef.current
-    if (!el) return
-    const lift = knobLiftRef.current
-    el.style.transform = `translateX(${knobXRef.current}px) scale(${1 + 0.5 * lift}, ${1 + 0.64 * lift})`
-    el.style.boxShadow = `0 ${1 + 6 * lift}px ${3 + 3 * lift}px rgba(0, 0, 0, ${0.25 - 0.13 * lift})`
-  }
-
-  useSpring(
-    knobDragX ?? (visualOn ? 22 : 0),
-    knobDragX !== null ? 0.36 : 0.3,
-    1,
-    22,
-    (value) => {
-      knobXRef.current = value
-      writeKnobStyle()
-    },
-    true
-  )
-  const knobLift = useSpring(
-    lensOn ? 1 : 0,
-    lensOn ? 0.23 : 0.5,
-    lensOn ? 0.55 : 0.7,
-    0,
-    (value) => {
-      knobLiftRef.current = value
-      writeKnobStyle()
-    }
-  )
-
-  useEffect(
-    () => () => {
-      if (liftTimerRef.current !== null) clearTimeout(liftTimerRef.current)
-      if (dragFrameRef.current !== null) cancelAnimationFrame(dragFrameRef.current)
-    },
-    []
-  )
-
-  useEffect(() => {
-    if (switchDragRef.current) return
-    setVisualOn(checked)
-  }, [checked])
-
-  const rubberBand = (raw: number) => {
-    const d = 12
-    const c = 0.55
-    if (raw < 0) return -d * (1 - 1 / ((-raw * c) / d + 1))
-    if (raw > 22) return 22 + d * (1 - 1 / (((raw - 22) * c) / d + 1))
-    return raw
-  }
-
-  const cancelPendingDrag = () => {
-    if (dragFrameRef.current !== null) {
-      cancelAnimationFrame(dragFrameRef.current)
-      dragFrameRef.current = null
-    }
-    pendingDragXRef.current = null
-  }
-
-  const onSwitchPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === 'mouse' && event.button !== 0) return
-    if (liftTimerRef.current !== null) clearTimeout(liftTimerRef.current)
-    liftStartRef.current = performance.now()
-    setLensOn(true)
-    setVisualOn(checked)
-    switchDragRef.current = {
-      startX: event.clientX,
-      startChecked: checked,
-      armed: false,
-      didFlip: false,
-    }
-    cancelPendingDrag()
-    setKnobDragX(checked ? 22 : 0)
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId)
-    } catch {
-      // Synthetic or already-released pointers have nothing to capture.
-    }
-  }
-
-  const onSwitchPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const drag = switchDragRef.current
-    if (!drag) return
-    const dx = event.clientX - drag.startX
-    pendingDragXRef.current = rubberBand((drag.startChecked ? 22 : 0) + dx)
-    if (dragFrameRef.current === null) {
-      dragFrameRef.current = requestAnimationFrame(() => {
-        dragFrameRef.current = null
-        if (pendingDragXRef.current !== null) setKnobDragX(pendingDragXRef.current)
-      })
-    }
-    const toward = drag.startChecked ? -dx : dx
-    if (toward < 0) {
-      drag.armed = false
-      if (visualOn !== drag.startChecked) setVisualOn(drag.startChecked)
-    } else if (toward >= 26) {
-      if (!drag.armed) drag.armed = true
-      else if (visualOn === drag.startChecked) {
-        setVisualOn(!drag.startChecked)
-        drag.didFlip = true
-      }
-    }
-  }
-
-  const endSwitchDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const drag = switchDragRef.current
-    if (!drag) return
-    cancelPendingDrag()
-    const dx = event.clientX - drag.startX
-    const toward = drag.startChecked ? -dx : dx
-    let visual = visualOn
-    if (toward >= 26 && drag.armed && visual === drag.startChecked) {
-      visual = !drag.startChecked
-      drag.didFlip = true
-    }
-    const committed =
-      event.type === 'pointercancel'
-        ? drag.startChecked
-        : drag.didFlip
-          ? visual
-          : !drag.startChecked
-    switchDraggedRef.current = true
-    switchDragRef.current = null
-    setVisualOn(committed)
-    if (committed !== checked) onChange('checked', committed)
-    setKnobDragX(null)
-    if (liftTimerRef.current !== null) clearTimeout(liftTimerRef.current)
-    const remaining = Math.max(0, liftStartRef.current + 235 - performance.now())
-    liftTimerRef.current = setTimeout(() => setLensOn(false), remaining)
-  }
-
-  const onSwitchClick = () => {
-    if (switchDraggedRef.current) {
-      switchDraggedRef.current = false
-      return
-    }
-    const next = !checked
-    setVisualOn(next)
-    onChange('checked', next)
-  }
 
   return (
-    <div
-      className="kit-demo-switch"
-      style={{ touchAction: 'none' }}
-      onPointerDown={onSwitchPointerDown}
-      onPointerMove={onSwitchPointerMove}
-      onPointerUp={endSwitchDrag}
-      onPointerCancel={endSwitchDrag}
-    >
-      <span
-        className={`kit-demo-switch__wrap ${visualOn ? 'kit-demo-switch__wrap--on' : ''}`}
-      >
-        <LiquidGlass
-          {...GLASS_STUDIO_DEFAULTS}
-          {...studioProps}
-          refThickness={refThickness}
-          shapeRadius={100}
-          shapeRoundness={2}
-          glareAngleMode={glareAngleMode}
-          className="kit-demo-switch__pane"
-        >
-          <span
-            className="kit-demo-switch__track"
-            style={{ backgroundColor: visualOn ? onColor : offColor }}
-            aria-hidden="true"
-          />
-          <span className="kit-demo-switch__off-dot" aria-hidden="true" />
-          <span className="kit-demo-switch__on-dash" aria-hidden="true" />
-        </LiquidGlass>
-        <LiquidGlass
-          {...GLASS_STUDIO_DEFAULTS}
-          {...studioProps}
-          tint={{ ...tintRgb, a: 0.92 - 0.74 * knobLift }}
-          refThickness={Math.max(1, (refThickness / 6) * (10 - 2 * knobLift))}
-          refFresnelRange={studioProps.refFresnelRange + 5 * knobLift}
-          refFresnelFactor={Math.max(0, studioProps.refFresnelFactor - 14 * knobLift)}
-          glareFactor={Math.max(0, studioProps.glareFactor - 75 * knobLift)}
-          magnification={1 - 0.22 * knobLift}
-          shapeRadius={100}
-          shapeRoundness={2}
-          glareAngleMode={glareAngleMode}
-          ref={knobPaneRef}
-          className="kit-demo-switch__knob-pane"
-        >
-          <span aria-hidden="true" />
-        </LiquidGlass>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={checked}
-          aria-label="Toggle"
-          className="kit-demo-switch__hit"
-          onClick={onSwitchClick}
-        />
-      </span>
+    <div className="kit-demo-switch">
+      <Switch
+        checked={checked}
+        onCheckedChange={(next) => onChange('checked', next)}
+        onColor={onColor}
+        offColor={offColor}
+        tint={tintRgb}
+        aria-label="Toggle"
+        glassProps={{ ...studioProps, glareAngleMode, refThickness }}
+      />
     </div>
   )
 }

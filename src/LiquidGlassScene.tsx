@@ -22,6 +22,8 @@ export interface LiquidGlassSceneProps extends HTMLAttributes<HTMLDivElement> {
   includeStyles?: boolean
   /** Opaque base behind the scene. Defaults to the wrapper or page background. */
   background?: string
+  /** Minimum backing resolution, useful for small scenes that need supersampling on low-DPR displays. Default 1. */
+  minPixelRatio?: number
   /** Maximum backing resolution; also limited by maxCanvasPixels and the 4096px side limit. Default 2. */
   maxPixelRatio?: number
   /** Maximum canvas backing pixels. Defaults to 2,000,000; values above 4096² are capped. */
@@ -47,6 +49,7 @@ export const LiquidGlassScene = forwardRef<HTMLDivElement, LiquidGlassSceneProps
       className = '',
       children,
       background,
+      minPixelRatio,
       maxPixelRatio = 2,
       maxCanvasPixels = 2_000_000,
       presentation = 'scene',
@@ -111,6 +114,7 @@ export const LiquidGlassScene = forwardRef<HTMLDivElement, LiquidGlassSceneProps
       repaint,
       refresh,
       background,
+      minPixelRatio,
       maxPixelRatio,
       maxCanvasPixels,
       presentation,

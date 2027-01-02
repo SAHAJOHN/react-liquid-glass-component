@@ -252,7 +252,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
     distance = distanceAt(point);
     nn = vec2f(0.0, 1.0);
   }
-  let aa = 0.001 * params.viewport.y;
+  let aa = max(0.001 * params.viewport.y, 0.75 / params.info.w);
   let coverage = 1.0 - smoothstep(-aa, aa, distance);
   if (coverage <= 0.0) { return sampleSource(uv); }
   let depth = -distance;

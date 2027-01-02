@@ -27,7 +27,7 @@ export function Card() {
 Packaged controls work standalone or inside a scene:
 
 ```tsx
-import { SegmentedControl, TabBar } from 'react-liquid-glass-component'
+import { SegmentedControl, Switch, TabBar } from 'react-liquid-glass-component'
 
 export function Navigation() {
   return (
@@ -48,6 +48,11 @@ export function Navigation() {
           { value: 'home', label: 'Home', href: '/' },
           { value: 'docs', label: 'Docs', href: '/docs' },
         ]}
+      />
+      <Switch
+        aria-label="Glare follows mouse"
+        defaultChecked
+        glassProps={{ glareAngleMode: 'interactive' }}
       />
     </>
   )
@@ -101,7 +106,7 @@ Do not use a scene when:
   group transforms, per-glyph rotated DOM text, closed Shadow DOM, complex masks or clipping,
   iframes) or writes DOM styles every frame; use standalone glass, a marked canvas/video, or
   simplify the scene;
-- you only need packaged `SegmentedControl` or `TabBar`; both work without a scene.
+- you only need packaged `SegmentedControl`, `TabBar` or `Switch`; all work without a scene.
 
 Scene constraints: the scene owns an opaque snapshot and its background layers must be inside the
 scene. Supported content falls back to native HTML with reasons when it cannot be proven. A
@@ -300,6 +305,39 @@ HTML attributes. Same selection, pointer, keyboard and motion behavior as
   accessible name from its string label.
 - `glassProps` forwards `LiquidGlass` props such as `glareAngleMode`,
   `lensProfile` and `lensMaterial` to both panes.
+
+### Switch
+
+Props: `checked`, `defaultChecked`, `onCheckedChange`, `onColor`, `offColor`,
+`tint` (`{ r, g, b }` knob tint), `size` (`'md' | 'sm'`), `disabled`,
+`glassProps`, plus div HTML attributes.
+`aria-label`, `aria-labelledby` and `aria-describedby` name the inner
+`role="switch"` button.
+
+- Click or drag past 26 px to toggle (16 px in `size="sm"`). Pointerup commits,
+  pointercancel restores the starting value and non-primary mouse buttons are ignored.
+- Controlled `checked` wins over internal state; `onCheckedChange` fires only
+  when the value changes.
+- `onColor` and `offColor` set the track state colors. The knob tint alpha fades
+  from 0.92 to 0.18 while the knob lifts.
+- `glassProps` forwards `LiquidGlass` props to both panes, including
+  `glareAngleMode`, `refThickness`, `lensProfile` and `lensMaterial`.
+- `size="sm"` applies a `0.7` optical scale to size-dependent defaults:
+  `refThickness`, `refFresnelRange`, `glareRange`, `shadowExpand`,
+  `shadowPosition`, lift thickness and Fresnel range delta, and the knob shadow.
+  Explicit `glassProps` values are treated as authored and are not auto-scaled.
+- Reduced motion snaps the knob and lift springs through the shared spring hook.
+- `refFresnelFactor` and `glareFactor` default to `0` so the knob has no white
+  rim; pass `glassProps` explicitly to opt into a rim.
+- Keep the homepage motion contract when changing the component: track state
+  colors stay opaque, the knob lifts with `scale(1.5, 1.64)`, its tint fades
+  from `0.92` to `0.18`, and the drag rubber band stays `12px` for `size="md"`.
+- Tiny controls such as `size="sm"` inside a flat panel must render inside a
+  contained `LiquidGlassScene` to use the same managed refraction path as the
+  homepage. Do not emulate managed optics with standalone SVG displacement on
+  tiny panes; it bends the track boundary into crooked shapes. Size the scene
+  host with padding for the lifted knob, match the host background to the
+  card, and disable scene shadow when it would clip into a dark rectangle.
 
 ## Public CSS tokens
 

@@ -326,7 +326,7 @@ void main() {
   } else {
     d = distanceAt(v_screen);
   }
-  float aa = 0.001 * u_viewport.y;
+  float aa = max(0.001 * u_viewport.y, 0.75 / u_pixelRatio);
   float coverage = 1.0 - smoothstep(-aa, aa, d);
   if (coverage <= 0.0) discard;
   float depth = -d;

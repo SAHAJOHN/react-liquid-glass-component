@@ -64,6 +64,14 @@ or embedded scene fixtures.
 
 ## Demo site (`web/`)
 
+- Switch UI must use the packaged `Switch` from `@/components/liquid-glass-client`; do not inline a custom switch.
+- `/components` Customize toggles use `<Switch size="sm">` inside a contained `LiquidGlassScene` with a card-matched background, `minPixelRatio={4}`, `maxPixelRatio={4}`, `shadowFactor: 0`, `refFresnelFactor: 0` and `glareFactor: 0` so no white rim appears on the compact knob. Keep the 40px control card height.
+- Switch defaults `refFresnelFactor: 0` and `glareFactor: 0` so the knob never shows a white rim; Switch kit controls use the same zero defaults.
+- Preserve homepage Switch motion parity: opaque track colors, knob lift `scale(1.5, 1.64)`, knob tint fade `0.92 → 0.18`, and `12px` drag rubber band for `size="md"`. Do not replace managed refraction with standalone SVG displacement on compact controls.
+- `Switch size="sm"` scales size-dependent optical defaults by `0.7` (thickness, Fresnel/glare range, shadow spread/position, lift deltas); explicit `glassProps` overrides remain as authored.
+- Shader coverage antialiasing must keep a pixel-based minimum (`max(0.001 * viewport.y, 0.75 / pixelRatio)`) so contained small scenes do not render stair-stepped glass edges.
+- When changing Switch visuals, compare rest and mid-drag screenshots against the homepage reference and inspect the images before claiming parity.
+
 - Package manager is **yarn** (`web/yarn.lock`). Run all commands from inside `web/`.
 - Commands: `yarn dev`, `yarn build --webpack`, `yarn start`, `yarn lint`.
 - Next.js 16 + styled-components + Tailwind v4. Styled-components SSR works via `app/registry.tsx` and `compiler.styledComponents: true` in `next.config.ts`.

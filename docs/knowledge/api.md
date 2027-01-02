@@ -4,7 +4,7 @@ project: 'react-liquid-glass-component'
 type: 'reference'
 status: '✅ Active'
 last_updated: '2026-12-29'
-ai_context: 'Complete API reference for LiquidGlass, LiquidGlassScene, SegmentedControl, TabBar, Studio props, CSS tokens, media backdrops and ScrollEdge.'
+ai_context: 'Complete API reference for LiquidGlass, LiquidGlassScene, SegmentedControl, TabBar, Switch, Studio props, CSS tokens, media backdrops and ScrollEdge.'
 related:
   - 'architecture'
   - 'canvas-showcase'
@@ -16,7 +16,7 @@ tags:
 
 # API reference
 
-The managed scene, Studio material props, `ScrollEdge`, `SegmentedControl`, `TabBar` and the
+The managed scene, Studio material props, `ScrollEdge`, `SegmentedControl`, `TabBar`, `Switch` and the
 standalone media backdrop contract were added during the `0.4.x` line. Older npm releases may
 not contain these exports; install a release that includes them or use the local package during
 development.
@@ -31,6 +31,7 @@ import {
   LiquidGlassScene,
   ScrollEdge,
   SegmentedControl,
+  Switch,
   TabBar,
 } from 'react-liquid-glass-component'
 import type {
@@ -44,6 +45,8 @@ import type {
   SegmentedControlItem,
   SegmentedControlProps,
   StandaloneBackdropMode,
+  SwitchProps,
+  SwitchTint,
   TabBarItem,
   TabBarProps,
 } from 'react-liquid-glass-component'
@@ -58,7 +61,7 @@ import type {
 } from 'react-liquid-glass-component/scroll-edge'
 ```
 
-The root entry exports `LiquidGlass`, `LiquidGlassScene`, `SegmentedControl`, `TabBar`, Studio
+The root entry exports `LiquidGlass`, `LiquidGlassScene`, `SegmentedControl`, `TabBar`, `Switch`, Studio
 constants and `ScrollEdge`. The `/scroll-edge` entry additionally exports `ScrollEdgePosition`,
 `ScrollEdgeCurve` and `ScrollEdgePreset`.
 
@@ -268,6 +271,7 @@ and canvas content from its children. Consumers do not create a canvas or add ma
 | Prop                          | Type              |                 Default | Description                                           |
 | ----------------------------- | ----------------- | ----------------------: | ----------------------------------------------------- |
 | `background`                  | `string`          | wrapper/page background | Opaque base behind the scene.                         |
+| `minPixelRatio`               | `number`          |                     `1` | Minimum canvas backing pixel ratio for supersampling small scenes on low-DPR displays. |
 | `maxPixelRatio`               | `number`          |                     `2` | Maximum canvas backing pixel ratio. |
 | `maxCanvasPixels`             | `number`          |               `2000000` | Pixel budget; finite values of at least 1 are capped at 4096². |
 | `presentation`                | `'scene' \| 'glass-only'` |              `'scene'` | Canvas coverage; `glass-only` retains native content outside the pane. |
@@ -278,8 +282,8 @@ and canvas content from its children. Consumers do not create a canvas or add ma
 | `includeStyles`               | `boolean`             |                  `true` | Render the scene's embedded static style tag. Set `false` when the package stylesheet is loaded. |
 | `children`, `ref`, HTML attrs | React/HTML types  |                       — | Normal React content and root attributes.             |
 
-The effective backing ratio is limited by the device DPR, `maxPixelRatio`, `maxCanvasPixels`,
-and 4096 pixels per canvas side. Increasing the pixel budget raises memory and rendering cost;
+The effective backing ratio is `max(device DPR, minPixelRatio)` limited by `maxPixelRatio`,
+`maxCanvasPixels`, and 4096 pixels per canvas side. Increasing the pixel budget raises memory and rendering cost;
 individual captured bitmaps and effects may have separate limits, and devices can still fall back
 when WebGL allocations fail. Invalid pixel budgets use the default of 2,000,000 pixels.
 
@@ -664,6 +668,45 @@ export interface SegmentedControlProps
 - Uncontrolled `defaultValue` and controlled `value` both work. `onValueChange` fires only when
   the value changes. Reduced motion snaps springs.
 
+## `Switch`
+
+```tsx
+type SwitchTint = Pick<GlassStudioTint, 'r' | 'g' | 'b'>
+
+export interface SwitchProps
+  extends Omit<HTMLAttributes<HTMLDivElement>, 'defaultValue' | 'onChange'> {
+  checked?: boolean
+  defaultChecked?: boolean
+  onCheckedChange?: (checked: boolean) => void
+  onColor?: string
+  offColor?: string
+  tint?: SwitchTint
+  glassProps?: Partial<LiquidGlassProps>
+  size?: 'md' | 'sm'
+  disabled?: boolean
+}
+```
+
+- Renders a root `.liquid-glass-switch` with an inner `role="switch"` button carrying
+  `aria-checked`. `aria-label`, `aria-labelledby` and `aria-describedby` target that button.
+- Click or drag past 26 px to toggle (16 px in `size="sm"`). Pointerup commits; pointercancel
+  restores the starting value. Non-primary mouse buttons are ignored.
+- `onColor` defaults to `#30d158`, `offColor` to `#5a5a5e`. `tint` is the knob RGB; the knob
+  fades from 0.92 to 0.18 while it lifts. `refFresnelFactor` and `glareFactor` default to `0`
+  so the knob has no white rim unless `glassProps` opts in.
+- `size="sm"` renders a 42 × 20 px track for dense control rows while keeping the same spring
+  and drag behavior. It applies a `0.7` optical scale to size-dependent defaults such as
+  `refThickness`, `refFresnelRange`, `glareRange`, shadow spread and position, and lift deltas.
+  Explicit `glassProps` values are kept as authored. `disabled` disables the button and ignores
+  pointer input.
+- Controlled `checked` wins over internal state. `onCheckedChange` fires only when the value
+  changes. Reduced motion snaps the knob and lift springs.
+- `glassProps` forwards `LiquidGlass` props to both the track and knob panes, including
+  `glareAngleMode`, `refThickness`, `lensProfile` and `lensMaterial`.
+- Compact `size="sm"` switches inside a flat panel should sit in a contained `LiquidGlassScene`
+  so they share the managed refraction path. Standalone SVG displacement on a tiny pane produces
+  a crooked track boundary instead of the managed lens result.
+
 ## `TabBar`
 
 ```tsx
@@ -790,12 +833,12 @@ parses the numeric value as seconds, even when a different CSS unit is supplied.
 
 `LiquidGlass` exposes `.liquid-glass`, `.liquid-glass__content`, `.liquid-glass--managed`,
 `.liquid-glass--svg`, `.liquid-glass--media`, `.liquid-glass--webgl` and
-`.liquid-glass--fallback`. `SegmentedControl` and `TabBar` expose `.liquid-glass-segmented*`
-and `.liquid-glass-tab-bar*` BEM classes. `ScrollEdge` exposes `.scroll-edge`,
+`.liquid-glass--fallback`. `SegmentedControl`, `TabBar` and `Switch` expose
+`.liquid-glass-segmented*`, `.liquid-glass-tab-bar*` and `.liquid-glass-switch*` BEM classes. `ScrollEdge` exposes `.scroll-edge`,
 `.scroll-edge__scrollable`, mask wrappers and blur overlay classes. Treat these as styling
 hooks rather than a stable DOM contract.
 
-Older npm releases contain only part of this public API. `SegmentedControl`, `TabBar`,
+Older npm releases contain only part of this public API. `SegmentedControl`, `TabBar`, `Switch`,
 standalone media backdrops, `--liquid-glass-*` tokens and static scene canvases are newer than
 the earliest `0.4.x` releases; check the installed package or use the local package during
 development.
